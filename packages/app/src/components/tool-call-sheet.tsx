@@ -6,6 +6,7 @@ import { useTranslation } from "react-i18next";
 import { BottomSheetScrollView } from "@gorhom/bottom-sheet";
 import { X } from "lucide-react-native";
 import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
+import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import {
   IsolatedBottomSheetModal,
   type ContextBridge,
@@ -21,6 +22,7 @@ export interface ToolCallSheetData {
   displayName: string;
   summary?: string;
   detail?: ToolCallDetail;
+  agentMessage?: AgentMessage;
   errorText?: string;
   icon: ToolCallIconComponent;
   showLoadingSkeleton?: boolean;
@@ -153,6 +155,7 @@ function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
     toolName,
     displayName,
     detail,
+    agentMessage,
     errorText,
     icon: IconComponent,
     showLoadingSkeleton,
@@ -184,6 +187,7 @@ function ToolCallSheetContent({ data, onClose }: ToolCallSheetContentProps) {
         <ToolCallDetailsContent
           toolName={toolName}
           detail={detail}
+          agentMessage={agentMessage}
           errorText={errorText}
           fillAvailableHeight
           showLoadingSkeleton={showLoadingSkeleton}

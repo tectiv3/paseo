@@ -10,6 +10,7 @@ import { ScrollView as GHScrollView } from "react-native-gesture-handler";
 import { StyleSheet } from "react-native-unistyles";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
+import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type { ToolCallDetail } from "@getpaseo/protocol/agent-types";
 import {
   buildPaseoToolDetailSections,
@@ -25,6 +26,7 @@ import { HighlightedLines } from "./highlighted-content";
 import { DiffViewer } from "./diff-viewer";
 import { getCodeInsets } from "./code-insets";
 import { isWeb } from "@/constants/platform";
+import { MarkdownRenderer } from "./markdown/renderer";
 
 const ScrollView = isWeb ? RNScrollView : GHScrollView;
 
@@ -33,6 +35,7 @@ const ScrollView = isWeb ? RNScrollView : GHScrollView;
 interface ToolCallDetailsContentProps {
   toolName?: string;
   detail?: ToolCallDetail;
+  agentMessage?: AgentMessage;
   errorText?: string;
   maxHeight?: number;
   fillAvailableHeight?: boolean;
@@ -445,13 +448,34 @@ function buildPaseoUnknownSections(
   return sections.map((section) => <PaseoDetailSection key={section.title} section={section} />);
 }
 
+// An agent message is prose written by another agent, so it renders as Markdown. Every other
+// detail stays a literal transcript: tool output is code, not a document.
+function AgentMessageSection({ text, ds }: { text: string; ds: DetailStyles }) {
+  return (
+    <View style={styles.section}>
+      <ScrollView
+        style={ds.scrollAreaStyle}
+        contentContainerStyle={styles.markdownContent}
+        nestedScrollEnabled
+        showsVerticalScrollIndicator
+      >
+        <MarkdownRenderer text={text} />
+      </ScrollView>
+    </View>
+  );
+}
+
 function buildDetailSections(
   toolName: string | undefined,
   detail: ToolCallDetail | undefined,
+  agentMessage: AgentMessage | undefined,
   diffLines: DiffLine[] | undefined,
   ds: DetailStyles,
   t: TFunction,
 ): ReactNode[] {
+  if (agentMessage?.text.trim()) {
+    return [<AgentMessageSection key="agent-message" text={agentMessage.text} ds={ds} />];
+  }
   if (!detail) return [];
   if (detail.type === "shell") {
     return [
@@ -541,6 +565,7 @@ function LoadingSkeleton({ containerStyle }: { containerStyle: StyleProp<ViewSty
 export function ToolCallDetailsContent({
   toolName,
   detail,
+  agentMessage,
   errorText,
   maxHeight,
   fillAvailableHeight = false,
@@ -551,7 +576,14 @@ export function ToolCallDetailsContent({
   const ds = useDetailStyles(detail, resolvedMaxHeight, fillAvailableHeight);
   const diffLines = useDiffLines(detail);
 
-  const sections: ReactNode[] = buildDetailSections(toolName, detail, diffLines, ds, t);
+  const sections: ReactNode[] = buildDetailSections(
+    toolName,
+    detail,
+    agentMessage,
+    diffLines,
+    ds,
+    t,
+  );
 
   if (errorText) {
     sections.push(<ErrorSection key="error" errorText={errorText} ds={ds} />);
@@ -641,6 +673,10 @@ const styles = StyleSheet.create((theme) => {
     fillHeight: {
       flex: 1,
       minHeight: 0,
+    },
+    // The Markdown engine draws its own block gaps, so the section adds none of its own.
+    markdownContent: {
+      paddingHorizontal: insets.padding,
     },
     plainText: {
       fontFamily: theme.fontFamily.ui,
