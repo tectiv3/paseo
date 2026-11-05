@@ -78,6 +78,27 @@ describe("project icon revision compatibility", () => {
   });
 });
 
+describe("chat background message compatibility", () => {
+  test("set request parses without the optional declared mime type and revision", () => {
+    const message = {
+      type: "appearance.background.set.request" as const,
+      data: null,
+      requestId: "request-1",
+    };
+
+    expect(SessionInboundMessageSchema.parse(message)).toEqual(message);
+  });
+
+  test("get response carries an empty store as a null image with revision zero", () => {
+    const message = {
+      type: "appearance.background.get.response" as const,
+      payload: { requestId: "request-1", image: null, revision: 0, error: null },
+    };
+
+    expect(SessionOutboundMessageSchema.parse(message)).toEqual(message);
+  });
+});
+
 describe("workspace descriptor message compatibility", () => {
   test("old-shaped fetch_workspaces_response without project still parses", () => {
     const parsed = SessionOutboundMessageSchema.parse(

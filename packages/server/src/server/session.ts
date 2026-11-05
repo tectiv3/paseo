@@ -180,6 +180,7 @@ import {
   removeProjectCustomIcon,
   setProjectCustomIcon,
 } from "../utils/project-custom-icon.js";
+import { readChatBackgroundImage, setChatBackgroundImage } from "../utils/chat-background-image.js";
 import { VoiceSessions } from "./session/voice/index.js";
 import { CheckoutSession } from "./session/checkout/checkout-session.js";
 import {
@@ -3362,6 +3363,10 @@ export class Session {
 
   private async dispatchMiscMessage(msg: SessionInboundMessage): Promise<void> {
     switch (msg.type) {
+      case "appearance.background.set.request":
+        return this.handleAppearanceBackgroundSetRequest(msg);
+      case "appearance.background.get.request":
+        return this.handleAppearanceBackgroundGetRequest(msg.requestId);
       case "list_commands_request":
         await this.handleListCommandsRequest(msg);
         return;
@@ -3901,6 +3906,66 @@ export class Session {
       this.emit({
         type: "project.icon.get.response",
         payload: { projectId, icon: null, error: getErrorMessage(error), requestId },
+      });
+    }
+  }
+
+  private async handleAppearanceBackgroundSetRequest(
+    request: Extract<SessionInboundMessage, { type: "appearance.background.set.request" }>,
+  ): Promise<void> {
+    const { requestId } = request;
+    try {
+      const stored = await setChatBackgroundImage({
+        paseoHome: this.paseoHome,
+        data: request.data,
+        mimeType: request.mimeType,
+        revision: request.revision,
+      });
+      this.emit({
+        type: "appearance.background.set.response",
+        payload: {
+          requestId,
+          accepted: true,
+          revision: stored.revision,
+          mimeType: stored.mimeType,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "appearance.background.set.response",
+        payload: {
+          requestId,
+          accepted: false,
+          revision: null,
+          mimeType: null,
+          error: getErrorMessageOr(error, "Failed to save chat background"),
+        },
+      });
+    }
+  }
+
+  private async handleAppearanceBackgroundGetRequest(requestId: string): Promise<void> {
+    try {
+      const snapshot = await readChatBackgroundImage({ paseoHome: this.paseoHome });
+      this.emit({
+        type: "appearance.background.get.response",
+        payload: {
+          requestId,
+          image: snapshot.image,
+          revision: snapshot.revision,
+          error: null,
+        },
+      });
+    } catch (error) {
+      this.emit({
+        type: "appearance.background.get.response",
+        payload: {
+          requestId,
+          image: null,
+          revision: 0,
+          error: getErrorMessage(error),
+        },
       });
     }
   }

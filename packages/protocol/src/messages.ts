@@ -1019,6 +1019,19 @@ export const ProjectIconSetRequestSchema = z.object({
   requestId: z.string(),
 });
 
+// Host-scoped appearance, not workspace state: a background chosen on one
+// client has to be readable from every other client on the same host. The
+// daemon keeps the stored revision monotonic; `revision` is the client's last
+// known value, not a value it can move backwards.
+export const AppearanceBackgroundSetRequestSchema = z.object({
+  type: z.literal("appearance.background.set.request"),
+  // Base64 image bytes acquired by the client. Null clears the background.
+  data: z.string().nullable(),
+  mimeType: z.string().optional(),
+  revision: z.number().int().nonnegative().optional(),
+  requestId: z.string(),
+});
+
 export const ProjectRemoveRequestSchema = z.object({
   type: z.literal("project.remove.request"),
   projectId: z.string(),
@@ -2158,6 +2171,19 @@ export const ProjectIconSetResponseSchema = z.object({
   }),
 });
 
+export const AppearanceBackgroundSetResponseSchema = z.object({
+  type: z.literal("appearance.background.set.response"),
+  payload: z.object({
+    requestId: z.string(),
+    accepted: z.boolean(),
+    // Null when the save was rejected, so a client never mistakes a failed
+    // write for the revision it just asked for.
+    revision: z.number().int().nonnegative().nullable(),
+    mimeType: z.string().nullable(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const ProjectRemoveResponsePayloadSchema = z.object({
   requestId: z.string(),
   projectId: z.string(),
@@ -2947,6 +2973,11 @@ export const ProjectIconGetRequestSchema = z.object({
   requestId: z.string(),
 });
 
+export const AppearanceBackgroundGetRequestSchema = z.object({
+  type: z.literal("appearance.background.get.request"),
+  requestId: z.string(),
+});
+
 export const FileDownloadTokenRequestSchema = z.object({
   type: z.literal("file_download_token_request"),
   cwd: z.string(),
@@ -3325,6 +3356,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   UpdateAgentRequestMessageSchema,
   ProjectRenameRequestSchema,
   ProjectIconSetRequestSchema,
+  AppearanceBackgroundSetRequestSchema,
   ProjectRemoveRequestSchema,
   WorkspaceTitleSetRequestSchema,
   WorkspacePinSetRequestSchema,
@@ -3468,6 +3500,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   FileEntryDeleteRequestSchema,
   ProjectIconRequestSchema,
   ProjectIconGetRequestSchema,
+  AppearanceBackgroundGetRequestSchema,
   FileDownloadTokenRequestSchema,
   FileUploadRequestSchema,
   ClearAgentAttentionMessageSchema,
@@ -6305,6 +6338,21 @@ export const ProjectIconGetResponseSchema = z.object({
   }),
 });
 
+export const AppearanceBackgroundImageSchema = z.object({
+  data: z.string(),
+  mimeType: z.string(),
+});
+
+export const AppearanceBackgroundGetResponseSchema = z.object({
+  type: z.literal("appearance.background.get.response"),
+  payload: z.object({
+    requestId: z.string(),
+    image: AppearanceBackgroundImageSchema.nullable(),
+    revision: z.number().int().nonnegative(),
+    error: z.string().nullable(),
+  }),
+});
+
 export const FileDownloadTokenResponseSchema = z.object({
   type: z.literal("file_download_token_response"),
   payload: z.object({
@@ -7200,6 +7248,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   UpdateAgentResponseMessageSchema,
   ProjectRenameResponseSchema,
   ProjectIconSetResponseSchema,
+  AppearanceBackgroundSetResponseSchema,
   ProjectRemoveResponseSchema,
   WorkspaceTitleSetResponseSchema,
   WorkspacePinSetResponseSchema,
@@ -7257,6 +7306,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   FileUpdateSchema,
   ProjectIconResponseSchema,
   ProjectIconGetResponseSchema,
+  AppearanceBackgroundGetResponseSchema,
   FileDownloadTokenResponseSchema,
   FileUploadResponseSchema,
   ListProviderModelsResponseMessageSchema,
@@ -7404,6 +7454,7 @@ export type AgentRewindResponseMessage = z.infer<typeof AgentRewindResponseMessa
 export type UpdateAgentResponseMessage = z.infer<typeof UpdateAgentResponseMessageSchema>;
 export type ProjectRenameResponse = z.infer<typeof ProjectRenameResponseSchema>;
 export type ProjectIconSetResponse = z.infer<typeof ProjectIconSetResponseSchema>;
+export type AppearanceBackgroundSetResponse = z.infer<typeof AppearanceBackgroundSetResponseSchema>;
 export type ProjectRemoveResponse = z.infer<typeof ProjectRemoveResponseSchema>;
 export type WorkspaceTitleSetResponse = z.infer<typeof WorkspaceTitleSetResponseSchema>;
 export type WorkspaceTitleSetResponsePayload = z.infer<
@@ -7561,6 +7612,7 @@ export type UpdateAgentRequestMessage = z.infer<typeof UpdateAgentRequestMessage
 export type ProjectIconSource = z.infer<typeof ProjectIconSourceSchema>;
 export type ProjectRenameRequest = z.infer<typeof ProjectRenameRequestSchema>;
 export type ProjectIconSetRequest = z.infer<typeof ProjectIconSetRequestSchema>;
+export type AppearanceBackgroundSetRequest = z.infer<typeof AppearanceBackgroundSetRequestSchema>;
 export type ProjectRemoveRequest = z.infer<typeof ProjectRemoveRequestSchema>;
 export type WorkspaceTitleSetRequest = z.infer<typeof WorkspaceTitleSetRequestSchema>;
 export type WorkspacePinSetRequest = z.infer<typeof WorkspacePinSetRequestSchema>;
@@ -7713,7 +7765,10 @@ export type ProjectIconRequest = z.infer<typeof ProjectIconRequestSchema>;
 export type ProjectIconResponse = z.infer<typeof ProjectIconResponseSchema>;
 export type ProjectIconGetRequest = z.infer<typeof ProjectIconGetRequestSchema>;
 export type ProjectIconGetResponse = z.infer<typeof ProjectIconGetResponseSchema>;
+export type AppearanceBackgroundGetRequest = z.infer<typeof AppearanceBackgroundGetRequestSchema>;
+export type AppearanceBackgroundGetResponse = z.infer<typeof AppearanceBackgroundGetResponseSchema>;
 export type ProjectIcon = z.infer<typeof ProjectIconSchema>;
+export type AppearanceBackgroundImage = z.infer<typeof AppearanceBackgroundImageSchema>;
 export type FileDownloadTokenRequest = z.infer<typeof FileDownloadTokenRequestSchema>;
 export type FileDownloadTokenResponse = z.infer<typeof FileDownloadTokenResponseSchema>;
 export type FileUploadRequest = z.infer<typeof FileUploadRequestSchema>;

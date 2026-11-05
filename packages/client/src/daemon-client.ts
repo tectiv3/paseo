@@ -92,6 +92,8 @@ import type {
   ProjectIconSource,
   ProjectIconResponse,
   ProjectIconGetResponse,
+  AppearanceBackgroundGetResponse,
+  AppearanceBackgroundSetResponse,
   ProjectAddResponse,
   ProjectCreateDirectoryResponse,
   OpenProjectResponseMessage,
@@ -5520,6 +5522,33 @@ export class DaemonClient {
     return this.sendNamespacedCorrelatedSessionRequest<"project.icon.get.response">({
       requestId,
       message: { type: "project.icon.get.request", projectId },
+    });
+  }
+
+  async setAppearanceBackground(
+    input: { data: string | null; mimeType?: string; revision?: number },
+    requestId?: string,
+  ): Promise<AppearanceBackgroundSetResponse["payload"]> {
+    const payload =
+      await this.sendNamespacedCorrelatedSessionRequest<"appearance.background.set.response">({
+        requestId,
+        message: {
+          type: "appearance.background.set.request",
+          data: input.data,
+          mimeType: input.mimeType,
+          revision: input.revision,
+        },
+      });
+    if (!payload.accepted) throw new Error(payload.error ?? "setAppearanceBackground rejected");
+    return payload;
+  }
+
+  async getAppearanceBackground(
+    requestId?: string,
+  ): Promise<AppearanceBackgroundGetResponse["payload"]> {
+    return this.sendNamespacedCorrelatedSessionRequest<"appearance.background.get.response">({
+      requestId,
+      message: { type: "appearance.background.get.request" },
     });
   }
 

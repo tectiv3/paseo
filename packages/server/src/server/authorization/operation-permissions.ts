@@ -29,6 +29,10 @@ const INBOUND_PERMISSION = {
   "agent.timeline.search.request": "workspace.read",
   "agent.timeline.list_prompts.request": "workspace.read",
   "agent.timeline.append.request": "workspace.write",
+  // Appearance is host state, not workspace state: a background is readable by
+  // every client of this host and is not scoped to a checkout.
+  "appearance.background.get.request": "daemon.read",
+  "appearance.background.set.request": "daemon.manage",
   "browser.host.register.request": ["workspace.write"],
   "subscription.release.request": null,
   "session.events.set_subscription.request": ["workspace.read", "daemon.read", "hub.execute"],
@@ -259,6 +263,8 @@ const OUTBOUND_PERMISSION = {
   "agent.timeline.list_prompts.response": "workspace.read",
   "agent.timeline.append.response": "workspace.write",
   "agent.timeline.replacement": ["workspace.read", "hub.execute"],
+  "appearance.background.get.response": "daemon.read",
+  "appearance.background.set.response": "daemon.manage",
   "browser.host.register.response": ["workspace.write"],
   "subscription.release.response": null,
   "session.events.set_subscription.response": ["workspace.read", "daemon.read", "hub.execute"],
