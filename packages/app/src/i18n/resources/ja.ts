@@ -474,6 +474,7 @@ export const ja: TranslationResources = {
       copyPath: "パスをコピー",
       copyBranchName: "ブランチ名をコピー",
       copied: "コピーしました",
+      runningSubagents: "{{count}} 件実行中 · {{duration}}",
     },
     fileActions: {
       openFile: "ファイルを開く",

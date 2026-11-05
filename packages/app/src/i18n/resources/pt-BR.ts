@@ -473,6 +473,7 @@ export const ptBR: TranslationResources = {
       copyPath: "Copiar caminho",
       copyBranchName: "Copiar nome da branch",
       copied: "Copiado",
+      runningSubagents: "{{count}} em execução · {{duration}}",
     },
     fileActions: {
       openFile: "Abrir arquivo",

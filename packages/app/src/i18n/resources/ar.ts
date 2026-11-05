@@ -468,6 +468,7 @@ export const ar: TranslationResources = {
       copyPath: "نسخ المسار",
       copyBranchName: "نسخ اسم الفرع",
       copied: "تم النسخ",
+      runningSubagents: "{{count}} قيد التشغيل · {{duration}}",
     },
     fileActions: {
       openFile: "افتح الملف",

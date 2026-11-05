@@ -469,6 +469,7 @@ export const ko: TranslationResources = {
       copyPath: "경로 복사",
       copyBranchName: "브랜치 이름 복사",
       copied: "복사됨",
+      runningSubagents: "{{count}}개 실행 중 · {{duration}}",
     },
     fileActions: {
       openFile: "파일 열기",

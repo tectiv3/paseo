@@ -473,6 +473,7 @@ export const fr: TranslationResources = {
       copyPath: "Copier le chemin",
       copyBranchName: "Copier le nom de la branche",
       copied: "Copié",
+      runningSubagents: "{{count}} en cours · {{duration}}",
     },
     fileActions: {
       openFile: "Ouvrir le fichier",

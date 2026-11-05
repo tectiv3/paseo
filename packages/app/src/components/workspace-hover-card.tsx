@@ -9,6 +9,7 @@ import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
+  Bot,
   Check,
   Copy,
   ExternalLink,
@@ -31,6 +32,10 @@ import { PrBadge } from "@/components/sidebar-workspace-list";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { HoverCard, HoverCardContent, HoverCardTrigger } from "@/components/ui/hover-card";
 import { useHosts } from "@/runtime/host-runtime";
+import {
+  buildRunningSubagentsLabel,
+  useWorkspaceRunningSubagents,
+} from "@/subagents/workspace-running-subagents";
 import {
   COUNTED_CHECK_PRESENTATIONS,
   countCheckPresentations,
@@ -105,6 +110,7 @@ function WorkspaceHoverCardContent({
         </View>
       ) : null}
       <HostRow serverId={workspace.serverId} />
+      <RunningSubagentsRow serverId={workspace.serverId} workspaceId={workspace.workspaceId} />
       {workspace.currentBranch ? (
         <CopyableInfoRow
           icon={ThemedGitBranch}
@@ -133,6 +139,7 @@ function WorkspaceHoverCardContent({
   );
 }
 
+const ThemedBot = withUnistyles(Bot);
 const ThemedGitBranch = withUnistyles(GitBranch);
 const ThemedFolder = withUnistyles(Folder);
 const ThemedServer = withUnistyles(Server);
@@ -146,6 +153,34 @@ function HostRow({ serverId }: { serverId: string }): ReactElement | null {
   const label = host?.label?.trim() || serverId;
 
   return <InfoRow icon={ThemedServer} value={label} testID="hover-card-workspace-host" />;
+}
+
+/**
+ * The workspace's running provider subagents as one summary line. The duration is a snapshot
+ * taken at render: subscribing to it would mean importing `LiveElapsed` from `message.tsx`, and
+ * the message renderer has no business in the sidebar.
+ */
+function RunningSubagentsRow({
+  serverId,
+  workspaceId,
+}: {
+  serverId: string;
+  workspaceId: string;
+}): ReactElement | null {
+  const { t } = useTranslation();
+  const running = useWorkspaceRunningSubagents({ serverId, workspaceId });
+
+  if (!running) {
+    return null;
+  }
+
+  return (
+    <InfoRow
+      icon={ThemedBot}
+      value={buildRunningSubagentsLabel(t, running)}
+      testID="hover-card-workspace-running-subagents"
+    />
+  );
 }
 
 const ThemedExternalLink = withUnistyles(ExternalLink);

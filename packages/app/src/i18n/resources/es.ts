@@ -474,6 +474,7 @@ export const es: TranslationResources = {
       copyPath: "Copiar ruta",
       copyBranchName: "Copiar nombre de rama",
       copied: "Copiado",
+      runningSubagents: "{{count}} en ejecución · {{duration}}",
     },
     fileActions: {
       openFile: "Abrir archivo",

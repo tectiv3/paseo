@@ -473,6 +473,7 @@ export const ru: TranslationResources = {
       copyPath: "Копировать путь",
       copyBranchName: "Копировать имя ветки",
       copied: "Скопировано",
+      runningSubagents: "{{count}} выполняется · {{duration}}",
     },
     fileActions: {
       openFile: "Открыть файл",

@@ -465,6 +465,7 @@ export const en = {
       copyPath: "Copy path",
       copyBranchName: "Copy branch name",
       copied: "Copied",
+      runningSubagents: "{{count}} running · {{duration}}",
     },
     fileActions: {
       openFile: "Open file",

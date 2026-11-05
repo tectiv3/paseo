@@ -468,6 +468,7 @@ export const zhCN: TranslationResources = {
       copyPath: "复制路径",
       copyBranchName: "复制分支名称",
       copied: "已复制",
+      runningSubagents: "{{count}} 个运行中 · {{duration}}",
     },
     fileActions: {
       openFile: "打开文件",
