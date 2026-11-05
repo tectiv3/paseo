@@ -123,9 +123,10 @@ describe("collapseTurns", () => {
     });
   });
 
-  it("folds a finished turn's work into its user message and keeps the reply", () => {
+  it("folds the work before a turn's first message and keeps the messages after it", () => {
     const result = collapse([
       user("u1"),
+      shell("c0"),
       thought("t1"),
       reply("early"),
       shell("c1"),
@@ -133,15 +134,48 @@ describe("collapseTurns", () => {
       reply("final"),
     ]);
 
-    expect(ids(result.tail)).toEqual(["u1", "final"]);
+    expect(ids(result.tail)).toEqual(["u1", "early", "c1", "c2", "final"]);
     expect(result.turnsByHostId.get("u1")).toEqual({
       hostId: "u1",
       expanded: false,
       summary: {
-        tools: expect.objectContaining({ commandCount: 2 }),
+        tools: expect.objectContaining({ commandCount: 1, thoughtCount: 1 }),
       },
     });
-    expect(result.hostIdByFoldedMessageId.get("early")).toBe("u1");
+    expect(result.hostIdByFoldedMessageId.has("early")).toBe(false);
+  });
+
+  // The folded rows used to run to the turn's last message, which hid the prose and the prompt it
+  // raised behind the summary line.
+  it("keeps prose and the calls after it visible when a turn calls tools in between", () => {
+    const result = collapse([
+      user("prompt"),
+      thought("plan"),
+      shell("spawn"),
+      thought("wait"),
+      reply("prose"),
+      shell("ask"),
+      reply("answer"),
+    ]);
+
+    expect(ids(result.tail)).toEqual(["prompt", "prose", "ask", "answer"]);
+    expect(result.turnsByHostId.get("prompt")?.summary.tools).toMatchObject({
+      commandCount: 1,
+      thoughtCount: 2,
+      otherToolCount: 0,
+    });
+    expect(result.hostIdByFoldedMessageId.has("prose")).toBe(false);
+    expect(result.hostIdByHiddenRowId.has("ask")).toBe(false);
+    expect(result.hostIdByHiddenRowId.get("spawn")).toBe("prompt");
+  });
+
+  it("does not fold a turn whose first row is already its first message", () => {
+    const tail = [user("u1"), reply("r1"), reply("r2")];
+
+    const result = collapse(tail);
+
+    expect(result.tail).toBe(tail);
+    expect(result.turnsByHostId.size).toBe(0);
   });
 
   it("shows an expanded turn's work as nested rows between the prompt and the reply", () => {

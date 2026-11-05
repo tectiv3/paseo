@@ -100,18 +100,18 @@ function staysVisibleWhenCollapsed(item: StreamItem): boolean {
   return isTurnTrigger(item) || item.kind === "compaction";
 }
 
-function findLastAssistantIndex(tail: StreamItem[], start: number, end: number): number {
-  for (let index = end - 1; index >= start; index -= 1) {
+function findFirstAssistantIndex(tail: StreamItem[], start: number, end: number): number {
+  for (let index = start; index < end; index += 1) {
     if (tail[index]?.kind === "assistant_message") return index;
   }
   return -1;
 }
 
 /**
- * Folds each answered turn into its user message: everything the agent did before its last
- * message collapses into one summary line, and that message stays in the chat. A turn folds
- * only once it is complete, its user message is loaded, and it sent messages or called tools
- * before its reply. Reasoning is revealed only when the turn opens.
+ * Folds each answered turn into its user message: everything the agent did before it first wrote
+ * prose collapses into one summary line, and the prose plus everything after it stays in the chat.
+ * A turn folds only once it is complete, its user message is loaded, and it called tools before
+ * its first message. Reasoning is revealed only when the turn opens.
  */
 export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const { tail } = input;
@@ -125,19 +125,19 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const flushRun = (runEnd: number) => {
     const host = tail[runStart - 1];
     const isClosed = runEnd < tail.length || !input.isLatestTurnOpen;
-    const replyIndex = findLastAssistantIndex(tail, runStart, runEnd);
+    const firstAssistantIndex = findFirstAssistantIndex(tail, runStart, runEnd);
     if (
       !host ||
       (host.kind !== "user_message" && host.kind !== "tool_call") ||
       !isClosed ||
-      replyIndex <= runStart
+      firstAssistantIndex <= runStart
     ) {
       output.push(...tail.slice(runStart, runEnd));
       return;
     }
-    const folded = tail.slice(runStart, replyIndex);
+    const folded = tail.slice(runStart, firstAssistantIndex);
     const summary = summarizeTurn(folded, input.getGroupedCalls);
-    if (!hasWork(summary) && !folded.some((item) => item.kind === "assistant_message")) {
+    if (!hasWork(summary)) {
       output.push(...tail.slice(runStart, runEnd));
       return;
     }
@@ -159,7 +159,7 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
     output.push(
       ...(expanded ? revealed : folded.filter((item) => staysVisibleWhenCollapsed(item))),
     );
-    output.push(...tail.slice(replyIndex, runEnd));
+    output.push(...tail.slice(firstAssistantIndex, runEnd));
   };
 
   for (let index = 0; index < tail.length; index += 1) {
