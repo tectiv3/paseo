@@ -71,7 +71,7 @@ import { isNative } from "@/constants/platform";
 
 interface SplitContainerProps {
   layout: WorkspaceLayout;
-  renderMainHeader?: () => ReactNode;
+  renderMainHeader?: (paneTabs: WorkspaceTabDescriptor[]) => ReactNode;
   renderCompactHeader: (
     tabs: WorkspaceTabDescriptor[],
     activeTabKey: string,
@@ -794,7 +794,7 @@ const SplitPaneView = memo(function SplitPaneView({
         testID={`workspace-pane-${pane.id}`}
       >
         <AdaptiveWorkspaceChrome compactHeader={compactHeader}>
-          {renderMainHeader?.()}
+          {renderMainHeader?.(paneTabs)}
           <WindowChromeRegion corners={focusModeEnabled ? "both" : "none"}>
             <WindowChromeSafeArea placement="inline" style={styles.paneTabs}>
               <TitlebarDragRegion />

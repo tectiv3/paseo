@@ -889,10 +889,10 @@ function resolveCompactHeaderLayout(input: {
 function shouldShowWorkspaceScreenHeader(input: {
   isFocusModeEnabled: boolean;
   isMobile: boolean;
-  isFocusedPaneTerminalOnly: boolean;
+  isPaneTerminalOnly: boolean;
 }): boolean {
   if (input.isMobile) return true;
-  return !input.isFocusModeEnabled && !input.isFocusedPaneTerminalOnly;
+  return !input.isFocusModeEnabled && !input.isPaneTerminalOnly;
 }
 
 /**
@@ -3288,15 +3288,6 @@ function WorkspaceScreenContent({
     ],
   );
 
-  const showScreenHeader = useMemo(
-    () =>
-      shouldShowWorkspaceScreenHeader({
-        isFocusModeEnabled,
-        isMobile,
-        isFocusedPaneTerminalOnly: tabs.length > 0 && tabs.every((tab) => tab.kind === "terminal"),
-      }),
-    [isFocusModeEnabled, isMobile, tabs],
-  );
   const renderExplorerSidebarHeaderAction = useCallback(
     () => (
       <WorkspaceExplorerSidebarToggle
@@ -3348,8 +3339,12 @@ function WorkspaceScreenContent({
     [normalizedServerId, normalizedWorkspaceId],
   );
   const renderWorkspaceScreenHeader = useCallback(
-    () =>
-      showScreenHeader ? (
+    (paneTabs: WorkspaceTabDescriptor[]) =>
+      shouldShowWorkspaceScreenHeader({
+        isFocusModeEnabled,
+        isMobile,
+        isPaneTerminalOnly: paneTabs.length > 0 && paneTabs.every((tab) => tab.kind === "terminal"),
+      }) ? (
         <ScreenHeader
           left={
             <>
@@ -3384,7 +3379,8 @@ function WorkspaceScreenContent({
       isWorkspaceHeaderLoading,
       normalizedServerId,
       openImportSheet,
-      showScreenHeader,
+      isFocusModeEnabled,
+      isMobile,
       showWorkspaceSetup,
       workspaceDirectory,
       workspaceHeaderSubtitle,
@@ -3670,7 +3666,7 @@ function WorkspaceScreenContent({
       {rendersDesktopSplitContent ? null : (
         <AdaptiveWorkspaceChrome compactHeader={compactWorkspaceHeader}>
           {fullWorkspaceActions}
-          {renderWorkspaceScreenHeader()}
+          {renderWorkspaceScreenHeader(tabs)}
 
           {shouldRenderDesktopPaneFallback ? (
             <NewTabLauncherProvider value={newTabLauncher}>
