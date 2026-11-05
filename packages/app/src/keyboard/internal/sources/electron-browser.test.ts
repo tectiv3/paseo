@@ -145,6 +145,34 @@ describe("buildBrowserKeyboardPolicy", () => {
     });
   });
 
+  it("publishes the pane-maximize chord so it fires over an Electron browser pane", () => {
+    const bindings = buildEffectiveBindings({});
+
+    expect(
+      buildBrowserKeyboardPolicy({ bindings, isMac: true, usesDesktopBindings: true }).prefixes,
+    ).toContainEqual({
+      alt: false,
+      code: "Enter",
+      codeFallback: true,
+      control: false,
+      key: "Enter",
+      meta: true,
+      shift: true,
+    });
+
+    expect(
+      buildBrowserKeyboardPolicy({ bindings, isMac: false, usesDesktopBindings: true }).prefixes,
+    ).toContainEqual({
+      alt: false,
+      code: "Enter",
+      codeFallback: true,
+      control: true,
+      key: "Enter",
+      meta: false,
+      shift: true,
+    });
+  });
+
   it("keeps Ctrl+W out of the window menu after the tab-close shortcut is remapped", () => {
     const bindings = buildEffectiveBindings({
       "workspace-tab-close-current-ctrl-w-non-mac": "Ctrl+Y",

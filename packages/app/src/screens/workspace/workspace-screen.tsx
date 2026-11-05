@@ -64,6 +64,8 @@ import {
   FloatingPanelPortalHostNameProvider,
 } from "@/components/ui/floating-panel-portal";
 import { SplitContainer } from "@/components/split-container";
+import { resolveMaximizeTogglePaneId } from "@/components/split-container-focus";
+import { useWorkspacePaneMaximizeStore } from "@/stores/workspace-pane-maximize-store";
 import { RetainedPanel } from "@/components/retained-panel";
 import { WorkspaceActions } from "@/git/workspace-actions";
 import { WorkspaceOpenInEditorButton } from "@/workspace/open-in-editor/button";
@@ -1313,6 +1315,7 @@ function WorkspaceScreenContent({
   const explorerSidebarPaneId = useWorkspaceLayoutStore((state) =>
     persistenceKey ? selectExplorerSidebarPaneId(state, persistenceKey) : null,
   );
+  const togglePaneMaximized = useWorkspacePaneMaximizeStore((state) => state.togglePaneMaximized);
   const paneFocusSuspended = useWorkspaceLayoutStore((state) =>
     persistenceKey ? selectPaneFocusSuspended(state, persistenceKey) : false,
   );
@@ -2733,17 +2736,37 @@ function WorkspaceScreenContent({
         return true;
       }
 
+      if (action.id === "workspace.pane.maximize-toggle") {
+        // Focus mode already projects one pane full-size and clears any maximize, so there is
+        // nothing left for this chord to change.
+        if (isFocusModeEnabled) {
+          return true;
+        }
+        const targetPaneId = resolveMaximizeTogglePaneId({
+          root: workspaceLayout.root,
+          focusedPaneId: focusedPane.id,
+          explorerPaneId: explorerSidebarPaneId,
+        });
+        if (targetPaneId) {
+          togglePaneMaximized({ workspaceKey: persistenceKey, paneId: targetPaneId });
+        }
+        return true;
+      }
+
       return false;
     },
     [
+      explorerSidebarPaneId,
       focusWorkspacePane,
       handleClosePane,
       handleCreateEmptySplit,
+      isFocusModeEnabled,
       moveWorkspaceTabToPane,
       persistenceKey,
       focusedPaneTabState.activeTabId,
       focusedPaneTabState.pane,
       toggleFocusMode,
+      togglePaneMaximized,
       workspaceLayout,
     ],
   );
@@ -2859,6 +2882,7 @@ function WorkspaceScreenContent({
       "workspace.pane.move-tab.up",
       "workspace.pane.move-tab.down",
       "workspace.pane.close",
+      "workspace.pane.maximize-toggle",
       "workspace.focus.toggle",
     ] as const,
     enabled: workspaceActionsEnabled,

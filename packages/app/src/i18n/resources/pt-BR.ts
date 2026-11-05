@@ -2678,6 +2678,7 @@ export const ptBR: TranslationResources = {
         moveTabUp: "Mover aba para cima",
         moveTabDown: "Mover aba para baixo",
         closePane: "Fechar painel",
+        maximizePane: "Maximizar painel",
         newTerminal: "Novo terminal",
         searchFiles: "Pesquisar arquivos",
         toggleCommandCenter: "Alternar central de comandos",

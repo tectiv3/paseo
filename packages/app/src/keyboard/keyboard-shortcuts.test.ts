@@ -47,6 +47,10 @@ function shortcutContext(
   };
 }
 
+function comboModifierCount(combo: ParsedShortcutBinding["parsedChord"][number]): number {
+  return [combo.mod, combo.meta, combo.ctrl, combo.alt, combo.shift].filter(Boolean).length;
+}
+
 function initialChordState(): ChordState {
   return {
     candidateIndices: [],
@@ -392,6 +396,32 @@ describe("keyboard-shortcuts", () => {
       context: { isMac: true, usesDesktopBindings: false },
       action: "workspace.tab.close.current",
     },
+    {
+      name: "matches Cmd+Shift+Enter to toggle pane maximize on macOS",
+      event: { key: "Enter", code: "Enter", metaKey: true, shiftKey: true },
+      context: { isMac: true },
+      action: "workspace.pane.maximize-toggle",
+    },
+    // Ghostty/iTerm2 zoom the split the keyboard is in, so the binding must survive a focused
+    // terminal. `terminal: false` on this row would make the chord a terminal keystroke instead.
+    {
+      name: "matches Cmd+Shift+Enter while a terminal pane is focused",
+      event: { key: "Enter", code: "Enter", metaKey: true, shiftKey: true },
+      context: { isMac: true, focusScope: "terminal" },
+      action: "workspace.pane.maximize-toggle",
+    },
+    {
+      name: "matches Ctrl+Shift+Enter to toggle pane maximize on non-mac",
+      event: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, usesDesktopBindings: true },
+      action: "workspace.pane.maximize-toggle",
+    },
+    {
+      name: "matches Ctrl+Shift+Enter while a terminal pane is focused on non-mac",
+      event: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, usesDesktopBindings: true, focusScope: "terminal" },
+      action: "workspace.pane.maximize-toggle",
+    },
   ];
 
   it.each(matchingCases)(
@@ -416,6 +446,16 @@ describe("keyboard-shortcuts", () => {
   });
 
   const nonMatchingCases: NonMatchingShortcutCase[] = [
+    {
+      name: "does not toggle pane maximize with Cmd+Enter (the chord carries Shift)",
+      event: { key: "Enter", code: "Enter", metaKey: true },
+      context: { isMac: true },
+    },
+    {
+      name: "does not toggle pane maximize with Ctrl+Shift+Enter on mac",
+      event: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+      context: { isMac: true },
+    },
     {
       name: "does not keep old Mod+Alt+N binding",
       event: { key: "n", code: "KeyN", metaKey: true, altKey: true },
@@ -505,6 +545,28 @@ describe("keyboard-shortcuts", () => {
       event: { key: "Enter", code: "Enter", ctrlKey: true },
       context: { isMac: false, focusScope: "message-input" },
     },
+    // Single-modifier Enter stays with whoever owns it: the composer's newline and
+    // alternate-send paths, and the terminal's enhanced input.
+    {
+      name: "does not take Shift+Enter from the composer's newline on mac",
+      event: { key: "Enter", code: "Enter", shiftKey: true },
+      context: { isMac: true, focusScope: "message-input" },
+    },
+    {
+      name: "does not take Shift+Enter from the composer's newline on non-mac",
+      event: { key: "Enter", code: "Enter", shiftKey: true },
+      context: { isMac: false, focusScope: "message-input" },
+    },
+    {
+      name: "does not bind Alt+Enter in the message input on mac",
+      event: { key: "Enter", code: "Enter", altKey: true },
+      context: { isMac: true, usesDesktopBindings: true, focusScope: "message-input" },
+    },
+    {
+      name: "does not bind Alt+Enter in the message input on non-mac",
+      event: { key: "Enter", code: "Enter", altKey: true },
+      context: { isMac: false, usesDesktopBindings: true, focusScope: "message-input" },
+    },
     {
       name: "does not interrupt agent when terminal is focused",
       event: { key: "Escape", code: "Escape" },
@@ -552,6 +614,30 @@ describe("keyboard-shortcuts", () => {
 
   it.each(nonMatchingCases)("$name", ({ event, context }) => {
     expectNoShortcutResolution({ event, context });
+  });
+
+  // An app binding may preempt pane-local key handling only with two modifiers, because
+  // single-modifier Enter is how both the terminal's enhanced input and the composer's
+  // newline/send work. The allowlisted row is not a preemption: it dispatches the
+  // composer's `dictation-confirm`, which declines when not dictating so the composer's
+  // own Enter path still runs.
+  const NON_PREEMPTING_ENTER_BINDING_IDS = new Set(["message-input-dictation-confirm-enter"]);
+
+  it("gives every Enter binding two modifiers so single-modifier Enter keeps its owner", () => {
+    const offenders: string[] = [];
+    for (const binding of DEFAULT_BINDINGS) {
+      if (NON_PREEMPTING_ENTER_BINDING_IDS.has(binding.id)) continue;
+      for (const combo of binding.parsedChord) {
+        if (combo.code !== "Enter" || comboModifierCount(combo) >= 2) continue;
+        const modifiers = comboModifierCount(combo);
+        offenders.push(
+          `${binding.id} ("${binding.combo}") carries ${modifiers} modifier(s); an Enter ` +
+            `binding needs two so Shift+Enter and Mod+Enter keep reaching the terminal and the composer`,
+        );
+      }
+    }
+
+    expect(offenders).toEqual([]);
   });
 
   // A rebound pane-focus shortcut has to fire wherever the user is typing.
@@ -894,6 +980,23 @@ describe("keyboard-shortcut help sections", () => {
     }
 
     expect(unplaced).toEqual([]);
+  });
+
+  it("lists the pane maximize toggle in the tabs & panes section on both platforms", () => {
+    const macRow = findRow(
+      buildKeyboardShortcutHelpSections({ isMac: true, usesDesktopBindings: true }),
+      "workspace-pane-maximize-toggle",
+    );
+    expect(macRow?.labelKey).toBe("settings.shortcuts.help.maximizePane");
+    expect(macRow?.chord).toEqual([["mod", "shift", "Enter"]]);
+    expect(formatShortcut(macRow?.chord?.[0] ?? [], "mac")).toBe("⇧⌘⏎");
+
+    const nonMacRow = findRow(
+      buildKeyboardShortcutHelpSections({ isMac: false, usesDesktopBindings: false }),
+      "workspace-pane-maximize-toggle",
+    );
+    expect(nonMacRow?.chord).toEqual([["ctrl", "shift", "Enter"]]);
+    expect(formatShortcut(nonMacRow?.chord?.[0] ?? [], "non-mac")).toBe("Ctrl+Shift+⏎");
   });
 
   it("leads the general section with the command center and file search", () => {

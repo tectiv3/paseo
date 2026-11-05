@@ -2698,6 +2698,7 @@ export const es: TranslationResources = {
         moveTabUp: "Mover pestaña hacia arriba",
         moveTabDown: "Mover pestaña hacia abajo",
         closePane: "Cerrar panel",
+        maximizePane: "Maximizar panel",
         newTerminal: "Nueva terminal",
         searchFiles: "Buscar archivos",
         toggleCommandCenter: "Alternar centro de comando",

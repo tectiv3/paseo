@@ -698,6 +698,90 @@ describe("terminal emulator runtime in a real browser", () => {
     expect(mounted.terminalKeys).toEqual([]);
   });
 
+  // The pane-maximize chord has to reach the app from inside a focused terminal, and it has to
+  // arrive before xterm: with enhanced input active xterm treats a modified Enter as a terminal
+  // key. Arriving later would turn the chord into a keystroke instead of a command.
+  it("gives Cmd+Shift+Enter to the app before xterm claims it", async () => {
+    await page.viewport(900, 600);
+    const mounted = createTerminalHost({ width: 720, height: 360, isMac: true });
+
+    await waitFor({ predicate: () => mounted.sizes.length > 0 });
+
+    const dispatchMaximizeChord = (): boolean => {
+      const textarea = mounted.host.querySelector<HTMLTextAreaElement>("textarea");
+      if (!textarea) {
+        throw new Error("Expected xterm textarea to be mounted");
+      }
+      textarea.focus();
+      // Hardware events carry `code`; the app's named-key bindings match on it.
+      return textarea.dispatchEvent(
+        new KeyboardEvent("keydown", {
+          key: "Enter",
+          code: "Enter",
+          metaKey: true,
+          shiftKey: true,
+          bubbles: true,
+          cancelable: true,
+        }),
+      );
+    };
+
+    mounted.runtime.write({ data: terminalOutput("\x1b[>7u") });
+    await waitFor({
+      predicate: () =>
+        mounted.inputModeChanges.some(
+          (state) => state.kittyKeyboardFlags === 7 && !state.win32InputMode,
+        ),
+    });
+
+    // Control: with no app listener attached, xterm takes the chord for the terminal.
+    dispatchMaximizeChord();
+    await nextFrame();
+    expect(mounted.terminalKeys).toEqual([
+      { key: "Enter", ctrl: false, shift: true, alt: false, meta: true },
+    ]);
+    mounted.terminalKeys.length = 0;
+    mounted.inputs.length = 0;
+
+    const { DEFAULT_BINDINGS } = await import("@/keyboard/keyboard-shortcuts");
+    const { createKeyboardPipeline } = await import("@/keyboard/internal/pipeline");
+    const { createOverlayRegistry } = await import("@/keyboard/internal/overlays");
+    const { attachDomKeyboardSource } = await import("@/keyboard/internal/sources/dom.web");
+    const dispatched: Array<{ action: string; scope: string }> = [];
+    const pipeline = createKeyboardPipeline({
+      getContext: () => ({ isMac: true, usesDesktopBindings: true, commandCenterOpen: false }),
+      getBindings: () => DEFAULT_BINDINGS,
+      isCapturing: () => false,
+      dispatch: (match, input) => {
+        dispatched.push({ action: match.action, scope: input.focusScope });
+        return true;
+      },
+      overlays: createOverlayRegistry(),
+    });
+    const detach = attachDomKeyboardSource({
+      keyDown: pipeline.keyDown,
+      keyUp() {},
+      blur() {},
+      commandCenterOpen: () => false,
+    });
+    const canceled = (() => {
+      try {
+        return !dispatchMaximizeChord();
+      } finally {
+        detach();
+        pipeline.dispose();
+      }
+    })();
+    await nextFrame();
+
+    // The keyboard scope resolved to the terminal, and the chord still reached the app.
+    expect(dispatched).toEqual([{ action: "workspace.pane.maximize-toggle", scope: "terminal" }]);
+    expect(canceled).toBe(true);
+    // xterm's own handler never ran, so nothing followed the chord into the shell.
+    expect(mounted.terminalKeys).toEqual([]);
+    expect(mounted.inputs).toEqual([]);
+  });
+
   it("does not remap modified arrows on non-mac platforms", async () => {
     await page.viewport(900, 600);
     const mounted = createTerminalHost({ width: 720, height: 360, isMac: false });

@@ -2686,6 +2686,7 @@ export const ru: TranslationResources = {
         moveTabUp: "Переместить вкладку вверх",
         moveTabDown: "Переместить вкладку вниз",
         closePane: "Закрыть панель",
+        maximizePane: "Развернуть панель",
         newTerminal: "Новый терминал",
         searchFiles: "Поиск файлов",
         toggleCommandCenter: "Переключить командный центр",

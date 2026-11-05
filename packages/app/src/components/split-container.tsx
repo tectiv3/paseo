@@ -27,6 +27,7 @@ import { ResizeHandle } from "@/components/resize-handle";
 import { RetainedPanel } from "@/components/retained-panel";
 import {
   hasMultipleVisiblePanes,
+  removePaneFromSplitTree,
   resolveSplitContainerRoot,
   splitNodeContainsPane,
 } from "@/components/split-container-focus";
@@ -61,6 +62,10 @@ import {
   type WorkspaceLayout,
 } from "@/stores/workspace-layout-store";
 import type { WorkspaceTab } from "@/workspace-tabs/model";
+import {
+  selectMaximizedPaneId,
+  useWorkspacePaneMaximizeStore,
+} from "@/stores/workspace-pane-maximize-store";
 import { recordRenderProfileReasons, RenderProfile } from "@/utils/render-profiler";
 import { isNative } from "@/constants/platform";
 
@@ -190,12 +195,11 @@ export function SplitContainer({
   const inheritedWindowChromeCorners = useWindowChromeCorners();
   const windowChromeCorners = inheritedWindowChromeCorners;
   const { activeDragTabId, dropPreview, tabDropPreview } = useWorkspaceTabDrag();
-  const [maximizedPane, setMaximizedPane] = useState<{
-    workspaceKey: string;
-    paneId: string;
-  } | null>(null);
-  const maximizedPaneId =
-    maximizedPane?.workspaceKey === workspaceKey ? maximizedPane.paneId : null;
+  const maximizedPaneId = useWorkspacePaneMaximizeStore((state) =>
+    selectMaximizedPaneId(state, workspaceKey),
+  );
+  const togglePaneMaximized = useWorkspacePaneMaximizeStore((state) => state.togglePaneMaximized);
+  const clearPaneMaximized = useWorkspacePaneMaximizeStore((state) => state.clearPaneMaximized);
   const explorerSidebarPaneId = useWorkspaceLayoutStore((state) =>
     selectExplorerSidebarPaneId(state, workspaceKey),
   );
@@ -213,18 +217,21 @@ export function SplitContainer({
         !mainRoot ||
         !splitNodeContainsPane(mainRoot, maximizedPaneId))
     ) {
-      setMaximizedPane(null);
+      clearPaneMaximized(workspaceKey);
     }
-  }, [focusModeEnabled, mainRoot, maximizedPaneId, workspaceHasMultiplePanes]);
+  }, [
+    clearPaneMaximized,
+    focusModeEnabled,
+    mainRoot,
+    maximizedPaneId,
+    workspaceHasMultiplePanes,
+    workspaceKey,
+  ]);
   const handleTogglePaneMaximized = useCallback(
     (paneId: string) => {
-      setMaximizedPane((current) =>
-        current?.workspaceKey === workspaceKey && current.paneId === paneId
-          ? null
-          : { workspaceKey, paneId },
-      );
+      togglePaneMaximized({ workspaceKey, paneId });
     },
-    [workspaceKey],
+    [togglePaneMaximized, workspaceKey],
   );
   const splitRoot = useMemo(
     () =>
@@ -868,34 +875,6 @@ function wrapRootPaneForStableMount(node: SplitNode): SplitNode {
       direction: "horizontal",
       children: [node],
       sizes: [1],
-    },
-  };
-}
-
-function removePaneFromSplitTree(node: SplitNode, paneId: string | null): SplitNode | null {
-  if (!paneId) {
-    return node;
-  }
-  if (node.kind === "pane") {
-    return node.pane.id === paneId ? null : node;
-  }
-
-  const children = node.group.children.flatMap((child) => {
-    const nextChild = removePaneFromSplitTree(child, paneId);
-    return nextChild ? [nextChild] : [];
-  });
-  if (children.length === 0) {
-    return null;
-  }
-  if (children.length === 1) {
-    return children[0] ?? null;
-  }
-  return {
-    kind: "group",
-    group: {
-      ...node.group,
-      children,
-      sizes: children.map(() => 1 / children.length),
     },
   };
 }

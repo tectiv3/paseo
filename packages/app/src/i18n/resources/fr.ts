@@ -2700,6 +2700,7 @@ export const fr: TranslationResources = {
         moveTabUp: "Déplacer l’onglet vers le haut",
         moveTabDown: "Déplacer l’onglet vers le bas",
         closePane: "Fermer le panneau",
+        maximizePane: "Agrandir le panneau",
         newTerminal: "Nouveau terminal",
         searchFiles: "Rechercher des fichiers",
         toggleCommandCenter: "Afficher/masquer la palette de commandes",

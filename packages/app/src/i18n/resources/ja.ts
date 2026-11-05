@@ -2664,6 +2664,7 @@ export const ja: TranslationResources = {
         moveTabUp: "タブを上に移動",
         moveTabDown: "タブを下に移動",
         closePane: "ペインを閉じる",
+        maximizePane: "ペインを最大化",
         newTerminal: "新しいターミナル",
         searchFiles: "ファイルを検索",
         toggleCommandCenter: "コマンドセンターを切り替え",

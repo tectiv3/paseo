@@ -192,6 +192,7 @@ export const SHORTCUT_HELP_ROW_ORDER: Record<ShortcutSectionId, readonly string[
     "workspace-pane-move-tab-up",
     "workspace-pane-move-tab-down",
     "workspace-pane-close",
+    "workspace-pane-maximize-toggle",
   ],
   layout: ["toggle-left-sidebar", "toggle-right-sidebar", "toggle-both-sidebars", "toggle-focus"],
   "agent-input": [
@@ -232,6 +233,7 @@ const SHORTCUT_HELP_LABEL_KEYS: Record<string, string> = {
   "workspace-pane-move-tab-up": "settings.shortcuts.help.moveTabUp",
   "workspace-pane-move-tab-down": "settings.shortcuts.help.moveTabDown",
   "workspace-pane-close": "settings.shortcuts.help.closePane",
+  "workspace-pane-maximize-toggle": "settings.shortcuts.help.maximizePane",
   "workspace-terminal-new": "settings.shortcuts.help.newTerminal",
   "search-files": "settings.shortcuts.help.searchFiles",
   "toggle-command-center": "settings.shortcuts.help.toggleCommandCenter",
@@ -834,6 +836,33 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
       id: "workspace-pane-close",
       section: "tabs-panes",
       label: "Close pane",
+    },
+  },
+  // --- Maximize the focused pane ---
+  // Ghostty and iTerm2 both zoom the split the app is focused on, so these bindings carry no
+  // `terminal: false`: the chord has to arrive while a terminal pane owns the keyboard.
+  // This chord also preempts the composer's Shift+Mod+Enter newline path on purpose: Shift+Enter
+  // already inserts a newline, so that path is redundant and the pane action costs nothing.
+  {
+    id: "workspace-pane-maximize-toggle-cmd-shift-enter-mac",
+    action: "workspace.pane.maximize-toggle",
+    combo: "Cmd+Shift+Enter",
+    when: { mac: true },
+    help: {
+      id: "workspace-pane-maximize-toggle",
+      section: "tabs-panes",
+      label: "Maximize pane",
+    },
+  },
+  {
+    id: "workspace-pane-maximize-toggle-ctrl-shift-enter-non-mac",
+    action: "workspace.pane.maximize-toggle",
+    combo: "Ctrl+Shift+Enter",
+    when: { mac: false },
+    help: {
+      id: "workspace-pane-maximize-toggle",
+      section: "tabs-panes",
+      label: "Maximize pane",
     },
   },
   // --- New terminal ---

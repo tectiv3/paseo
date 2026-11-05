@@ -2610,6 +2610,7 @@ export const zhCN: TranslationResources = {
         moveTabUp: "向上移动标签",
         moveTabDown: "向下移动标签",
         closePane: "关闭窗格",
+        maximizePane: "最大化窗格",
         newTerminal: "新建终端",
         searchFiles: "搜索文件",
         toggleCommandCenter: "切换命令中心",

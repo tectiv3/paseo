@@ -84,3 +84,15 @@ its DOM-derived scope.
 Escape interrupts an agent only in the message input or an unclaimed surface.
 A focused terminal excludes that binding. The source leaves terminal Escape alone;
 terminal Escape/Ctrl forwarding is a separate feature.
+
+An app binding wins over pane-local key handling regardless of which pane kind has
+focus. Enter bindings in the table carry at least two modifiers, because
+single-modifier Enter is how both the terminal's enhanced input and the composer's
+newline/send work. The binding table is checked for this; give a new Enter row a
+second modifier instead of narrowing the check to one scope. The one exception is
+the dictation-confirm row, which hands plain Enter back to the composer when no
+dictation is running.
+
+Shortcuts do not reach content inside sandboxed frames: the file pane's html and
+document previews, and any plugin surface that embeds a frame. A browser pane is not
+in that list — its guest preload runs in every frame and forwards the published policy.

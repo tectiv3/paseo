@@ -1,6 +1,8 @@
 import { describe, expect, it } from "vitest";
 import {
   hasMultipleVisiblePanes,
+  removePaneFromSplitTree,
+  resolveMaximizeTogglePaneId,
   resolveSplitContainerRoot,
   splitNodeContainsPane,
 } from "@/components/split-container-focus";
@@ -60,5 +62,75 @@ describe("split focus root", () => {
         group: { ...root.group, children: [pane("left"), hiddenPane("right")] },
       }),
     ).toBe(false);
+  });
+});
+
+describe("maximize toggle target", () => {
+  const rootWithExplorer: SplitNode = {
+    kind: "group",
+    group: {
+      id: "shell",
+      direction: "horizontal",
+      children: [
+        {
+          kind: "group",
+          group: {
+            id: "main",
+            direction: "horizontal",
+            children: [pane("left"), pane("right")],
+            sizes: [0.5, 0.5],
+          },
+        },
+        pane("explorer"),
+      ],
+      sizes: [0.7, 0.3],
+    },
+  };
+
+  it("targets the focused pane of the main tree", () => {
+    expect(
+      resolveMaximizeTogglePaneId({
+        root: rootWithExplorer,
+        focusedPaneId: "right",
+        explorerPaneId: "explorer",
+      }),
+    ).toBe("right");
+  });
+
+  it("refuses the Explorer dock, the only pane, and an empty focus", () => {
+    expect(
+      resolveMaximizeTogglePaneId({
+        root: rootWithExplorer,
+        focusedPaneId: "explorer",
+        explorerPaneId: "explorer",
+      }),
+    ).toBeNull();
+    expect(
+      resolveMaximizeTogglePaneId({
+        root: rootWithExplorer,
+        focusedPaneId: "left",
+        explorerPaneId: null,
+      }),
+    ).toBe("left");
+    expect(
+      resolveMaximizeTogglePaneId({
+        root: pane("left"),
+        focusedPaneId: "left",
+        explorerPaneId: null,
+      }),
+    ).toBeNull();
+    expect(
+      resolveMaximizeTogglePaneId({
+        root: rootWithExplorer,
+        focusedPaneId: null,
+        explorerPaneId: "explorer",
+      }),
+    ).toBeNull();
+  });
+
+  it("drops one of two main panes down to a single pane", () => {
+    expect(removePaneFromSplitTree(root, "right")).toEqual(pane("left"));
+    expect(removePaneFromSplitTree(pane("left"), "left")).toBeNull();
+    expect(removePaneFromSplitTree(root, null)).toBe(root);
   });
 });

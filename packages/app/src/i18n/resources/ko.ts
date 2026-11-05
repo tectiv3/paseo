@@ -2653,6 +2653,7 @@ export const ko: TranslationResources = {
         moveTabUp: "탭을 위로 이동",
         moveTabDown: "탭을 아래로 이동",
         closePane: "창 닫기",
+        maximizePane: "창 최대화",
         newTerminal: "새 터미널",
         searchFiles: "파일 검색",
         toggleCommandCenter: "명령 센터 토글",
