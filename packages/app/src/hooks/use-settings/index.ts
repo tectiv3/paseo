@@ -39,6 +39,7 @@ import {
   parseTerminalScrollbackLines,
   resolveContentMaxWidth,
   resolveContentMaxWidthToken,
+  resolveUserMessageBubbleAlpha,
   sanitizeFontFamily,
   saveAppSettings as saveAppSettingsPure,
   type AppSettings,
@@ -83,6 +84,7 @@ export {
   parseTerminalScrollbackLines,
   resolveContentMaxWidth,
   resolveContentMaxWidthToken,
+  resolveUserMessageBubbleAlpha,
   sanitizeFontFamily,
 };
 export type {

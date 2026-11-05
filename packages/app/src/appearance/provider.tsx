@@ -11,6 +11,7 @@ import { UnistylesRuntime } from "react-native-unistyles";
 import {
   DEFAULT_THEME_PREFERENCE,
   resolveContentMaxWidthToken,
+  resolveUserMessageBubbleAlpha,
   useAppSettings,
   type AppSettings,
 } from "@/hooks/use-settings";
@@ -78,6 +79,9 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
         contentMaxWidth: settings.contentMaxWidth,
         contentFullWidth: settings.contentFullWidth,
       }),
+      userMessageBubbleAlpha: resolveUserMessageBubbleAlpha({
+        userMessageBubbleOpacity: settings.userMessageBubbleOpacity,
+      }),
       syntaxTheme: settings.syntaxTheme,
     });
     setHasAppliedAppearance(true);
@@ -92,6 +96,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     settings.codeFontSize,
     settings.contentMaxWidth,
     settings.contentFullWidth,
+    settings.userMessageBubbleOpacity,
     settings.syntaxTheme,
   ]);
 

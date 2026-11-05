@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from "vitest";
 import { darkHighlightColors, resolveSyntaxColors } from "@getpaseo/highlight";
-import { DEFAULT_UI_FONT_STACK, REGISTERED_THEMES } from "@/styles/theme";
+import { DEFAULT_UI_FONT_STACK, REGISTERED_THEMES, surfaceScrim } from "@/styles/theme";
 import { applyAppearance, type AppearanceInput } from "./apply";
 
 // Override the global react-native-unistyles mock (vitest.setup.ts) so that
@@ -38,10 +38,15 @@ interface FakeTheme {
   };
   lineHeight: { diff: number };
   contentMaxWidth: number | undefined;
-  colors: { foreground: string; syntax: Record<string, string> };
+  colors: {
+    foreground: string;
+    surface3: string;
+    userMessageSurface?: string;
+    syntax: Record<string, string>;
+  };
 }
 
-function makeFakeTheme(): FakeTheme {
+function makeFakeTheme(surface3 = "#e4e4e7"): FakeTheme {
   return {
     colorScheme: "dark",
     fontFamily: { ui: "seed-ui-stack", mono: "seed-mono-stack" },
@@ -58,7 +63,7 @@ function makeFakeTheme(): FakeTheme {
     },
     lineHeight: { diff: 22 },
     contentMaxWidth: 820,
-    colors: { foreground: "#fff", syntax: {} },
+    colors: { foreground: "#fff", surface3, syntax: {} },
   };
 }
 
@@ -70,6 +75,7 @@ function makeInput(overrides: Partial<AppearanceInput> = {}): AppearanceInput {
     contentFontSize: 15,
     codeFontSize: 12,
     contentMaxWidth: 820,
+    userMessageBubbleAlpha: 0.6,
     syntaxTheme: "one",
     ...overrides,
   };
@@ -208,5 +214,26 @@ describe("applyAppearance", () => {
     // makeFakeTheme().colorScheme === "dark" -> github resolves to the dark palette.
     expect(runCapturedUpdater().colors.syntax).toEqual(darkHighlightColors);
     expect(runCapturedUpdater().colors.syntax).toEqual(resolveSyntaxColors("github", "dark"));
+  });
+
+  it("derives the user message bubble fill from each theme's own surface3", () => {
+    applyAppearance(makeInput({ userMessageBubbleAlpha: 0.35 }));
+
+    for (const [key, updater] of updateTheme.mock.calls) {
+      const authored = REGISTERED_THEMES[key as keyof typeof REGISTERED_THEMES];
+      const patched = (updater as unknown as ThemeUpdater)(makeFakeTheme(authored.colors.surface3));
+      expect(patched.colors.userMessageSurface).toBe(surfaceScrim(authored.colors.surface3, 0.35));
+    }
+  });
+
+  it("rewrites the bubble fill on re-apply instead of composing onto it", () => {
+    applyAppearance(makeInput({ userMessageBubbleAlpha: 0.6 }));
+    const translucent = runCapturedUpdater();
+
+    applyAppearance(makeInput({ userMessageBubbleAlpha: 1 }));
+    const updater = updateTheme.mock.calls.at(-1)?.[1] as unknown as ThemeUpdater;
+    const opaque = updater(translucent);
+
+    expect(opaque.colors.userMessageSurface).toBe(surfaceScrim(makeFakeTheme().colors.surface3, 1));
   });
 });

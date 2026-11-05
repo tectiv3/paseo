@@ -16,6 +16,7 @@ import {
   parseTerminalScrollbackLines,
   resolveContentMaxWidth,
   resolveContentMaxWidthToken,
+  resolveUserMessageBubbleAlpha,
   sanitizeFontFamily,
   saveAppSettings,
   type SettingsDeps,
@@ -1179,6 +1180,44 @@ describe("content max width", () => {
 
     expect(loaded.contentFullWidth).toBe(false);
     expect(resolveContentMaxWidthToken(loaded)).toBe(DEFAULT_CONTENT_MAX_WIDTH);
+  });
+});
+
+describe("user message bubble opacity", () => {
+  it("defaults to subtle", async () => {
+    const loaded = await loadAppSettingsFromStorage(makeDeps());
+
+    expect(loaded.userMessageBubbleOpacity).toBe("subtle");
+    expect(resolveUserMessageBubbleAlpha(loaded)).toBe(0.6);
+  });
+
+  it("drops malformed and unknown values back to subtle", async () => {
+    const load = (userMessageBubbleOpacity: unknown) =>
+      loadAppSettingsFromStorage(
+        makeDeps({
+          storage: createInMemoryKeyValueStorage({
+            [APP_SETTINGS_KEY]: JSON.stringify({ userMessageBubbleOpacity }),
+          }),
+        }),
+      );
+
+    expect((await load("translucent")).userMessageBubbleOpacity).toBe("subtle");
+    expect((await load(42)).userMessageBubbleOpacity).toBe("subtle");
+    expect((await load(null)).userMessageBubbleOpacity).toBe("subtle");
+  });
+
+  it("round-trips a picked level through storage", async () => {
+    const deps = makeDeps();
+    const queryClient = new QueryClient();
+
+    await saveAppSettings({ queryClient, updates: { userMessageBubbleOpacity: "ghost" }, deps });
+    expect(JSON.parse(deps.storage.entries.get(APP_SETTINGS_KEY) ?? "null")).toMatchObject({
+      userMessageBubbleOpacity: "ghost",
+    });
+
+    const loaded = await loadAppSettingsFromStorage(deps);
+    expect(loaded.userMessageBubbleOpacity).toBe("ghost");
+    expect(resolveUserMessageBubbleAlpha(loaded)).toBe(0.35);
   });
 });
 

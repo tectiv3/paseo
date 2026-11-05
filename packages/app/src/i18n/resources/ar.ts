@@ -2571,6 +2571,11 @@ export const ar: TranslationResources = {
           pureBlack: "أسود خالص",
           auto: "نظام",
         },
+        messageBubble: "فقاعة الرسالة",
+        messageBubbleHint: "خلفية الرسائل التي ترسلها",
+        messageBubbleSolid: "معتم",
+        messageBubbleSubtle: "خفيف",
+        messageBubbleGhost: "شفاف",
       },
       detailLevel: {
         title: "مستوى التفاصيل",

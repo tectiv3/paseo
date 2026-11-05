@@ -21,10 +21,14 @@ import {
 import { isNative } from "@/constants/platform";
 import {
   DEFAULT_CONTENT_MAX_WIDTH,
+  DEFAULT_USER_MESSAGE_BUBBLE_OPACITY,
   FONT_SIZE,
   PLUGIN_THEME_PREFERENCE,
   THEME_OPTIONS,
+  USER_MESSAGE_BUBBLE_OPACITY_LEVELS,
+  USER_MESSAGE_SURFACE_ALPHAS,
   type ThemePreference,
+  type UserMessageBubbleOpacity,
 } from "@/styles/theme";
 import { z } from "zod";
 import { APP_SETTINGS_KEY, LEGACY_SETTINGS_KEY } from "./keys";
@@ -94,6 +98,8 @@ export interface AppSettings {
   /** Full-width content drops the cap entirely, keeping `contentMaxWidth` for when it is off. */
   contentFullWidth: boolean;
   syntaxTheme: SyntaxThemeId; // default "one"
+  /** Transparency of the user's own chat-message bubble background. */
+  userMessageBubbleOpacity: UserMessageBubbleOpacity;
   workspaceTitleSource: WorkspaceTitleSource;
   sidebarWorkspaceTrailing: SidebarWorkspaceTrailing;
   sidebarRowItems: SidebarRowItems;
@@ -155,6 +161,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   contentMaxWidth: null,
   contentFullWidth: false,
   syntaxTheme: "one",
+  userMessageBubbleOpacity: DEFAULT_USER_MESSAGE_BUBBLE_OPACITY,
   workspaceTitleSource: "title",
   sidebarWorkspaceTrailing: "timestamp",
   sidebarRowItems: DEFAULT_SIDEBAR_ROW_ITEMS,
@@ -250,6 +257,9 @@ const StoredAppSettingsSchema = z
       .catch(null),
     contentFullWidth: z.boolean().catch(false),
     syntaxTheme: z.string().refine(isSyntaxThemeId).catch("one"),
+    userMessageBubbleOpacity: z
+      .enum(USER_MESSAGE_BUBBLE_OPACITY_LEVELS)
+      .catch(DEFAULT_USER_MESSAGE_BUBBLE_OPACITY),
     workspaceTitleSource: z.enum(["title", "branch"]).catch("title"),
     sidebarWorkspaceTrailing: z.enum(["diff", "timestamp", "none"]).catch("timestamp"),
     sidebarRowItems: SidebarRowItemsSchema,
@@ -513,6 +523,13 @@ export function resolveContentMaxWidthToken(
   settings: Pick<AppSettings, "contentMaxWidth" | "contentFullWidth">,
 ): number | undefined {
   return settings.contentFullWidth ? undefined : resolveContentMaxWidth(settings);
+}
+
+/** Fill alpha for the user message bubble; the theme turns it into a color per palette. */
+export function resolveUserMessageBubbleAlpha(
+  settings: Pick<AppSettings, "userMessageBubbleOpacity">,
+): number {
+  return USER_MESSAGE_SURFACE_ALPHAS[settings.userMessageBubbleOpacity];
 }
 
 export function parseClampedFontSize(

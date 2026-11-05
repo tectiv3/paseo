@@ -2508,6 +2508,11 @@ export const zhCN: TranslationResources = {
           pureBlack: "纯黑",
           auto: "系统",
         },
+        messageBubble: "消息气泡",
+        messageBubbleHint: "你发送的消息的背景",
+        messageBubbleSolid: "实心",
+        messageBubbleSubtle: "浅淡",
+        messageBubbleGhost: "透明",
       },
       detailLevel: {
         title: "详细程度",

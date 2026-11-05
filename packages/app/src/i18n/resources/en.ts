@@ -2662,6 +2662,11 @@ export const en = {
           pureBlack: "Pure black",
           auto: "System",
         },
+        messageBubble: "Message bubble",
+        messageBubbleHint: "Background behind the messages you send",
+        messageBubbleSolid: "Solid",
+        messageBubbleSubtle: "Subtle",
+        messageBubbleGhost: "Ghost",
       },
       detailLevel: {
         title: "Detail level",

@@ -2558,6 +2558,11 @@ export const ja: TranslationResources = {
           pureBlack: "ピュアブラック",
           auto: "システム",
         },
+        messageBubble: "メッセージの吹き出し",
+        messageBubbleHint: "送信したメッセージの背景",
+        messageBubbleSolid: "不透明",
+        messageBubbleSubtle: "控えめ",
+        messageBubbleGhost: "ごく薄い",
       },
       detailLevel: {
         title: "詳細レベル",

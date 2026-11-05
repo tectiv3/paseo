@@ -2549,6 +2549,11 @@ export const ko: TranslationResources = {
           pureBlack: "순수 검정",
           auto: "시스템",
         },
+        messageBubble: "메시지 말풍선",
+        messageBubbleHint: "보낸 메시지의 배경",
+        messageBubbleSolid: "불투명",
+        messageBubbleSubtle: "은은하게",
+        messageBubbleGhost: "아주 옅게",
       },
       detailLevel: {
         title: "세부 수준",

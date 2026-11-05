@@ -5,6 +5,7 @@ import {
   DEFAULT_MONO_FONT_STACK,
   FONT_SIZE,
   REGISTERED_THEMES,
+  surfaceScrim,
   type Theme,
 } from "@/styles/theme";
 import { applyRootUiFont } from "./apply-root-font";
@@ -18,6 +19,7 @@ export interface AppearanceInput {
   contentFontSize: number; // already clamped
   codeFontSize: number; // already clamped
   contentMaxWidth: number | undefined; // already clamped, default resolved; undefined = no cap
+  userMessageBubbleAlpha: number; // resolved from `userMessageBubbleOpacity`
   syntaxTheme: SyntaxThemeId;
 }
 
@@ -56,8 +58,8 @@ function scaleFontSize(
  * always current and makes ordering vs `setTheme`/`setAdaptiveThemes` irrelevant.
  *
  * The updater preserves the active theme wholesale (surfaces, accents,
- * terminal) and only patches the font ramp, content width, and syntax palette.
- * `updateTheme` replaces the stored theme rather than merging, so we spread
+ * terminal) and only patches the font ramp, content width, the user message bubble fill, and
+ * syntax palette. `updateTheme` replaces the stored theme rather than merging, so we spread
  * `...t` first.
  */
 export function applyAppearance(input: AppearanceInput): void {
@@ -81,6 +83,9 @@ export function applyAppearance(input: AppearanceInput): void {
         input.codeFontSize,
       );
       const lineHeight = { ...t.lineHeight, diff: diffLineHeight };
+      // `surface3` is never patched, so deriving the bubble fill from it every time keeps
+      // repeated applies stable — never compose the alpha onto an already-composed color.
+      const userMessageSurface = surfaceScrim(t.colors.surface3, input.userMessageBubbleAlpha);
       if (t.colorScheme === "light") {
         return {
           ...t,
@@ -88,7 +93,11 @@ export function applyAppearance(input: AppearanceInput): void {
           fontSize,
           lineHeight,
           contentMaxWidth: input.contentMaxWidth,
-          colors: { ...t.colors, syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme) },
+          colors: {
+            ...t.colors,
+            syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
+            userMessageSurface,
+          },
         };
       }
       return {
@@ -97,7 +106,11 @@ export function applyAppearance(input: AppearanceInput): void {
         fontSize,
         lineHeight,
         contentMaxWidth: input.contentMaxWidth,
-        colors: { ...t.colors, syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme) },
+        colors: {
+          ...t.colors,
+          syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
+          userMessageSurface,
+        },
       };
     });
   }

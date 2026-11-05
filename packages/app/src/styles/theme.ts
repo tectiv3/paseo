@@ -230,7 +230,23 @@ const darkStatusDotColors = {
 // touches. Recompute these four numbers if surface0 or foregroundMuted moves.
 const CHAT_BACKGROUND_SCRIM_ALPHA = 0.9;
 
-function surfaceScrim(surface: string, alpha: number): string {
+/**
+ * The user's own message bubble is the one fill the reader controls, so its translucency is a
+ * preference rather than a fixed token: `surface3` itself stays opaque for the shared fills
+ * (segments, status pills, secondary buttons) and the bubble gets a derived color instead.
+ */
+export const USER_MESSAGE_BUBBLE_OPACITY_LEVELS = ["solid", "subtle", "ghost"] as const;
+export type UserMessageBubbleOpacity = (typeof USER_MESSAGE_BUBBLE_OPACITY_LEVELS)[number];
+export const USER_MESSAGE_SURFACE_ALPHAS: Record<UserMessageBubbleOpacity, number> = {
+  // 0.6 keeps the bubble clearly filled against surface0 without ever reading as chrome; 0.35 is
+  // the floor where the rounded edge still bounds the text instead of dissolving into the chat.
+  solid: 1,
+  subtle: 0.6,
+  ghost: 0.35,
+};
+export const DEFAULT_USER_MESSAGE_BUBBLE_OPACITY: UserMessageBubbleOpacity = "subtle";
+
+export function surfaceScrim(surface: string, alpha: number): string {
   const hex = surface.replace("#", "");
   const expanded = hex.length === 3 ? hex.replace(/./g, (digit) => digit + digit) : hex;
   const red = Number.parseInt(expanded.slice(0, 2), 16);
@@ -293,6 +309,10 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     surfaceSidebarSelected: tint.surface4,
     surfaceWorkspace: tint.surface0,
     chatBackgroundScrim: surfaceScrim(tint.surface0, CHAT_BACKGROUND_SCRIM_ALPHA),
+    userMessageSurface: surfaceScrim(
+      tint.surface3,
+      USER_MESSAGE_SURFACE_ALPHAS[DEFAULT_USER_MESSAGE_BUBBLE_OPACITY],
+    ),
     interactionHighlight: "rgba(0, 0, 0, 0.06)",
 
     foreground: tint.foreground,
@@ -425,6 +445,10 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     surfaceSidebarSelected: tint.surface2,
     surfaceWorkspace: tint.surface1,
     chatBackgroundScrim: surfaceScrim(tint.surface0, CHAT_BACKGROUND_SCRIM_ALPHA),
+    userMessageSurface: surfaceScrim(
+      tint.surface3,
+      USER_MESSAGE_SURFACE_ALPHAS[DEFAULT_USER_MESSAGE_BUBBLE_OPACITY],
+    ),
     interactionHighlight: "rgba(255, 255, 255, 0.08)",
 
     foreground,

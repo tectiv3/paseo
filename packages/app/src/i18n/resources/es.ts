@@ -2591,6 +2591,11 @@ export const es: TranslationResources = {
           pureBlack: "Negro puro",
           auto: "Sistema",
         },
+        messageBubble: "Burbuja de mensaje",
+        messageBubbleHint: "Fondo de los mensajes que envías",
+        messageBubbleSolid: "Sólido",
+        messageBubbleSubtle: "Sutil",
+        messageBubbleGhost: "Tenue",
       },
       detailLevel: {
         title: "Nivel de detalle",

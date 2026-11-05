@@ -2573,6 +2573,11 @@ export const ptBR: TranslationResources = {
           pureBlack: "Preto puro",
           auto: "Sistema",
         },
+        messageBubble: "Balão da mensagem",
+        messageBubbleHint: "Fundo das mensagens que você envia",
+        messageBubbleSolid: "Sólido",
+        messageBubbleSubtle: "Sutil",
+        messageBubbleGhost: "Transparente",
       },
       detailLevel: {
         title: "Nível de detalhe",

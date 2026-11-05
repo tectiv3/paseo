@@ -2592,6 +2592,11 @@ export const fr: TranslationResources = {
           pureBlack: "Noir pur",
           auto: "Système",
         },
+        messageBubble: "Bulle de message",
+        messageBubbleHint: "Arrière-plan des messages que vous envoyez",
+        messageBubbleSolid: "Opaque",
+        messageBubbleSubtle: "Subtil",
+        messageBubbleGhost: "Transparent",
       },
       detailLevel: {
         title: "Niveau de détail",

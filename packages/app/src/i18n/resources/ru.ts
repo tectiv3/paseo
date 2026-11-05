@@ -2579,6 +2579,11 @@ export const ru: TranslationResources = {
           pureBlack: "Абсолютно чёрная",
           auto: "Системная",
         },
+        messageBubble: "Пузырь сообщения",
+        messageBubbleHint: "Фон отправленных вами сообщений",
+        messageBubbleSolid: "Плотный",
+        messageBubbleSubtle: "Лёгкий",
+        messageBubbleGhost: "Прозрачный",
       },
       detailLevel: {
         title: "Уровень детализации",

@@ -10,6 +10,7 @@ import {
 } from "@getpaseo/highlight";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
+import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { SettingsCard, SettingsRow } from "@/components/settings";
 import { Switch } from "@/components/ui/switch";
@@ -33,7 +34,11 @@ import {
   useAppSettings,
   type AppSettings,
 } from "@/hooks/use-settings";
-import { DEFAULT_MONO_FONT_STACK, DEFAULT_UI_FONT_STACK } from "@/styles/theme";
+import {
+  DEFAULT_MONO_FONT_STACK,
+  DEFAULT_UI_FONT_STACK,
+  type UserMessageBubbleOpacity,
+} from "@/styles/theme";
 import { isNative } from "@/constants/platform";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
@@ -259,6 +264,42 @@ function ContentFullWidthRow({ value, onChange }: ContentFullWidthRowProps) {
 }
 
 // ---------------------------------------------------------------------------
+// User message bubble transparency (commits immediately)
+// ---------------------------------------------------------------------------
+
+interface UserMessageBubbleRowProps {
+  value: AppSettings["userMessageBubbleOpacity"];
+  onChange: (value: UserMessageBubbleOpacity) => void;
+}
+
+function UserMessageBubbleRow({ value, onChange }: UserMessageBubbleRowProps) {
+  const { t } = useTranslation();
+  const options = useMemo(
+    () =>
+      [
+        { value: "solid", label: t("settings.appearance.theme.messageBubbleSolid") },
+        { value: "subtle", label: t("settings.appearance.theme.messageBubbleSubtle") },
+        { value: "ghost", label: t("settings.appearance.theme.messageBubbleGhost") },
+      ] satisfies SegmentedControlOption<UserMessageBubbleOpacity>[],
+    [t],
+  );
+
+  return (
+    <SettingsRow
+      label={t("settings.appearance.theme.messageBubble")}
+      hint={t("settings.appearance.theme.messageBubbleHint")}
+    >
+      <SegmentedControl
+        options={options}
+        value={value}
+        onValueChange={onChange}
+        testID="user-message-bubble-opacity"
+      />
+    </SettingsRow>
+  );
+}
+
+// ---------------------------------------------------------------------------
 // Syntax highlight theme picker (commits immediately)
 // ---------------------------------------------------------------------------
 
@@ -363,6 +404,13 @@ export function AppearanceSection() {
   const handleContentFullWidthChange = useCallback(
     (contentFullWidth: boolean) => {
       void updateSettings({ contentFullWidth });
+    },
+    [updateSettings],
+  );
+
+  const handleUserMessageBubbleOpacityChange = useCallback(
+    (userMessageBubbleOpacity: UserMessageBubbleOpacity) => {
+      void updateSettings({ userMessageBubbleOpacity });
     },
     [updateSettings],
   );
@@ -472,6 +520,12 @@ export function AppearanceSection() {
         <View style={[settingsStyles.card, styles.themeCard]}>
           <ThemePicker />
         </View>
+        <SettingsCard>
+          <UserMessageBubbleRow
+            value={settings.userMessageBubbleOpacity}
+            onChange={handleUserMessageBubbleOpacityChange}
+          />
+        </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.fonts.title")}>
         <View style={settingsStyles.card}>
