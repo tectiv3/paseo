@@ -5,6 +5,7 @@ import type {
   AgentStreamEvent,
 } from "../../../agent-sdk-types.js";
 import type { PiAgentMessage } from "../rpc-types.js";
+import type { ProviderSubagentInputEvent } from "../../../provider-subagents/store.js";
 import { mapPiChildSession, PiChildSessionFollower } from "./child-session.js";
 import type {
   PiExtension,
@@ -40,6 +41,12 @@ export class PiExtensionHost {
   private readonly sessions: Session[] = [];
   private remainingHydrationBytes: number;
   private readonly followers = new Map<string, Follower>();
+  /** Latest descriptor title per child: the agent name the subtitle leads with. */
+  private readonly titles = new Map<string, string>();
+  /** Children whose producer set its own subtitle, which generated stats must not overwrite. */
+  private readonly authoredSubtitles = new Set<string>();
+  /** Last subtitle generated per child, so a re-read file cannot restate it. */
+  private readonly childSubtitles = new Map<string, string>();
   private onFollowEvent?: (event: AgentStreamEvent) => void;
   private followTimer?: ReturnType<typeof setInterval>;
   private pollingExtensions = false;
@@ -48,7 +55,12 @@ export class PiExtensionHost {
     extensions: readonly PiExtension[],
     private readonly logger?: Pick<Logger, "warn">,
     hydrationByteBudget = Number.POSITIVE_INFINITY,
-    private readonly readChildSession: typeof mapPiChildSession = mapPiChildSession,
+    private readonly readChildSession: (
+      id: string,
+      file: string,
+      maxBytes?: number,
+      agentName?: string,
+    ) => Promise<ProviderSubagentInputEvent[]> = mapPiChildSession,
   ) {
     this.remainingHydrationBytes = hydrationByteBudget;
     for (const extension of extensions) {
@@ -78,7 +90,10 @@ export class PiExtensionHost {
       .then(async () => {
         const events = await follower.reader.readNew();
         for (const event of events) {
-          this.onFollowEvent?.({ type: "provider_subagent", provider: "pi", event });
+          const childEvent = this.mapChildEvent(id, event);
+          if (childEvent) {
+            this.onFollowEvent?.({ type: "provider_subagent", provider: "pi", event: childEvent });
+          }
         }
         return undefined;
       })
@@ -157,6 +172,7 @@ export class PiExtensionHost {
     id: string,
     mapping: T,
   ): PiExtensionOutput<T> {
+    this.notePresentation(mapping.subagents);
     const events: AgentStreamEvent[] = [
       ...("timeline" in mapping ? (mapping.timeline ?? []) : []).map(
         (item): AgentStreamEvent => ({ type: "timeline", provider: "pi", item }),
@@ -177,13 +193,46 @@ export class PiExtensionHost {
     return { ...mapping, events, hydration };
   }
 
+  /**
+   * A producer-authored subtitle can be a human-attention signal ("Needs help"); generated stats
+   * stay out of its way. Titles are the agent names those subtitles lead with.
+   */
+  private notePresentation(events: ProviderSubagentInputEvent[] | undefined): void {
+    for (const event of events ?? []) {
+      if (event.type !== "upsert") continue;
+      const title = event.title?.trim();
+      if (title) this.titles.set(event.id, title);
+      if (event.subtitle === null) this.authoredSubtitles.delete(event.id);
+      else if (event.subtitle?.trim()) this.authoredSubtitles.add(event.id);
+    }
+  }
+
+  /**
+   * One presentation rule for both read paths: a producer-authored subtitle wins, and a generated
+   * subtitle is dropped when it repeats the last one emitted for that child.
+   */
+  private mapChildEvent(
+    id: string,
+    event: ProviderSubagentInputEvent,
+  ): ProviderSubagentInputEvent | undefined {
+    if (event.type !== "upsert") return event;
+    if (this.authoredSubtitles.has(id)) return undefined;
+    const subtitle = event.subtitle?.trim();
+    if (!subtitle) return event;
+    if (this.childSubtitles.get(id) === subtitle) return undefined;
+    this.childSubtitles.set(id, subtitle);
+    return event;
+  }
+
   private async followChildren(
     mapping: PiExtensionToolMapping | PiExtensionCustomMapping,
   ): Promise<AgentStreamEvent[]> {
     for (const { id, file } of mapping.childSessions ?? []) {
       if (!this.followers.has(id)) {
         this.followers.set(id, {
-          reader: new PiChildSessionFollower(id, file),
+          reader: new PiChildSessionFollower(id, file, undefined, {
+            agentName: () => this.titles.get(id),
+          }),
           pending: Promise.resolve(),
         });
       }
@@ -210,9 +259,11 @@ export class PiExtensionHost {
         const bytes = Math.min(this.remainingHydrationBytes, 2 * 1024 * 1024);
         if (bytes <= 0) return [];
         this.remainingHydrationBytes -= bytes;
-        return (await this.readChildSession(id, file, bytes)).map(
-          (event): AgentStreamEvent => ({ type: "provider_subagent", provider: "pi", event }),
-        );
+        const events = await this.readChildSession(id, file, bytes, this.titles.get(id));
+        return events.flatMap((raw): AgentStreamEvent[] => {
+          const event = this.mapChildEvent(id, raw);
+          return event ? [{ type: "provider_subagent", provider: "pi", event }] : [];
+        });
       }),
     );
     return groups.flat();

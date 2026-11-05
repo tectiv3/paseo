@@ -2,6 +2,7 @@ import { z } from "zod";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { extractTextFromToolResult } from "../../tool-call-mapper.js";
+import { buildPiSubagentSubtitle } from "../../subagent-presentation.js";
 import type { PiExtension, PiExtensionToolCall, PiExtensionToolMapping } from "../contract.js";
 
 const Args = z
@@ -12,6 +13,17 @@ const Args = z
     action: z.unknown().optional(),
   })
   .passthrough();
+const Usage = z
+  .object({
+    input: z.number().optional(),
+    output: z.number().optional(),
+    cacheRead: z.number().optional(),
+    cacheWrite: z.number().optional(),
+    cost: z.number().optional(),
+    contextTokens: z.number().optional(),
+    turns: z.number().optional(),
+  })
+  .passthrough();
 const Row = z
   .object({
     index: z.number().int().nonnegative().optional(),
@@ -19,6 +31,8 @@ const Row = z
     exitCode: z.number().optional(),
     success: z.boolean().optional(),
     sessionFile: z.string().trim().min(1).optional(),
+    model: z.string().trim().min(1).optional(),
+    usage: Usage.optional(),
   })
   .passthrough();
 const Completion = z
@@ -88,12 +102,20 @@ export const piSubagents: PiExtension = {
       const childSessions: NonNullable<PiExtensionToolMapping["childSessions"]> = [];
       for (const [index, row] of rows.entries()) {
         const id = rows.length === 1 ? owner : `${owner}:${row.index ?? index}`;
+        // A finished row carries the run's totals, so it settles the subtitle the follower was
+        // updating while the child ran.
+        const subtitle = buildPiSubagentSubtitle({
+          agent: row.agent,
+          model: row.model,
+          usage: row.usage,
+        });
         subagents.push({
           type: "upsert",
           id,
           title: row.agent,
           description,
           toolCallId: owner,
+          ...(subtitle ? { subtitle } : {}),
           status:
             failed || row.success === false || (row.success !== true && row.exitCode !== 0)
               ? "failed"

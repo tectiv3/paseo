@@ -1,6 +1,6 @@
 import { describe, expect, test } from "vitest";
 import { fileURLToPath } from "node:url";
-import { mkdtemp, writeFile, rm } from "node:fs/promises";
+import { appendFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPiExtensionHost } from "../index.js";
@@ -11,6 +11,11 @@ import {
   type PiTrackedToolCall,
 } from "../../tool-call-mapper.js";
 import { mapPiChildSession } from "../child-session.js";
+import {
+  buildPiSubagentSubtitle,
+  PiSubagentUsageAccumulator,
+} from "../../subagent-presentation.js";
+import { ProviderSubagentStore } from "../../../../provider-subagents/store.js";
 import { readSubagentFixture, verifySubagentFixture } from "../subagent-fixture-test.js";
 import pino from "pino";
 import { PiRpcAgentClient } from "../../agent.js";
@@ -44,6 +49,172 @@ function hasCompletedChild(events: AgentStreamEvent[]) {
       event.event.status === "completed",
   );
 }
+
+function childAssistantLine(usage: Record<string, unknown>, model = "test-model"): string {
+  return `${JSON.stringify({
+    type: "message",
+    message: { role: "assistant", model, usage, content: [{ type: "text", text: "step" }] },
+  })}\n`;
+}
+
+describe("pi subagent presentation", () => {
+  test.each([
+    { facts: {}, expected: undefined },
+    { facts: { agent: "scout" }, expected: undefined },
+    {
+      facts: {
+        agent: "scout",
+        usage: { turns: 0, input: 0, output: 0, cost: 0, contextTokens: 0 },
+      },
+      expected: undefined,
+    },
+    { facts: { agent: "scout", usage: { turns: 1 } }, expected: "scout · 1t" },
+    { facts: { model: "m", usage: { output: 5 } }, expected: "m · ↓5" },
+    {
+      facts: {
+        agent: "scout",
+        model: "anthropic/claude-x",
+        usage: { turns: 3, input: 12_400, output: 900, contextTokens: 101_000, cost: 1.234 },
+      },
+      expected: "scout · anthropic/claude-x · 3t · ctx 101k · ↑12k ↓900 · $1.23",
+    },
+  ])("formats $facts", ({ facts, expected }) => {
+    expect(buildPiSubagentSubtitle(facts)).toBe(expected);
+  });
+
+  test("sums assistant usage and keeps the last context reading", () => {
+    const accumulator = new PiSubagentUsageAccumulator();
+    accumulator.add({
+      model: "m1",
+      usage: {
+        input: 10,
+        output: 2,
+        cacheRead: 100,
+        cacheWrite: 5,
+        totalTokens: 117,
+        cost: { total: 0.5 },
+      },
+    });
+    // An errored turn persists its usage shape with every counter at zero.
+    accumulator.add({
+      model: "m2",
+      usage: {
+        input: 0,
+        output: 0,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 0,
+        cost: { total: 0 },
+      },
+    });
+    accumulator.add({
+      usage: {
+        input: 20,
+        output: 3,
+        cacheRead: 0,
+        cacheWrite: 0,
+        totalTokens: 140,
+        cost: { total: 0.25 },
+      },
+    });
+    expect(accumulator.facts()).toEqual({
+      model: "m1",
+      usage: {
+        input: 30,
+        output: 5,
+        cacheRead: 100,
+        cacheWrite: 5,
+        cost: 0.75,
+        contextTokens: 140,
+        turns: 2,
+      },
+    });
+  });
+
+  test("emits a subtitle for a running async child only when the stats change", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "paseo-pi-subtitle-"));
+    const file = join(dir, "child.jsonl");
+    const subtitles: string[] = [];
+    let timelines = 0;
+    const host = createPiExtensionHost();
+    try {
+      host.follow((event) => {
+        if (event.type !== "provider_subagent") return;
+        if (event.event.type === "timeline") timelines += 1;
+        else if (event.event.type === "upsert" && event.event.subtitle) {
+          subtitles.push(event.event.subtitle);
+        }
+      });
+      host.mapToolCall({
+        callId: "call-1",
+        toolName: "subagent",
+        args: { agent: "scout", task: "Inspect", async: true },
+        status: "completed",
+        result: {
+          details: { mode: "single", runId: "run-1", asyncId: "run-1", asyncDir: dir, results: [] },
+        },
+      });
+      await writeFile(
+        file,
+        childAssistantLine({ input: 1000, output: 10, totalTokens: 1010, cost: { total: 0.25 } }),
+      );
+      await writeFile(
+        join(dir, "status.json"),
+        JSON.stringify({
+          state: "running",
+          steps: [{ agent: "scout", status: "running", sessionFile: file }],
+        }),
+      );
+      await expect
+        .poll(() => subtitles)
+        .toEqual(["scout · test-model · 1t · ctx 1.0k · ↑1.0k ↓10 · $0.25"]);
+
+      // A line without usage must not restate the same subtitle.
+      await appendFile(
+        file,
+        `${JSON.stringify({ type: "message", message: { role: "user", content: "more" } })}\n`,
+      );
+      await expect.poll(() => timelines).toBeGreaterThanOrEqual(2);
+      expect(subtitles).toHaveLength(1);
+
+      await appendFile(
+        file,
+        childAssistantLine({ input: 500, output: 5, totalTokens: 600, cost: { total: 0.5 } }),
+      );
+      await expect
+        .poll(() => subtitles)
+        .toEqual([
+          "scout · test-model · 1t · ctx 1.0k · ↑1.0k ↓10 · $0.25",
+          "scout · test-model · 2t · ctx 600 · ↑1.5k ↓15 · $0.75",
+        ]);
+    } finally {
+      host.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
+  test("a subtitle-only upsert keeps the stored title and status", () => {
+    const store = new ProviderSubagentStore();
+    store.apply("parent", "pi", {
+      type: "upsert",
+      id: "child",
+      title: "scout",
+      description: "Inspect",
+      status: "running",
+    });
+    store.apply("parent", "pi", {
+      type: "upsert",
+      id: "child",
+      subtitle: "scout · test-model · 1t",
+    });
+    expect(store.get("parent", "child")).toMatchObject({
+      title: "scout",
+      description: "Inspect",
+      status: "running",
+      subtitle: "scout · test-model · 1t",
+    });
+  });
+});
 
 describe("pi-subagents adapter", () => {
   test("follows async status and transcript without bg_wait", async () => {

@@ -3,6 +3,7 @@ import { limitAgentTimelineItemContent } from "../../../agent-timeline-content.j
 import type { ProviderSubagentInputEvent } from "../../../provider-subagents/store.js";
 import { PiHistoryMapper } from "../history-mapper.js";
 import type { PiAgentMessage } from "../rpc-types.js";
+import { buildPiSubagentSubtitle, PiSubagentUsageAccumulator } from "../subagent-presentation.js";
 import { extractTextFromToolResult, type PiToolResult } from "../tool-call-mapper.js";
 
 const MAX_BYTES = 2 * 1024 * 1024;
@@ -12,17 +13,29 @@ export function outputFileFromToolResult(result: PiToolResult): string | undefin
   return extractTextFromToolResult(result)?.match(/^Output file:\s*(\S+)$/m)?.[1];
 }
 
+/** The agent name the descriptor row carries; the subtitle needs it as its leading part. */
+export interface PiChildSessionPresentation {
+  agentName(): string | undefined;
+}
+
 /** Reads a finished child transcript once, up to `maxBytes`. */
 export function mapPiChildSession(
   id: string,
   file: string,
   maxBytes = MAX_BYTES,
+  agentName?: string,
 ): Promise<ProviderSubagentInputEvent[]> {
-  return new PiChildSessionFollower(id, file, maxBytes).readNew();
+  return new PiChildSessionFollower(
+    id,
+    file,
+    maxBytes,
+    agentName ? { agentName: () => agentName } : undefined,
+  ).readNew();
 }
 
 async function mapChildLine(
   mapper: PiHistoryMapper,
+  accumulator: PiSubagentUsageAccumulator,
   id: string,
   line: string,
 ): Promise<ProviderSubagentInputEvent[]> {
@@ -33,6 +46,7 @@ async function mapChildLine(
     return [];
   }
   if (!entry.message || typeof entry.message !== "object" || !("role" in entry.message)) return [];
+  if (entry.message.role === "assistant") accumulator.add(entry.message);
   return (await mapper.mapMessages([entry.message])).flatMap((mapped) =>
     mapped.type === "timeline"
       ? [
@@ -52,6 +66,8 @@ export class PiChildSessionFollower {
   private offset = 0;
   private pending = Buffer.alloc(0);
   private readonly mapper = new PiHistoryMapper("pi");
+  private readonly usage = new PiSubagentUsageAccumulator();
+  private emittedSubtitle?: string;
   private items = 0;
   private readonly maxBytes: number;
 
@@ -59,11 +75,27 @@ export class PiChildSessionFollower {
     private readonly id: string,
     private readonly file: string,
     maxBytes = MAX_BYTES,
+    private readonly presentation?: PiChildSessionPresentation,
   ) {
     this.maxBytes = Math.min(maxBytes, MAX_BYTES);
   }
 
   async readNew(): Promise<ProviderSubagentInputEvent[]> {
+    const events = await this.readAppendedLines();
+    const subtitle = this.subtitleEvent();
+    return subtitle ? [...events, subtitle] : events;
+  }
+
+  /** One subtitle upsert per read, and only when the formatted string actually changed. */
+  private subtitleEvent(): ProviderSubagentInputEvent | undefined {
+    const agent = this.presentation?.agentName();
+    const subtitle = agent ? buildPiSubagentSubtitle({ ...this.usage.facts(), agent }) : undefined;
+    if (!subtitle || subtitle === this.emittedSubtitle) return undefined;
+    this.emittedSubtitle = subtitle;
+    return { type: "upsert", id: this.id, subtitle };
+  }
+
+  private async readAppendedLines(): Promise<ProviderSubagentInputEvent[]> {
     if (this.offset >= this.maxBytes || this.items >= MAX_ITEMS) return [];
     try {
       const handle = await open(this.file, "r");
@@ -83,7 +115,7 @@ export class PiChildSessionFollower {
         const events: ProviderSubagentInputEvent[] = [];
         for (const line of data.subarray(0, lastNewline).toString("utf8").split("\n")) {
           if (this.items >= MAX_ITEMS) break;
-          const mapped = (await mapChildLine(this.mapper, this.id, line)).slice(
+          const mapped = (await mapChildLine(this.mapper, this.usage, this.id, line)).slice(
             0,
             MAX_ITEMS - this.items,
           );

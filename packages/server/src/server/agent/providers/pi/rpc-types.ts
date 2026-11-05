@@ -33,6 +33,17 @@ export interface PiToolCallContent {
 
 export type PiAssistantContent = PiTextContent | PiThinkingContent | PiToolCallContent;
 
+/** Usage Pi records on every assistant message of a session transcript. */
+export interface PiUsage {
+  input?: number;
+  output?: number;
+  cacheRead?: number;
+  cacheWrite?: number;
+  reasoning?: number;
+  totalTokens?: number;
+  cost?: { total?: number };
+}
+
 export type PiAgentMessage =
   | {
       role: "user";
@@ -50,6 +61,7 @@ export type PiAgentMessage =
       content: PiAssistantContent[];
       provider?: string;
       model?: string;
+      usage?: PiUsage;
       responseId?: string;
       responseModel?: string;
       errorMessage?: string | null;

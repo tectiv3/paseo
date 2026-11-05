@@ -192,6 +192,11 @@ describe("edxeth/pi-subagents adapter", () => {
             item: expect.objectContaining({ type: "assistant_message", text: "RESUMED" }),
           },
         },
+        {
+          type: "provider_subagent",
+          provider: "pi",
+          event: { type: "upsert", id: "resume-1", subtitle: "status-scout · 1t" },
+        },
       ]);
       expect(
         host.mapCustomMessage({
@@ -261,7 +266,10 @@ describe("edxeth/pi-subagents adapter", () => {
       to: fileURLToPath(new URL(`./fixtures/${mode}-child-session.jsonl`, import.meta.url)),
     });
     const events = await verifySubagentFixture(fixture);
-    const updates = events.flatMap(({ event }) => (event.type === "upsert" ? [event] : []));
+    // A presentation-only upsert says nothing about the run, so only statuses describe it.
+    const updates = events.flatMap(({ event }) =>
+      event.type === "upsert" && event.status !== undefined ? [event] : [],
+    );
     expect(updates.map((event) => event.status)).toEqual(statuses);
     expect(new Set(updates.map((event) => event.id)).size).toBe(1);
     expect(events.some(({ event }) => event.type === "timeline")).toBe(true);

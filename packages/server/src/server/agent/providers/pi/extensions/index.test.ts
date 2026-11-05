@@ -1,5 +1,5 @@
 import { describe, expect, test } from "vitest";
-import { mkdtemp, appendFile, rm } from "node:fs/promises";
+import { mkdtemp, appendFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPiExtensionHost } from "./index.js";
@@ -80,6 +80,59 @@ describe("Pi extension host", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+  test("generated stats yield to a producer-authored subtitle", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "paseo-pi-authored-subtitle-"));
+    const file = join(dir, "child.jsonl");
+    const adapter: PiExtension = {
+      id: "authored-subtitle",
+      createSession: () => ({
+        mapToolCall: (call) => ({
+          subagents:
+            call.toolName === "spawn"
+              ? [{ type: "upsert", id: "child-1", title: "scout", status: "running" }]
+              : [{ type: "upsert", id: "child-1", subtitle: "Needs help", status: "canceled" }],
+          childSessions: [{ id: "child-1", file }],
+        }),
+      }),
+    };
+    const host = new PiExtensionHost([adapter]);
+    try {
+      await writeFile(
+        file,
+        `${JSON.stringify({
+          type: "message",
+          message: {
+            role: "assistant",
+            model: "test-model",
+            usage: { input: 10, output: 1, totalTokens: 11 },
+            content: [{ type: "text", text: "hi" }],
+          },
+        })}\n`,
+      );
+      const spawn = { callId: "x", args: {}, status: "completed" as const, result: null };
+      const running = await host.mapToolCall({ ...spawn, toolName: "spawn" })?.hydration;
+      expect(
+        running?.find(
+          (event) => event.type === "provider_subagent" && event.event.type === "upsert",
+        )?.event,
+      ).toEqual({
+        type: "upsert",
+        id: "child-1",
+        subtitle: "scout · test-model · 1t · ctx 11 · ↑10 ↓1",
+      });
+
+      const pinged = await host.mapToolCall({ ...spawn, toolName: "ping" })?.hydration;
+      expect(
+        pinged?.filter(
+          (event) => event.type === "provider_subagent" && event.event.type === "upsert",
+        ),
+      ).toEqual([]);
+    } finally {
+      host.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
+
   test("declines a throwing adapter and preserves generic history", async () => {
     const host = createPiExtensionHost(undefined, [throwingAdapter]);
     const mapper = new PiHistoryMapper("pi", [], {}, host);
