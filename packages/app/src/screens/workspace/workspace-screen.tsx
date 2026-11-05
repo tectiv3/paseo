@@ -889,8 +889,10 @@ function resolveCompactHeaderLayout(input: {
 function shouldShowWorkspaceScreenHeader(input: {
   isFocusModeEnabled: boolean;
   isMobile: boolean;
+  isFocusedPaneTerminalOnly: boolean;
 }): boolean {
-  return !input.isFocusModeEnabled || input.isMobile;
+  if (input.isMobile) return true;
+  return !input.isFocusModeEnabled && !input.isFocusedPaneTerminalOnly;
 }
 
 /**
@@ -3287,8 +3289,13 @@ function WorkspaceScreenContent({
   );
 
   const showScreenHeader = useMemo(
-    () => shouldShowWorkspaceScreenHeader({ isFocusModeEnabled, isMobile }),
-    [isFocusModeEnabled, isMobile],
+    () =>
+      shouldShowWorkspaceScreenHeader({
+        isFocusModeEnabled,
+        isMobile,
+        isFocusedPaneTerminalOnly: tabs.length > 0 && tabs.every((tab) => tab.kind === "terminal"),
+      }),
+    [isFocusModeEnabled, isMobile, tabs],
   );
   const renderExplorerSidebarHeaderAction = useCallback(
     () => (
