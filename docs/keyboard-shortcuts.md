@@ -42,6 +42,11 @@ through rebinds. For numeric injection, use AppleScript physical key codes (for 
 Simulator exposes a virtual `GCKeyboard` even with Connect Hardware Keyboard off.
 Verify the iOS absence case on a physical iPhone.
 
+Hardware Cmd+K does nothing on iPad and Android. The row yields to the terminal
+scope on every platform, and the native terminal's hidden `TextInput` has no path
+that turns a meta chord into PTY input. On macOS the same chord clears the
+scrollback and reaches the PTY; only web has that forwarding path.
+
 Never register Backspace: it would take deletion away from text fields. Changes
 to the native module require a native rebuild; an over-the-air JavaScript update
 cannot deliver them.
@@ -85,13 +90,16 @@ Escape interrupts an agent only in the message input or an unclaimed surface.
 A focused terminal excludes that binding. The source leaves terminal Escape alone;
 terminal Escape/Ctrl forwarding is a separate feature.
 
-An app binding wins over pane-local key handling regardless of which pane kind has
-focus. Enter bindings in the table carry at least two modifiers, because
-single-modifier Enter is how both the terminal's enhanced input and the composer's
-newline/send work. The binding table is checked for this; give a new Enter row a
-second modifier instead of narrowing the check to one scope. The one exception is
-the dictation-confirm row, which hands plain Enter back to the composer when no
-dictation is running.
+App bindings usually win over pane-local key handling regardless of which pane kind
+has focus. Cmd+K is the exception: its mac row carries `terminal: false`, so a
+focused terminal takes the key, clears its scrollback, and sends meta+k to the PTY.
+The row has to stop matching instead of being shadowed, because the web source
+listens in the capture phase on `window` and would win before xterm. Enter bindings
+in the table carry at least two modifiers, because single-modifier Enter is how both
+the terminal's enhanced input and the composer's newline/send work. The binding table
+is checked for this; give a new Enter row a second modifier instead of narrowing the
+check to one scope. The one exception is the dictation-confirm row, which hands plain
+Enter back to the composer when no dictation is running.
 
 Shortcuts do not reach content inside sandboxed frames: the file pane's html and
 document previews, and any plugin surface that embeds a frame. A browser pane is not

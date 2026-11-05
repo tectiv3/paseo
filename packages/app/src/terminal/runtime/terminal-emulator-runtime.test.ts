@@ -250,6 +250,7 @@ describe("terminal-emulator-runtime", () => {
         paste: () => {},
         input: () => {},
         scrollToBottom: () => {},
+        clear: () => {},
       });
       expect(passedToXterm).toBe(!opensFind);
       expect(findRequests).toBe(opensFind ? 1 : 0);
@@ -671,6 +672,7 @@ describe("terminal-emulator-runtime clipboard shortcuts", () => {
       paste,
       input: vi.fn(),
       scrollToBottom: vi.fn(),
+      clear: vi.fn(),
     });
     if (!handler) throw new Error("key handler was not attached");
     return { handler: handler as KeyHandler, paste };
@@ -737,5 +739,99 @@ describe("terminal-emulator-runtime clipboard shortcuts", () => {
     expect(pasteKey.preventDefault).toHaveBeenCalledTimes(1);
     expect(clipboard.readText).toHaveBeenCalledTimes(1);
     await vi.waitFor(() => expect(paste).toHaveBeenCalledWith("clipboard text"));
+  });
+});
+
+describe("terminal-emulator-runtime mac Cmd+K", () => {
+  type KeyHandler = (event: KeyboardEvent) => boolean;
+
+  function attachMacKeyHandler() {
+    const runtime = new TerminalEmulatorRuntime({ isMac: true });
+    let handler: KeyHandler | null = null;
+    const clear = vi.fn();
+    const onTerminalKey = vi.fn();
+    runtime.setCallbacks({ callbacks: { onTerminalKey } });
+    runtime.attachKeyEventHandler({
+      attachCustomKeyEventHandler: (next: KeyHandler) => {
+        handler = next;
+      },
+      hasSelection: () => false,
+      getSelection: () => "",
+      paste: vi.fn(),
+      input: vi.fn(),
+      scrollToBottom: vi.fn(),
+      clear,
+    });
+    if (!handler) throw new Error("key handler was not attached");
+    return { handler: handler as KeyHandler, clear, onTerminalKey };
+  }
+
+  function metaChord(input: { key: string; ctrlKey?: boolean; shiftKey?: boolean }): {
+    event: KeyboardEvent;
+    preventDefault: ReturnType<typeof vi.fn>;
+    stopPropagation: ReturnType<typeof vi.fn>;
+  } {
+    const preventDefault = vi.fn();
+    const stopPropagation = vi.fn();
+    const event = {
+      type: "keydown",
+      key: input.key,
+      isComposing: false,
+      ctrlKey: input.ctrlKey ?? false,
+      shiftKey: input.shiftKey ?? false,
+      altKey: false,
+      metaKey: true,
+      preventDefault,
+      stopPropagation,
+    } as unknown as KeyboardEvent;
+    return { event, preventDefault, stopPropagation };
+  }
+
+  it("clears the scrollback and forwards meta+k to the terminal", () => {
+    const { handler, clear, onTerminalKey } = attachMacKeyHandler();
+    const { event, preventDefault, stopPropagation } = metaChord({ key: "k" });
+
+    expect(handler(event)).toBe(false);
+    expect(clear).toHaveBeenCalledTimes(1);
+    expect(onTerminalKey).toHaveBeenCalledWith({
+      key: "k",
+      ctrl: false,
+      shift: false,
+      alt: false,
+      meta: true,
+    });
+    expect(preventDefault).toHaveBeenCalledTimes(1);
+    expect(stopPropagation).toHaveBeenCalledTimes(1);
+  });
+
+  it.each([
+    { name: "Cmd+Shift+K", key: "K", shiftKey: true },
+    { name: "Cmd+Ctrl+K", key: "k", ctrlKey: true },
+  ])("leaves $name to xterm", ({ key, ctrlKey, shiftKey }) => {
+    const { handler, clear, onTerminalKey } = attachMacKeyHandler();
+    const { event } = metaChord({ key, ctrlKey, shiftKey });
+
+    expect(handler(event)).toBe(true);
+    expect(clear).not.toHaveBeenCalled();
+    expect(onTerminalKey).not.toHaveBeenCalled();
+  });
+
+  it("leaves a plain K to xterm", () => {
+    const { handler, clear, onTerminalKey } = attachMacKeyHandler();
+    const event = {
+      type: "keydown",
+      key: "k",
+      isComposing: false,
+      ctrlKey: false,
+      shiftKey: false,
+      altKey: false,
+      metaKey: false,
+      preventDefault: vi.fn(),
+      stopPropagation: vi.fn(),
+    } as unknown as KeyboardEvent;
+
+    expect(handler(event)).toBe(true);
+    expect(clear).not.toHaveBeenCalled();
+    expect(onTerminalKey).not.toHaveBeenCalled();
   });
 });

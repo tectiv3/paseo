@@ -1014,3 +1014,54 @@ it("defers layout fit until all replay chunks commit", async () => {
   mounted.runtime.resize({ shouldClaim: true, forceClaim: true });
   expect(getBrowserTerminal().cols).toBe(latestSize(mounted.sizes).cols);
 });
+
+// A focused terminal owns Cmd+K: the app row carries `terminal: false`, so the key reaches xterm,
+// which emits nothing for meta+K on its own. The runtime has to clear the scrollback and hand the
+// chord to the daemon itself, or the chord is swallowed.
+it("clears the scrollback and forwards meta+k when Cmd+K arrives on macOS", async () => {
+  await page.viewport(900, 600);
+  const mounted = createTerminalHost({ width: 720, height: 360, isMac: true });
+  await waitFor({ predicate: () => mounted.sizes.length > 0 });
+
+  const browserTerminal = window.__paseoTerminal;
+  if (!browserTerminal) {
+    throw new Error("Expected the browser terminal to be mounted");
+  }
+
+  await writeLines(
+    mounted,
+    Array.from({ length: 200 }, (_, index) => `line ${index}`),
+  );
+  await nextFrame();
+  expect(browserTerminal.buffer.active.baseY).toBeGreaterThan(0);
+
+  // A prevented keydown makes dispatchEvent report false.
+  const consumed = dispatchTerminalKey({
+    host: mounted.host,
+    key: "k",
+    keyCode: 75,
+    metaKey: true,
+  });
+  await nextFrame();
+
+  expect(consumed).toBe(false);
+  expect(browserTerminal.buffer.active.baseY).toBe(0);
+  expect(mounted.terminalKeys).toEqual([
+    { key: "k", ctrl: false, shift: false, alt: false, meta: true },
+  ]);
+  expect(mounted.inputs).toEqual([]);
+});
+
+it("leaves shifted and non-mac Cmd+K variants to xterm", async () => {
+  await page.viewport(900, 600);
+  const mac = createTerminalHost({ width: 720, height: 360, isMac: true });
+  const windows = createTerminalHost({ width: 720, height: 360, isMac: false });
+  await waitFor({ predicate: () => mac.sizes.length > 0 && windows.sizes.length > 0 });
+
+  dispatchTerminalKey({ host: mac.host, key: "K", keyCode: 75, metaKey: true, shiftKey: true });
+  dispatchTerminalKey({ host: windows.host, key: "k", keyCode: 75, ctrlKey: true });
+  await nextFrame();
+
+  expect(mac.terminalKeys).toEqual([]);
+  expect(windows.terminalKeys).toEqual([]);
+});

@@ -66,6 +66,38 @@ describe("encodeTerminalKeyInput", () => {
     expect(encodeTerminalKeyInput({ key: "x", alt: true })).toBe("\x1bx");
   });
 
+  it("encodes meta-modified printable keys as an escape prefix", () => {
+    expect(encodeTerminalKeyInput({ key: "k", meta: true })).toBe("\x1bk");
+    expect(
+      encodeTerminalKeyInput(
+        { key: "k", meta: true },
+        {
+          inputMode: { kittyKeyboardFlags: 0, win32InputMode: false },
+        },
+      ),
+    ).toBe("\x1bk");
+  });
+
+  it("does not double the escape prefix when alt is also held", () => {
+    expect(encodeTerminalKeyInput({ key: "k", meta: true, alt: true })).toBe("\x1bk");
+  });
+
+  it("encodes meta-modified printable keys using CSI u after Kitty keyboard mode is active", () => {
+    const options = { inputMode: { kittyKeyboardFlags: 7, win32InputMode: false } };
+
+    expect(encodeTerminalKeyInput({ key: "k", meta: true }, options)).toBe("\x1b[107;9u");
+    expect(encodeTerminalKeyInput({ key: "k", meta: true, shift: true }, options)).toBe(
+      "\x1b[75;10u",
+    );
+  });
+
+  it("leaves printable keys unmodified without meta", () => {
+    const options = { inputMode: { kittyKeyboardFlags: 7, win32InputMode: false } };
+
+    expect(encodeTerminalKeyInput({ key: "k" })).toBe("k");
+    expect(encodeTerminalKeyInput({ key: "k" }, options)).toBe("k");
+  });
+
   it("encodes enter and backspace", () => {
     expect(encodeTerminalKeyInput({ key: "Enter" })).toBe("\r");
     expect(encodeTerminalKeyInput({ key: "Backspace" })).toBe("\x7f");

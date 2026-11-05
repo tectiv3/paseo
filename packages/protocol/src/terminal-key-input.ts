@@ -109,9 +109,24 @@ function encodeCtrlChar(char: string, input: TerminalKeyInput): string {
   return applyAltLikePrefix(char, input);
 }
 
-function encodePrintableKey(input: TerminalKeyInput): string {
+function encodePrintableKey(
+  input: TerminalKeyInput,
+  options: TerminalKeyInputEncodingOptions,
+): string {
   const raw = input.key;
   const char = input.shift ? raw.toUpperCase() : raw;
+
+  if (input.meta && !input.ctrl) {
+    if (shouldUseKittyKeyboardMode(input, options)) {
+      const codepoint = char.codePointAt(0);
+      if (codepoint !== undefined) {
+        return `\x1b[${codepoint};${modifierParam(input)}u`;
+      }
+    }
+    // Meta-sends-escape. Alt encodes as the same prefix, so a held alt must not add a
+    // second escape.
+    return `\x1b${char}`;
+  }
 
   if (input.ctrl) {
     return encodeCtrlChar(char, input);
@@ -217,7 +232,7 @@ export function encodeTerminalKeyInput(
   }
 
   if (key.length === 1) {
-    return encodePrintableKey(input);
+    return encodePrintableKey(input, options);
   }
 
   switch (key) {

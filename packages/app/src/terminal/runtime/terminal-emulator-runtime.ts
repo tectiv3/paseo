@@ -380,6 +380,7 @@ export class TerminalEmulatorRuntime {
       | "paste"
       | "input"
       | "scrollToBottom"
+      | "clear"
     >,
   ): void {
     terminal.attachCustomKeyEventHandler((event) => {
@@ -400,6 +401,10 @@ export class TerminalEmulatorRuntime {
       }
 
       if (this.maybeSendMacEditingShortcut(terminal, event)) {
+        return false;
+      }
+
+      if (this.handleMacClearScrollbackShortcut(terminal, event)) {
         return false;
       }
 
@@ -518,6 +523,35 @@ export class TerminalEmulatorRuntime {
 
   getInputModeState(): TerminalInputModeState {
     return this.inputModeTracker.getState();
+  }
+
+  // Cmd+K clears the scrollback and then reaches the PTY as a meta chord. xterm emits nothing
+  // for meta+K, so a focused terminal would otherwise swallow the key.
+  private handleMacClearScrollbackShortcut(
+    terminal: Pick<Terminal, "clear">,
+    event: KeyboardEvent,
+  ): boolean {
+    if (!this.options.isMac || hasPendingTerminalModifiers(this.pendingModifiers)) {
+      return false;
+    }
+    if (!event.metaKey || event.ctrlKey || event.altKey || event.shiftKey) {
+      return false;
+    }
+    const key = normalizeDomTerminalKey(event.key);
+    if (key?.toLowerCase() !== "k") {
+      return false;
+    }
+    terminal.clear();
+    this.callbacks.onTerminalKey?.({
+      key: "k",
+      ctrl: false,
+      shift: false,
+      alt: false,
+      meta: true,
+    });
+    event.preventDefault();
+    event.stopPropagation();
+    return true;
   }
 
   private maybeSendMacEditingShortcut(

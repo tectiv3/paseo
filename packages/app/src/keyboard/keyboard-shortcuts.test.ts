@@ -267,6 +267,12 @@ describe("keyboard-shortcuts", () => {
       action: "command-center.toggle",
     },
     {
+      name: "matches Cmd+K for command center on mac outside a terminal",
+      event: { key: "k", code: "KeyK", metaKey: true },
+      context: { isMac: true, focusScope: "other" },
+      action: "command-center.toggle",
+    },
+    {
       name: "matches Cmd+Backslash to split pane right on macOS",
       event: { key: "\\", code: "Backslash", metaKey: true },
       context: { isMac: true },
@@ -514,6 +520,12 @@ describe("keyboard-shortcuts", () => {
       name: "does not match Ctrl+K for command center on non-mac in terminal",
       event: { key: "k", code: "KeyK", ctrlKey: true },
       context: { isMac: false, focusScope: "terminal" },
+    },
+    // The terminal claims Cmd+K: it clears the scrollback and forwards meta+k to the PTY.
+    {
+      name: "does not match Cmd+K for command center on mac in terminal",
+      event: { key: "k", code: "KeyK", metaKey: true },
+      context: { isMac: true, focusScope: "terminal" },
     },
     {
       name: "does not bind Ctrl+B on non-mac while terminal is focused",

@@ -894,7 +894,7 @@ const SHORTCUT_BINDINGS: readonly ShortcutBinding[] = [
     id: "command-center-toggle-cmd-k-mac",
     action: "command-center.toggle",
     combo: "Cmd+K",
-    when: { mac: true },
+    when: { mac: true, terminal: false },
     help: {
       id: "toggle-command-center",
       section: "general",
