@@ -2025,6 +2025,7 @@ export const ru: TranslationResources = {
     archiveFinishedAction: "Архивировать завершенные субагенты",
     archiveFinishedRetry: "Повторить ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}, выполняется {{duration}}",
+    statusCanceled: "Отменено",
   },
   panels: {
     draft: {

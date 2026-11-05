@@ -1,8 +1,9 @@
 import type { TFunction } from "i18next";
 import type { ComposerTrackPillSegment } from "@/composer/tracks";
+import type { StatusBadgeVariant } from "@/components/ui/status-badge";
 import type { SidebarStateBucket } from "@/utils/sidebar-agent-state";
 import { deriveSidebarStateBucket, STATUS_BUCKET_ORDER } from "@/utils/sidebar-agent-state";
-import type { SubagentRow } from "./select";
+import type { ProviderSubagentRow, SubagentRow } from "./select";
 import { isFinishedSubagent } from "./archive-finished";
 import { providerSubagentLifecycleStatus } from "./provider-store";
 
@@ -127,6 +128,46 @@ function summarizeSubagentStatus(rows: readonly SubagentRow[]): SubagentStatusCo
 
 export function countFinishedSubagents(rows: readonly SubagentRow[]): number {
   return rows.filter(isFinishedSubagent).length;
+}
+
+type TerminalProviderSubagentStatus = Exclude<ProviderSubagentRow["status"], "running">;
+
+export interface SubagentTerminalStatusPresentation {
+  label: string;
+  variant: StatusBadgeVariant;
+}
+
+const TERMINAL_STATUS_PRESENTATION = {
+  // State names come from the sidebar's status groups, so the track never teaches a second word
+  // for the same state. Only `canceled` is new: the sidebar folds it into `done`.
+  completed: { key: "sidebar.statusBucket.done", variant: "success" },
+  failed: { key: "sidebar.statusBucket.failed", variant: "error" },
+  canceled: { key: "subagents.statusCanceled", variant: "muted" },
+} as const satisfies Record<TerminalProviderSubagentStatus, SubagentStatusSpec>;
+
+interface SubagentStatusSpec {
+  key: string;
+  variant: StatusBadgeVariant;
+}
+
+/**
+ * The terminal state a provider row keeps on display, or null while it still runs. A provider child
+ * outlives the tool call that spawned it, so its row is the only place left to say how it ended.
+ * Managed agents are skipped: opening one shows its own status in a full pane.
+ */
+export function resolveTerminalSubagentStatus(
+  row: SubagentRow,
+): TerminalProviderSubagentStatus | null {
+  if (row.kind !== "provider" || row.status === "running") return null;
+  return row.status;
+}
+
+export function buildSubagentTerminalStatusPresentation(
+  t: TFunction,
+  status: TerminalProviderSubagentStatus,
+): SubagentTerminalStatusPresentation {
+  const spec = TERMINAL_STATUS_PRESENTATION[status];
+  return { label: t(spec.key), variant: spec.variant };
 }
 
 /**

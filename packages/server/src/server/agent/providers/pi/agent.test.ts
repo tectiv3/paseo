@@ -1873,6 +1873,91 @@ describe("PiRpcAgentSession", () => {
     await session.close();
   });
 
+  test("renders a background settlement as a row and drops the prompt that mirrors it", async () => {
+    const { pi, session, events } = await createSession();
+    onTestFinished(() => session.close());
+    const fake = pi.latestSession();
+    await session.startTurn("Delegate work");
+
+    const dir = "/tmp/pi-async-runs/8d0e6a4b2c11";
+    const shortId = "8d0e6a4b2c11";
+    const mirrored = [
+      `Background subagent ${shortId} (scout) finished.`,
+      "## Findings\n\nNo callers left.",
+      "2 turns ↑1.2k ↓340 $0.1234 model-x",
+      `Call subagent_collect { id: "${shortId}" } for the full result.`,
+      "If you already collected this id, no action is needed.",
+    ].join("\n\n");
+
+    fake.emit({
+      type: "tool_execution_start",
+      toolCallId: "call-1",
+      toolName: "subagent",
+      args: { agent: "scout", task: "Inspect", async: true },
+    });
+    fake.emit({
+      type: "tool_execution_end",
+      toolCallId: "call-1",
+      toolName: "subagent",
+      result: {
+        content: [{ type: "text", text: "running in the background" }],
+        details: { mode: "single", runId: "run-1", asyncId: "run-1", asyncDir: dir, results: [] },
+      },
+      isError: false,
+    });
+    fake.emit({
+      type: "entry_appended",
+      entry: {
+        type: "custom",
+        id: "notice-1",
+        parentId: null,
+        customType: "subagent-notify",
+        data: {
+          agent: "scout",
+          status: "succeeded",
+          asyncToken: dir,
+          content: `Background task completed: **scout**\n\nRetention-managed async directory: ${dir}`,
+          notification: { shortId, text: mirrored },
+        },
+      },
+    });
+    fake.emit({
+      type: "extension_ui_request",
+      id: "ui-1",
+      method: "notify",
+      message: `PASEO_SUBMITTED_USER_ENTRY ${JSON.stringify({
+        entry: { id: "u1", parentId: "notice-1", text: mirrored },
+      })}`,
+      notifyType: "info",
+    });
+    fake.finishTurn();
+    await events.nextTurnCompletion();
+
+    const items = events.timelineItems();
+    expect(
+      items.filter((item) => item.type === "tool_call" && item.name === "agent_message"),
+    ).toEqual([
+      {
+        type: "tool_call",
+        callId: "paseo-subagent-notice:call-1",
+        name: "agent_message",
+        status: "completed",
+        error: null,
+        agentMessage: {
+          event: "finished",
+          sender: { id: shortId, title: "scout" },
+          text: [
+            `Background subagent ${shortId} (scout) finished.`,
+            "## Findings\n\nNo callers left.",
+            "2 turns ↑1.2k ↓340 $0.1234 model-x",
+          ].join("\n\n"),
+        },
+        detail: expect.objectContaining({ type: "plain_text", icon: "bot" }),
+      },
+    ]);
+    expect(items.some((item) => item.type === "user_message")).toBe(false);
+  });
+
   test("captures all session user entries as rewind targets, including abandoned branches", async () => {
     const pi = new FakePi();
     const session = await createClient(pi).createSession(createConfig());

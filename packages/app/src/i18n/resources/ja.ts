@@ -2012,6 +2012,7 @@ export const ja: TranslationResources = {
     archiveFinishedAction: "完了したサブエージェントをアーカイブ",
     archiveFinishedRetry: "再試行 ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}、{{duration}}実行中",
+    statusCanceled: "キャンセル済み",
   },
   panels: {
     draft: {

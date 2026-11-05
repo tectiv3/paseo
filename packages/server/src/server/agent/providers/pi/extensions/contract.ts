@@ -28,6 +28,7 @@ export interface PiExtensionToolMapping {
 export interface PiExtensionCustomMapping {
   subagents: ProviderSubagentInputEvent[];
   childSessions?: PiChildSessionFile[];
+  timeline?: AgentTimelineItem[];
 }
 
 /**
@@ -58,6 +59,12 @@ export interface PiExtensionSession {
   mapToolCall?(call: PiExtensionToolCall): PiExtensionToolMapping | undefined;
   /** Claims a `ctx.ui.notify` message sent by this extension's `runtimeBridge`. */
   mapRuntimeNotification?(message: string): PiExtensionCustomMapping | undefined;
+  /**
+   * Claims a prompt this extension injected itself, which the provider echoes back as a user
+   * message. Called once per user message that reaches the timeline; true means the settlement
+   * row already carries it. Consumers must fall back to emitting when nothing claims it.
+   */
+  claimMirroredPrompt?(text: string): boolean;
   /** Called on the live follow cadence to report state Pi only writes to disk. */
   poll?(): PiExtensionCustomMapping | undefined;
   mapCustomMessage?(

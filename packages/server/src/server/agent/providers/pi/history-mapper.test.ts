@@ -5,6 +5,8 @@ import { describe, expect, test } from "vitest";
 import type { AgentStreamEvent } from "../../agent-sdk-types.js";
 import { streamPiHistory, type PiCapturedUserMessageEntry } from "./history-mapper.js";
 import type { PiAgentMessage } from "./rpc-types.js";
+import { createPiExtensionHost } from "./extensions/index.js";
+import { piSubagents } from "./extensions/pi-subagents/index.js";
 
 async function collectHistory(
   messages: PiAgentMessage[],
@@ -526,4 +528,79 @@ test("restores surrounding chat when native system content uses text blocks", as
     { type: "user_message", text: "question", messageId: "u" },
     { type: "assistant_message", text: "answer", messageId: "pi-history-assistant-1" },
   ]);
+});
+
+test("replays a subagent settlement as a row and drops the prompt that mirrors it", async () => {
+  const dir = "/tmp/pi-async-runs/8d0e6a4b2c11";
+  const shortId = "8d0e6a4b2c11";
+  const report = "## Findings\n\nNo callers left.";
+  const usage = "2 turns ↑1.2k ↓340 $0.1234 model-x";
+  const mirrored = [
+    `Background subagent ${shortId} (scout) finished.`,
+    report,
+    usage,
+    `Call subagent_collect { id: "${shortId}" } for the full result.`,
+    "If you already collected this id, no action is needed.",
+  ].join("\n\n");
+  const records = [
+    { type: "session", version: 3, id: "session" },
+    {
+      type: "custom",
+      id: "n1",
+      parentId: null,
+      customType: "subagent-notify",
+      data: {
+        agent: "scout",
+        status: "succeeded",
+        asyncToken: dir,
+        content: `Background task completed: **scout**\n\nRetention-managed async directory: ${dir}`,
+        notification: { shortId, text: mirrored },
+      },
+    },
+    {
+      type: "message",
+      id: "u1",
+      parentId: "n1",
+      message: { role: "user", content: mirrored },
+    },
+    {
+      type: "message",
+      id: "a1",
+      parentId: "u1",
+      message: { role: "assistant", content: [{ type: "text", text: "noted" }] },
+    },
+  ];
+  const history = readPiTranscript(records.map((record) => JSON.stringify(record)).join("\n"));
+  const events: AgentStreamEvent[] = [];
+  for await (const event of streamPiHistory(
+    "pi",
+    history.messages,
+    history.userEntries,
+    {},
+    createPiExtensionHost(undefined, [piSubagents], 0),
+  )) {
+    events.push(event);
+  }
+  const items = events.flatMap((event) => (event.type === "timeline" ? [event.item] : []));
+  expect(items).toEqual([
+    {
+      type: "tool_call",
+      callId: `paseo-subagent-notice:${shortId}`,
+      name: "agent_message",
+      status: "completed",
+      error: null,
+      agentMessage: {
+        event: "finished",
+        sender: { id: shortId, title: "scout" },
+        text: [`Background subagent ${shortId} (scout) finished.`, report, usage].join("\n\n"),
+      },
+      detail: {
+        type: "plain_text",
+        text: [`Background subagent ${shortId} (scout) finished.`, report, usage].join("\n\n"),
+        icon: "bot",
+      },
+    },
+    { type: "assistant_message", text: "noted", messageId: "pi-history-assistant-1" },
+  ]);
+  expect(items.some((item) => item.type === "user_message")).toBe(false);
 });

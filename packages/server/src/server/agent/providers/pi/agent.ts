@@ -71,6 +71,7 @@ import {
   type ProviderImageOutput,
 } from "../provider-image-output.js";
 import { PiCliRuntime } from "./cli-runtime.js";
+import { customEntryMessage } from "./transcript.js";
 import {
   createPiExtensionHost,
   piExtensionRuntimeBridge,
@@ -2043,6 +2044,11 @@ export class PiRpcAgentSession implements AgentSession {
     if (!entry) {
       return true;
     }
+    // An extension that turned its own settlement into a row also has it echoed back here as a
+    // steer prompt. The row shows it; the bubble would repeat it.
+    if (this.extensionHost.claimMirroredPrompt(entry.text)) {
+      return true;
+    }
     const pendingSteer = this.takePendingSteerSubmission(entry.text);
     const clientMessageId = pendingSteer
       ? pendingSteer.clientMessageId
@@ -2172,6 +2178,10 @@ export class PiRpcAgentSession implements AgentSession {
       this.handleProcessExit(event.error);
       return;
     }
+    if (event.type === "entry_appended") {
+      this.handleAppendedEntry(event.entry);
+      return;
+    }
     if (event.type === "command_output") {
       this.handleCommandOutput(event.text);
       return;
@@ -2199,6 +2209,19 @@ export class PiRpcAgentSession implements AgentSession {
       this.handleSessionEvent(event);
       return;
     }
+  }
+
+  /**
+   * A custom session entry reaches the timeline only here: Pi keeps `type: "custom"` out of the
+   * context projection (`sessionEntryToContextMessages` returns [] for it), so it neither enters
+   * the model's context nor arrives as a message. Only extensions that claim one produce events.
+   */
+  private handleAppendedEntry(entry: unknown): void {
+    const message = customEntryMessage(entry);
+    if (!message) return;
+    // No turn id: the entry is bookkeeping outside any assistant turn, and a row keyed by turn
+    // would not merge with the same row on replay.
+    this.emitExtensionOutput(this.extensionHost.mapCustomMessage(message));
   }
 
   private handleProcessExit(error: string): void {

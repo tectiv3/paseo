@@ -1991,6 +1991,7 @@ export const ar: TranslationResources = {
     archiveFinishedAction: "أرشفة الوكلاء الفرعيين المكتملين",
     archiveFinishedRetry: "إعادة المحاولة ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}، قيد التشغيل منذ {{duration}}",
+    statusCanceled: "ملغى",
   },
   panels: {
     draft: {

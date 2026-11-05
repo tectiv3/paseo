@@ -1968,6 +1968,7 @@ export const zhCN: TranslationResources = {
     archiveFinishedAction: "归档已完成的 subagent",
     archiveFinishedRetry: "重试 ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}，已运行 {{duration}}",
+    statusCanceled: "已取消",
   },
   panels: {
     draft: {

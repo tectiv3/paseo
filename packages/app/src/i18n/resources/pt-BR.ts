@@ -2025,6 +2025,7 @@ export const ptBR: TranslationResources = {
     archiveFinishedAction: "Arquivar subagentes concluídos",
     archiveFinishedRetry: "Tentar novamente ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}, em execução há {{duration}}",
+    statusCanceled: "Cancelado",
   },
   panels: {
     draft: {

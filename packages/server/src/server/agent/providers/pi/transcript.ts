@@ -89,6 +89,11 @@ export function readPiTranscript(contents: string): PiTranscript {
   const branch = legacy ? records : activeBranch(records);
   const result: PiTranscript = { messages: [], userEntries: [] };
   for (const entry of branch) {
+    if (entry.type === "custom") {
+      const custom = customEntryMessage(entry);
+      if (custom) result.messages.push(custom);
+      continue;
+    }
     if (entry.type !== "message" && entry.type !== "custom_message") continue;
     const parsed = message.parse(
       entry.type === "custom_message" ? { ...entry, role: "custom" } : entry.message,
@@ -108,6 +113,43 @@ export function readPiTranscript(contents: string): PiTranscript {
       });
   }
   return result;
+}
+
+const customEntry = z
+  .object({
+    type: z.literal("custom"),
+    customType: z.string().min(1),
+    data: z.unknown().optional(),
+  })
+  .passthrough();
+
+/**
+ * An off-context custom entry as the mapper's custom-message shape. Pi's context projection drops
+ * `type: "custom"`, so this is the only thing that carries one into replay. Entries with no text
+ * (rewind markers, state snapshots) stay out, and `display: false` keeps the generic
+ * custom-message row off every entry no adapter claims.
+ */
+export function customEntryMessage(
+  entry: unknown,
+): Extract<PiAgentMessage, { role: "custom" }> | null {
+  const parsed = customEntry.safeParse(entry);
+  if (!parsed.success) return null;
+  const data = parsed.data.data;
+  const body = entryText(data);
+  if (!body) return null;
+  return {
+    role: "custom",
+    customType: parsed.data.customType,
+    content: body,
+    display: false,
+    details: data,
+  };
+}
+
+/** The tracker text an adapter reads out of an entry's payload, if it carries one. */
+function entryText(data: unknown): string | null {
+  if (typeof data !== "object" || data === null || !("content" in data)) return null;
+  return typeof data.content === "string" ? data.content : null;
 }
 
 function activeBranch(records: z.infer<typeof record>[]): z.infer<typeof record>[] {

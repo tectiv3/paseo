@@ -2039,6 +2039,7 @@ export const fr: TranslationResources = {
     archiveFinishedAction: "Archiver les sous-agents terminés",
     archiveFinishedRetry: "Réessayer ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}, en cours depuis {{duration}}",
+    statusCanceled: "Annulé",
   },
   panels: {
     draft: {

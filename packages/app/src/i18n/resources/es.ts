@@ -2040,6 +2040,7 @@ export const es: TranslationResources = {
     archiveFinishedAction: "Archivar subagentes finalizados",
     archiveFinishedRetry: "Reintentar ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}, en ejecución desde hace {{duration}}",
+    statusCanceled: "Cancelado",
   },
   panels: {
     draft: {

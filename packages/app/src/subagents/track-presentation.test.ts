@@ -4,9 +4,11 @@ import type { PaseoSubagentRow, ProviderSubagentRow, SubagentRow } from "./selec
 import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
+  buildSubagentTerminalStatusPresentation,
   countFinishedSubagents,
   resolveRowLabel,
   resolveRunningStartedAt,
+  resolveTerminalSubagentStatus,
 } from "./track-presentation";
 
 function row(
@@ -363,5 +365,60 @@ describe("resolveRunningStartedAt", () => {
         row({ id: "b", status: "running", turn: { phase: "idle", cancellationRequestId: null } }),
       ),
     ).toBe(null);
+  });
+});
+
+describe("resolveTerminalSubagentStatus", () => {
+  beforeAll(async () => {
+    if (!i18n.isInitialized) {
+      await i18n.init();
+    }
+    await i18n.changeLanguage("en");
+  });
+
+  function providerRow(overrides: Partial<ProviderSubagentRow> = {}): ProviderSubagentRow {
+    return {
+      kind: "provider",
+      id: "toolu_1",
+      parentAgentId: "parent",
+      provider: "pi",
+      title: "scout",
+      description: "Inspect the repo",
+      subtitle: null,
+      status: "running",
+      requiresAttention: false,
+      createdAt: new Date("2026-07-26T00:00:00.000Z"),
+      ...overrides,
+    };
+  }
+
+  it("says nothing about a child that is still running", () => {
+    expect(resolveTerminalSubagentStatus(providerRow())).toBe(null);
+  });
+
+  it.each(["completed", "failed", "canceled"] as const)(
+    "keeps the terminal status on the row: %s",
+    (status) => {
+      expect(resolveTerminalSubagentStatus(providerRow({ status }))).toBe(status);
+    },
+  );
+
+  it("leaves managed children alone, since opening one shows its own status", () => {
+    expect(resolveTerminalSubagentStatus(row({ id: "a", status: "idle" }))).toBe(null);
+  });
+
+  it("labels each terminal state with the sidebar's wording", () => {
+    const labels = (["completed", "failed", "canceled"] as const).map(
+      (status) => buildSubagentTerminalStatusPresentation(i18n.t, status).label,
+    );
+    expect(labels).toEqual(["Done", "Failed", "Canceled"]);
+  });
+
+  it("carries the badge variant for each terminal state", () => {
+    expect(
+      (["completed", "failed", "canceled"] as const).map(
+        (status) => buildSubagentTerminalStatusPresentation(i18n.t, status).variant,
+      ),
+    ).toEqual(["success", "error", "muted"]);
   });
 });

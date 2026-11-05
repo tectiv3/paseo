@@ -1,9 +1,10 @@
-import { describe, expect, test } from "vitest";
+import { describe, expect, test, vi } from "vitest";
 import { fileURLToPath } from "node:url";
 import { appendFile, mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPiExtensionHost } from "../index.js";
+import { stripNoticeBoilerplate } from "./index.js";
 import {
   parseToolArgs,
   parseToolResult,
@@ -443,5 +444,137 @@ describe("pi-subagents adapter", () => {
         status: "failed",
       },
     ]);
+  });
+
+  const NOTICE_DIR = "/tmp/pi-async-runs/8d0e6a4b2c11";
+  const SHORT_ID = "8d0e6a4b2c11";
+  const REPORT = "## Findings\n\nNo callers left.";
+  const USAGE = "2 turns ↑1.2k ↓340 $0.1234 model-x";
+  const NOTICE_TEXT = [
+    `Background subagent ${SHORT_ID} (scout) finished.`,
+    REPORT,
+    USAGE,
+    `Call subagent_collect { id: "${SHORT_ID}" } for the full result.`,
+    "If you already collected this id, no action is needed.",
+  ].join("\n\n");
+  /** What the row shows: status line, report and usage, without the model's call to action. */
+  const BODY = [`Background subagent ${SHORT_ID} (scout) finished.`, REPORT, USAGE].join("\n\n");
+
+  function noticeMessage(notification?: { shortId: string; text: string }) {
+    return {
+      role: "custom" as const,
+      customType: "subagent-notify",
+      content: `Background task completed: **scout**\n\nRetention-managed async directory: ${NOTICE_DIR}`,
+      display: false,
+      details: {
+        agent: "scout",
+        status: "succeeded",
+        asyncToken: NOTICE_DIR,
+        content: "Background task completed: **scout**",
+        ...(notification ? { notification } : {}),
+      },
+    };
+  }
+
+  /** The spawn call that owns the run, so a row keys on the call rather than the short id. */
+  function hostWithAsyncRun() {
+    const host = createPiExtensionHost();
+    host.mapToolCall({
+      callId: "call-1",
+      toolName: "subagent",
+      args: { agent: "scout", task: "Inspect", async: true },
+      status: "completed",
+      result: {
+        details: {
+          mode: "single",
+          runId: "run-1",
+          asyncId: "run-1",
+          asyncDir: NOTICE_DIR,
+          results: [],
+        },
+      },
+    });
+    return host;
+  }
+
+  test("a terminal notice becomes one agent_message row and claims its mirrored prompt", () => {
+    const host = hostWithAsyncRun();
+    const mapped = host.mapCustomMessage(noticeMessage({ shortId: SHORT_ID, text: NOTICE_TEXT }));
+    expect(mapped?.subagents).toEqual([{ type: "upsert", id: "call-1", status: "completed" }]);
+    const rows = (mapped?.events ?? []).flatMap((event) =>
+      event.type === "timeline" ? [event.item] : [],
+    );
+    expect(rows).toEqual([
+      {
+        type: "tool_call",
+        callId: `paseo-subagent-notice:call-1`,
+        name: "agent_message",
+        status: "completed",
+        error: null,
+        agentMessage: {
+          event: "finished",
+          sender: { id: SHORT_ID, title: "scout" },
+          text: BODY,
+        },
+        detail: { type: "plain_text", text: BODY, icon: "bot" },
+      },
+    ]);
+    expect(rows).toHaveLength(1);
+    // The hint lines are for the model; the row keeps status, report and usage.
+    expect(rows).toHaveLength(1);
+    expect(rows[0]).toMatchObject({ agentMessage: { text: BODY } });
+    expect(JSON.stringify(rows)).not.toContain("subagent_collect");
+    // One-shot: the mirrored steer prompt is the first and only consumer.
+    expect(host.claimMirroredPrompt(NOTICE_TEXT)).toBe(true);
+    expect(host.claimMirroredPrompt(NOTICE_TEXT)).toBe(false);
+  });
+
+  test("a human prompt is never claimed, even when it quotes the notice words", () => {
+    const host = hostWithAsyncRun();
+    host.mapCustomMessage(noticeMessage({ shortId: SHORT_ID, text: NOTICE_TEXT }));
+    expect(host.claimMirroredPrompt("please check the subagent output")).toBe(false);
+    expect(host.claimMirroredPrompt(`See this: ${NOTICE_TEXT}`)).toBe(false);
+    expect(host.claimMirroredPrompt(`Background subagent ${SHORT_ID} (scout) finished.`)).toBe(
+      true,
+    );
+    // The single claim is spent: retyping the same sentence is a real message.
+    expect(host.claimMirroredPrompt(`Background subagent ${SHORT_ID} (scout) finished.`)).toBe(
+      false,
+    );
+  });
+
+  test("a claim older than its TTL does not suppress", () => {
+    vi.useFakeTimers();
+    try {
+      const host = hostWithAsyncRun();
+      host.mapCustomMessage(noticeMessage({ shortId: SHORT_ID, text: NOTICE_TEXT }));
+      vi.advanceTimersByTime(61_000);
+      expect(host.claimMirroredPrompt(NOTICE_TEXT)).toBe(false);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  test("a notice without the structured payload keeps today's track upsert only", () => {
+    const host = hostWithAsyncRun();
+    const mapped = host.mapCustomMessage(noticeMessage());
+    expect(mapped?.subagents).toEqual([{ type: "upsert", id: "call-1", status: "completed" }]);
+    expect(mapped?.timeline).toBeUndefined();
+    expect(host.claimMirroredPrompt(NOTICE_TEXT)).toBe(false);
+  });
+
+  test("stripping keeps report prose that quotes a hint line and drops the hint blocks", () => {
+    const text = [
+      "Status.",
+      `The report quotes "If you already collected this id, no action is needed." in a sentence.`,
+      "If you already collected this id, no action is needed.",
+      "/subagents resume 8d0e6a4b2c11",
+    ].join("\n\n");
+    expect(stripNoticeBoilerplate(text)).toBe(
+      [
+        "Status.",
+        'The report quotes "If you already collected this id, no action is needed." in a sentence.',
+      ].join("\n\n"),
+    );
   });
 });

@@ -2017,6 +2017,7 @@ export const en = {
     archiveFinishedAction: "Archive finished subagents",
     archiveFinishedRetry: "Retry ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}, running for {{duration}}",
+    statusCanceled: "Canceled",
   },
   panels: {
     draft: {

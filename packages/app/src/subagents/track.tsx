@@ -11,6 +11,7 @@ import { useMenuContext } from "@/components/ui/menu";
 import { ComposerTrackActions, ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
+import { StatusBadge } from "@/components/ui/status-badge";
 import { useIsCompactFormFactor } from "@/constants/layout";
 import { isNative } from "@/constants/platform";
 import {
@@ -28,8 +29,10 @@ import type { ArchiveFinishedStatus } from "./use-archive-finished";
 import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
+  buildSubagentTerminalStatusPresentation,
   countFinishedSubagents,
   resolveRunningStartedAt,
+  resolveTerminalSubagentStatus,
 } from "./track-presentation";
 
 const ThemedArchive = withUnistyles(Archive);
@@ -238,6 +241,10 @@ function SubagentsTrackRow({
   }, [onDetachSubagent, row]);
   const actionsAlwaysVisible = isNative || isCompact;
   const runningStartedAt = resolveRunningStartedAt(row);
+  const terminalStatus = resolveTerminalSubagentStatus(row);
+  const terminalBadge = terminalStatus
+    ? buildSubagentTerminalStatusPresentation(t, terminalStatus)
+    : null;
   const runningStartedAtMs = runningStartedAt?.getTime() ?? null;
   // `ComposerTrackRow` names the row with one label and hides its children from a screen reader,
   // so the duration a sighted reader sees in the rail has to reach `accessibilityLabel` too. The
@@ -255,13 +262,15 @@ function SubagentsTrackRow({
     runningStartedAtMs !== null && reportedElapsed?.startedAtMs === runningStartedAtMs
       ? reportedElapsed.elapsedMs
       : null;
-  const accessibilityLabel =
-    elapsedMs !== null
-      ? t("subagents.runningForAccessibility", {
-          label: displayLabel,
-          duration: formatDuration(elapsedMs),
-        })
-      : displayLabel;
+  let accessibilityLabel = displayLabel;
+  if (elapsedMs !== null) {
+    accessibilityLabel = t("subagents.runningForAccessibility", {
+      label: displayLabel,
+      duration: formatDuration(elapsedMs),
+    });
+  } else if (terminalBadge) {
+    accessibilityLabel = `${displayLabel}, ${terminalBadge.label}`;
+  }
 
   const renderRow = useCallback(
     ({ active }: { active: boolean }) => (
@@ -280,6 +289,9 @@ function SubagentsTrackRow({
             <SubagentFacts rowId={row.id} text={presentation.subtitle} />
           )}
         </View>
+        {terminalBadge ? (
+          <StatusBadge size="xs" label={terminalBadge.label} variant={terminalBadge.variant} />
+        ) : null}
         {runningStartedAt ? (
           <LiveElapsed
             startedAt={runningStartedAt}
@@ -317,6 +329,7 @@ function SubagentsTrackRow({
       rowServerId,
       hostLabel,
       runningStartedAt,
+      terminalBadge,
     ],
   );
 

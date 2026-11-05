@@ -113,6 +113,11 @@ export class PiHistoryMapper {
     if (!text) {
       return [];
     }
+    // An extension's own settlement notification is replayed as a user prompt too; its row came
+    // first in the same transcript, so the bubble is a repeat. Unclaimed text is emitted as ever.
+    if (this.extensionHost.claimMirroredPrompt(text)) {
+      return [];
+    }
     const userEntry = this.userEntries[this.userIndex - 1];
     return [
       {

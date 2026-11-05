@@ -168,6 +168,16 @@ export class PiExtensionHost {
     return undefined;
   }
 
+  /** True when an extension's own timeline item already shows this echoed user message. */
+  claimMirroredPrompt(text: string): boolean {
+    for (const { id, adapter } of this.sessions) {
+      if (this.safe(id, "claimMirroredPrompt", () => adapter.claimMirroredPrompt?.(text))) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   private prepare<T extends PiExtensionToolMapping | PiExtensionCustomMapping>(
     id: string,
     mapping: T,
