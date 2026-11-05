@@ -1,11 +1,13 @@
 import type { AgentAddress } from "@getpaseo/protocol/addresses";
 import { useHosts } from "@/runtime/host-runtime";
-import { useCallback, useMemo, type ReactElement, type ReactNode } from "react";
+import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
 import { Archive, Unlink } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
+import { LiveElapsed } from "@/components/message";
 import { useProviderIcon } from "@/components/provider-icons";
+import { useMenuContext } from "@/components/ui/menu";
 import { ComposerTrackActions, ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
 import { mutedIconColorMapping } from "@/components/ui/icon-button-chrome";
 import { ToolbarButton, paneContentToolbarIconSize } from "@/components/ui/pane-content-toolbar";
@@ -16,6 +18,7 @@ import {
   type WorkspaceTabPresentation,
 } from "@/screens/workspace/workspace-tab-presentation";
 import type { Theme } from "@/styles/theme";
+import { formatDuration } from "@/utils/time";
 import { useAgentFactsLine } from "@/panels/agent-facts-line";
 import { getPanelManifest } from "@/panels/panel-manifest";
 import { useSheetPanePage } from "@/screens/workspace/sheet-pane";
@@ -26,6 +29,7 @@ import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
   countFinishedSubagents,
+  resolveRunningStartedAt,
 } from "./track-presentation";
 
 const ThemedArchive = withUnistyles(Archive);
@@ -55,6 +59,12 @@ export interface SubagentsTrackProps {
 const IDLE_ARCHIVE_FINISHED_STATUS: ArchiveFinishedStatus = { kind: "idle" };
 
 const ROW_ICON_SIZE = 14;
+
+/** The value the running ticker last reported, and the start it was measured from. */
+interface ReportedElapsed {
+  startedAtMs: number;
+  elapsedMs: number;
+}
 
 function useRowPresentation(row: SubagentRow, serverId: string): WorkspaceTabPresentation {
   const icon = useProviderIcon(row.provider, serverId);
@@ -207,6 +217,7 @@ function SubagentsTrackRow({
 }: SubagentsTrackRowProps): ReactElement {
   const { t } = useTranslation();
   const isCompact = useIsCompactFormFactor();
+  const { open: isPanelOpen } = useMenuContext("SubagentsTrackRow");
   const rowServerId = row.kind === "paseo" ? row.address.serverId : serverId;
   const hostLabel = useHosts().find((host) => host.serverId === rowServerId)?.label ?? rowServerId;
   const presentation = useRowPresentation(row, rowServerId);
@@ -226,6 +237,31 @@ function SubagentsTrackRow({
     if (row.kind === "paseo") onDetachSubagent?.(row.address);
   }, [onDetachSubagent, row]);
   const actionsAlwaysVisible = isNative || isCompact;
+  const runningStartedAt = resolveRunningStartedAt(row);
+  const runningStartedAtMs = runningStartedAt?.getTime() ?? null;
+  // `ComposerTrackRow` names the row with one label and hides its children from a screen reader,
+  // so the duration a sighted reader sees in the rail has to reach `accessibilityLabel` too. The
+  // ticker stays the only clock; this mirrors the value it reports, tagged with the start it was
+  // measured from so a new turn is never named with the previous turn's duration.
+  const [reportedElapsed, setReportedElapsed] = useState<ReportedElapsed | null>(null);
+  const reportElapsed = useCallback(
+    (elapsedMs: number) => {
+      if (runningStartedAtMs === null) return;
+      setReportedElapsed({ startedAtMs: runningStartedAtMs, elapsedMs });
+    },
+    [runningStartedAtMs],
+  );
+  const elapsedMs =
+    runningStartedAtMs !== null && reportedElapsed?.startedAtMs === runningStartedAtMs
+      ? reportedElapsed.elapsedMs
+      : null;
+  const accessibilityLabel =
+    elapsedMs !== null
+      ? t("subagents.runningForAccessibility", {
+          label: displayLabel,
+          duration: formatDuration(elapsedMs),
+        })
+      : displayLabel;
 
   const renderRow = useCallback(
     ({ active }: { active: boolean }) => (
@@ -244,6 +280,15 @@ function SubagentsTrackRow({
             <SubagentFacts rowId={row.id} text={presentation.subtitle} />
           )}
         </View>
+        {runningStartedAt ? (
+          <LiveElapsed
+            startedAt={runningStartedAt}
+            active={isPanelOpen}
+            style={styles.rowElapsed}
+            testID={`subagents-track-row-elapsed-${row.id}`}
+            onElapsedChange={reportElapsed}
+          />
+        ) : null}
         {row.kind === "paseo" ? (
           <SubagentRowActions
             rowId={row.id}
@@ -262,19 +307,22 @@ function SubagentsTrackRow({
       handleArchivePress,
       handleDetachPress,
       isCompact,
+      isPanelOpen,
       onDetachSubagent,
       presentation,
+      reportElapsed,
       row.kind,
       row.id,
       serverId,
       rowServerId,
       hostLabel,
+      runningStartedAt,
     ],
   );
 
   return (
     <ComposerTrackRow
-      accessibilityLabel={displayLabel}
+      accessibilityLabel={accessibilityLabel}
       testID={`subagents-track-row-${row.id}`}
       opensPage={sheetTabId ?? undefined}
       onPress={handlePress}
@@ -405,6 +453,16 @@ const styles = StyleSheet.create((theme) => ({
   rowFacts: {
     fontSize: theme.fontSize.sm,
     color: theme.colors.foregroundMuted,
+  },
+  // The running timer trails the row, outside the text block, so it never crowds the title and its
+  // own width is all it takes from the row. It does not shrink: a duration squeezed into an
+  // ellipsis is a duration that lies. The row's height is fixed by the rail's `minHeight`, so
+  // mounting or unmounting the timer cannot resize it.
+  rowElapsed: {
+    flexShrink: 0,
+    fontSize: theme.fontSize.sm,
+    color: theme.colors.foregroundMuted,
+    fontVariant: ["tabular-nums"],
   },
   // Progress on the archive row. It shrinks twice as fast as the label, so a long retry count
   // gives way first instead of squeezing the thing that names the row.

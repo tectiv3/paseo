@@ -685,6 +685,12 @@ interface LiveElapsedProps {
   active?: boolean;
   style?: StyleProp<TextStyle>;
   testID?: string;
+  /**
+   * The same value this component renders, for a caller that has to repeat it where the timer
+   * cannot reach — a row that exposes one accessibility label over its children, say. Pass a
+   * stable function or the interval is rebuilt on every tick.
+   */
+  onElapsedChange?: (elapsedMs: number) => void;
 }
 
 /**
@@ -696,6 +702,7 @@ export const LiveElapsed = memo(function LiveElapsed({
   active = true,
   style,
   testID,
+  onElapsedChange,
 }: LiveElapsedProps) {
   const startedAtMs = startedAt.getTime();
   const [elapsedMs, setElapsedMs] = useState(() => Math.max(0, Date.now() - startedAtMs));
@@ -705,12 +712,15 @@ export const LiveElapsed = memo(function LiveElapsed({
     if (!active) {
       return;
     }
-    setElapsedMs(Math.max(0, Date.now() - startedAtMs));
-    const handle = setInterval(() => {
-      setElapsedMs(Math.max(0, Date.now() - startedAtMs));
-    }, 1000);
+    const report = () => {
+      const next = Math.max(0, Date.now() - startedAtMs);
+      setElapsedMs(next);
+      onElapsedChange?.(next);
+    };
+    report();
+    const handle = setInterval(report, 1000);
     return () => clearInterval(handle);
-  }, [active, startedAtMs]);
+  }, [active, onElapsedChange, startedAtMs]);
 
   return (
     <Text style={style} testID={testID}>

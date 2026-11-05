@@ -2011,6 +2011,7 @@ export const ja: TranslationResources = {
     archiveTooltip: "サブエージェントをアーカイブ",
     archiveFinishedAction: "完了したサブエージェントをアーカイブ",
     archiveFinishedRetry: "再試行 ({{failed}}/{{total}})",
+    runningForAccessibility: "{{label}}、{{duration}}実行中",
   },
   panels: {
     draft: {

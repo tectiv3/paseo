@@ -2039,6 +2039,7 @@ export const es: TranslationResources = {
     archiveTooltip: "Subagente de archivo",
     archiveFinishedAction: "Archivar subagentes finalizados",
     archiveFinishedRetry: "Reintentar ({{failed}}/{{total}})",
+    runningForAccessibility: "{{label}}, en ejecución desde hace {{duration}}",
   },
   panels: {
     draft: {

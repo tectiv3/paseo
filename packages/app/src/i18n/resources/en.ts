@@ -2016,6 +2016,7 @@ export const en = {
     archiveTooltip: "Archive subagent",
     archiveFinishedAction: "Archive finished subagents",
     archiveFinishedRetry: "Retry ({{failed}}/{{total}})",
+    runningForAccessibility: "{{label}}, running for {{duration}}",
   },
   panels: {
     draft: {

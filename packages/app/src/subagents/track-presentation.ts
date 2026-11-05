@@ -129,6 +129,26 @@ export function countFinishedSubagents(rows: readonly SubagentRow[]): number {
   return rows.filter(isFinishedSubagent).length;
 }
 
+/**
+ * The instant a running row's timer counts from, or null when nothing is running — a finished row
+ * shows no duration at all, so the caller mounts no ticker for it.
+ *
+ * A provider child only says when it was created. A managed agent also knows when its current turn
+ * opened, and that span is the one the row is counting; `createdAt` is the fallback for a turn that
+ * opened without a start time.
+ */
+export function resolveRunningStartedAt(row: SubagentRow): Date | null {
+  if (presentationStatus(row) !== "running") {
+    return null;
+  }
+  if (row.kind === "provider") {
+    return row.createdAt;
+  }
+  // Unreachable through `presentationStatus`, which reports a managed agent as running only while
+  // its turn is open; the check is what narrows the turn for the compiler.
+  return row.turn.phase === "open" ? (row.turn.startedAt ?? row.createdAt) : null;
+}
+
 export function resolveRowLabel(title: string | null | undefined): string | null {
   if (typeof title !== "string") {
     return null;

@@ -6,6 +6,7 @@ import {
   buildSubagentRowPresentationData,
   countFinishedSubagents,
   resolveRowLabel,
+  resolveRunningStartedAt,
 } from "./track-presentation";
 
 function row(
@@ -296,5 +297,71 @@ describe("provider-owned row subtitles", () => {
         providerRow({ description: null, subtitle: null, title: "general-purpose" }),
       ).subtitle,
     ).toBe("");
+  });
+});
+
+describe("resolveRunningStartedAt", () => {
+  const CREATED_AT = new Date("2026-04-20T00:00:00.000Z");
+  const TURN_STARTED_AT = new Date("2026-04-20T00:05:00.000Z");
+
+  function providerRow(overrides: Partial<ProviderSubagentRow> = {}): ProviderSubagentRow {
+    return {
+      kind: "provider",
+      id: "toolu_1",
+      parentAgentId: "parent",
+      provider: "claude",
+      title: "general-purpose",
+      description: null,
+      subtitle: null,
+      status: "running",
+      requiresAttention: false,
+      createdAt: CREATED_AT,
+      ...overrides,
+    };
+  }
+
+  it("counts a provider child from when the provider created it", () => {
+    expect(resolveRunningStartedAt(providerRow())).toEqual(CREATED_AT);
+  });
+
+  it("resolves nothing for a provider child that is done", () => {
+    expect(resolveRunningStartedAt(providerRow({ status: "completed" }))).toBe(null);
+    expect(resolveRunningStartedAt(providerRow({ status: "failed" }))).toBe(null);
+    expect(resolveRunningStartedAt(providerRow({ status: "canceled" }))).toBe(null);
+  });
+
+  it("counts a managed child from the turn it is working in, not from its creation", () => {
+    const running = row({ id: "a", status: "running", createdAt: CREATED_AT });
+    expect(
+      resolveRunningStartedAt({
+        ...running,
+        turn: {
+          phase: "open",
+          turnId: "t1",
+          startedAt: TURN_STARTED_AT,
+          cancellationRequestId: null,
+        },
+      }),
+    ).toEqual(TURN_STARTED_AT);
+  });
+
+  it("falls back to creation when the open turn reports no start", () => {
+    const running = row({ id: "a", status: "running", createdAt: CREATED_AT });
+    expect(
+      resolveRunningStartedAt({
+        ...running,
+        turn: { phase: "open", turnId: "t1", startedAt: null, cancellationRequestId: null },
+      }),
+    ).toEqual(CREATED_AT);
+  });
+
+  it("resolves nothing for a managed child with no open turn", () => {
+    expect(resolveRunningStartedAt(row({ id: "a", status: "idle" }))).toBe(null);
+    // A closed turn outranks a status that has not caught up: the row's mark is the pill's rule.
+    expect(
+      resolveRunningStartedAt(
+        row({ id: "b", status: "running", turn: { phase: "idle", cancellationRequestId: null } }),
+      ),
+    ).toBe(null);
   });
 });

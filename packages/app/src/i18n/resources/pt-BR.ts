@@ -2024,6 +2024,7 @@ export const ptBR: TranslationResources = {
     archiveTooltip: "Arquivar subagente",
     archiveFinishedAction: "Arquivar subagentes concluídos",
     archiveFinishedRetry: "Tentar novamente ({{failed}}/{{total}})",
+    runningForAccessibility: "{{label}}, em execução há {{duration}}",
   },
   panels: {
     draft: {
