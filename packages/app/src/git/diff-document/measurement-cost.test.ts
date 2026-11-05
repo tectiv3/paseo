@@ -60,7 +60,7 @@ function shapedCharactersFor(options: { lineCount: number; lineLength: number })
   const line = codeLine(options.lineLength);
   const input: BuildDiffDocumentModelInput = {
     files: [diffFile(Array.from({ length: options.lineCount }, () => line))],
-    collapsedFilePaths: new Set(),
+    expandedFilePaths: new Set(["src/a.ts"]),
     layout: "unified",
     wrapLines: false,
     viewportWidth: 1200,

@@ -170,7 +170,7 @@ function input(
 ): BuildDiffDocumentModelInput {
   return {
     files: scenario.files,
-    collapsedFilePaths: new Set(),
+    expandedFilePaths: new Set(scenario.files.map((entry) => entry.path)),
     layout: "unified",
     wrapLines: options.wrapLines,
     viewportWidth: options.viewport.width,

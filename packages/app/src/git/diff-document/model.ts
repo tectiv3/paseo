@@ -68,7 +68,7 @@ export function buildDiffDocumentModel(input: BuildDiffDocumentModelInput): Diff
 
   for (const [fileIndex, file] of input.files.entries()) {
     const fileTop = documentTop;
-    const isCollapsed = input.collapsedFilePaths.has(file.path);
+    const isCollapsed = !input.expandedFilePaths.has(file.path);
     documentTop += FILE_HEADER_HEIGHT;
     const bodyTop = documentTop;
     const rowStart = rows.length;

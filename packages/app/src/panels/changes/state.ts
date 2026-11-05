@@ -10,7 +10,9 @@ export const changesStateSchema = z
     hideWhitespace: z.boolean().optional(),
     treeVisible: z.boolean(),
     treeWidth: z.number().optional(),
-    collapsedFilePaths: z.array(z.string()),
+    // COMPAT(changesPaneFileExpansion): upward builds persisted the inverse set. Dropping it keeps the rest of the pane state and starts every file collapsed. Remove once no device can downgrade.
+    collapsedFilePaths: z.array(z.string()).optional(),
+    expandedFilePaths: z.array(z.string()).default([]),
     collapsedFolderPaths: z.array(z.string()),
     commitsCollapsed: z.boolean(),
   })
@@ -21,6 +23,7 @@ export const changesStateSchema = z
       layout: _layout,
       wrapLines: _wrapLines,
       hideWhitespace: _hideWhitespace,
+      collapsedFilePaths: _collapsedFilePaths,
       ...paneState
     }) => paneState,
   );
@@ -29,7 +32,7 @@ export type ChangesState = z.infer<typeof changesStateSchema>;
 
 export const defaultChangesState: ChangesState = {
   treeVisible: false,
-  collapsedFilePaths: [],
+  expandedFilePaths: [],
   collapsedFolderPaths: [],
   commitsCollapsed: true,
 };

@@ -4,6 +4,7 @@ import path from "node:path";
 import { expect, test, type Page } from "../support/fixtures";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
 import { gateNextAgentMessage } from "../support/helpers/agent-message-gate";
+import { expandDiffFile } from "../support/helpers/changes-diff";
 import {
   fillComposerDraft,
   expectComposerDraft,
@@ -174,8 +175,8 @@ async function tapFirstAddedDiffLine(
   page: Page,
   surface: Locator = page.getByTestId("working-diff-panel"),
 ) {
+  await expandDiffFile(surface);
   const body = surface.getByTestId("diff-file-0-body");
-  await expect(body).toBeVisible({ timeout: 30000 });
   const bounds = await body.boundingBox();
   if (!bounds) throw new Error("Expanded diff body has no bounds");
   const fontSize = await surface
@@ -194,7 +195,7 @@ async function openReviewDiff(page: Page, workspace: Awaited<ReturnType<typeof s
     await revealComposerChangesInExplorer(page);
     await openComposerDiff(page);
   }
-  await expect(page.getByTestId("diff-file-0-body")).toBeVisible();
+  await expandDiffFile(page);
 }
 
 async function saveReviewComment(page: Page, body: string) {
@@ -822,7 +823,7 @@ async function openCompactReviewExplorer(
   await selectAgentTab(page, workspace.agentId);
   await showCompactLayout(page);
   await composerChangesPill(page).click();
-  await expect(compactReviewSurface(page).getByTestId("diff-file-0-body")).toBeVisible();
+  await expandDiffFile(compactReviewSurface(page));
 }
 
 function reviewFileHeader(surface: Locator, name: string) {
@@ -831,6 +832,7 @@ function reviewFileHeader(surface: Locator, name: string) {
 
 async function scrollReviewToLastLine(page: Page) {
   const surface = compactReviewSurface(page);
+  await expandDiffFile(surface, 1);
   const bounds = await surface.boundingBox();
   if (!bounds) throw new Error("Compact review has no bounds");
   await page.mouse.move(bounds.x + 120, bounds.y + 200);
@@ -853,7 +855,7 @@ async function revealCompactChanges(page: Page) {
     .getByTestId("workspace-explorer-sidebar")
     .getByTestId("workspace-tab-changes_tree")
     .click();
-  await expect(compactReviewSurface(page).getByTestId("diff-file-0-body")).toBeVisible();
+  await expandDiffFile(compactReviewSurface(page));
 }
 async function expectReviewEditorBody(page: Page, body: string) {
   await expect(page.getByRole("textbox", { name: "Review comment", exact: true })).toHaveValue(

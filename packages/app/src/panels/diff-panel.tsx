@@ -148,6 +148,8 @@ function ChangesPanel() {
   );
 }
 
+const noopExpandedFilePaths = () => {};
+
 function CommitDiffPanel() {
   const { t } = useTranslation();
   const { serverId, workspaceId, target } = usePaneContext();
@@ -161,6 +163,12 @@ function CommitDiffPanel() {
     enabled: Boolean(cwd),
   });
   const mode = useMemo(() => ({ kind: "commit" as const }), []);
+  // Commit headers are not interactive, so this pane has nothing to toggle; every file stays open.
+  const expandedFilePaths = useMemo(() => files.map((file) => file.path), [files]);
+  const collapseState = useMemo(
+    () => ({ paths: expandedFilePaths, onChange: noopExpandedFilePaths }),
+    [expandedFilePaths],
+  );
 
   let body: ReactNode;
   if (!cwd) {
@@ -184,6 +192,7 @@ function CommitDiffPanel() {
     body = (
       <DiffDocument
         files={files}
+        collapseState={collapseState}
         displayPreferences={panelPreferences.displayPreferences}
         mode={mode}
       />

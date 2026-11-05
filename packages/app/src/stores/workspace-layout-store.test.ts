@@ -910,7 +910,7 @@ describe("workspace-layout-store actions", () => {
       target: { kind: "working_diff", focusPath: "src/a.ts", focusRequestId: 1 },
       intent: "new",
     })!;
-    const state: ChangesState = { ...defaultChangesState, collapsedFilePaths: ["src/a.ts"] };
+    const state: ChangesState = { ...defaultChangesState, expandedFilePaths: ["src/a.ts"] };
     store.setTabState(workspaceKey, tabId, state);
 
     const replacementTabId = store.replaceTab(workspaceKey, tabId, {
@@ -946,7 +946,7 @@ describe("workspace-layout-store actions", () => {
     const changed: ChangesState = {
       treeVisible: true,
       treeWidth: 320,
-      collapsedFilePaths: ["a.ts"],
+      expandedFilePaths: ["a.ts"],
       collapsedFolderPaths: ["src"],
       commitsCollapsed: false,
     };
@@ -1439,13 +1439,13 @@ describe("workspace-layout-store actions", () => {
     const firstState: ChangesState = {
       treeVisible: true,
       treeWidth: 320,
-      collapsedFilePaths: ["src/a.ts"],
+      expandedFilePaths: ["src/a.ts"],
       collapsedFolderPaths: ["src"],
       commitsCollapsed: false,
     };
     const secondState: ChangesState = {
       treeVisible: false,
-      collapsedFilePaths: ["README.md"],
+      expandedFilePaths: ["README.md"],
       collapsedFolderPaths: ["docs"],
       commitsCollapsed: true,
     };

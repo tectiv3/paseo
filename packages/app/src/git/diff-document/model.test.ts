@@ -38,9 +38,10 @@ function file(path = "src/a.ts"): ParsedDiffFile {
 }
 
 function input(overrides: Partial<BuildDiffDocumentModelInput> = {}): BuildDiffDocumentModelInput {
+  const files = overrides.files ?? [file()];
   return {
-    files: [file()],
-    collapsedFilePaths: new Set(),
+    files,
+    expandedFilePaths: new Set(files.map((entry) => entry.path)),
     layout: "unified",
     wrapLines: true,
     viewportWidth: 180,
@@ -304,13 +305,16 @@ describe("diff document model", () => {
     ]);
   });
 
-  it("removes collapsed bodies and leaves future files expanded by default", () => {
-    const expanded = buildDiffDocumentModel(input({ files: [file("a.ts"), file("b.ts")] }));
+  it("hides the body of every file outside the expanded set", () => {
     const collapsed = buildDiffDocumentModel(
-      input({ files: [file("a.ts"), file("b.ts")], collapsedFilePaths: new Set(["a.ts"]) }),
+      input({ files: [file("a.ts"), file("b.ts")], expandedFilePaths: new Set() }),
     );
-    expect(collapsed.files[0]?.bodyHeight).toBe(0);
-    expect(collapsed.files[1]?.bodyHeight).toBeGreaterThan(0);
+    const expanded = buildDiffDocumentModel(
+      input({ files: [file("a.ts"), file("b.ts")], expandedFilePaths: new Set(["a.ts"]) }),
+    );
+    expect(collapsed.files.every((section) => section.bodyHeight === 0)).toBe(true);
+    expect(expanded.files[0]?.bodyHeight).toBeGreaterThan(0);
+    expect(expanded.files[1]?.bodyHeight).toBe(0);
     expect(collapsed.height).toBeLessThan(expanded.height);
   });
 
@@ -329,7 +333,7 @@ describe("diff document model", () => {
     const collapsed = buildDiffDocumentModel(
       input({
         files,
-        collapsedFilePaths: new Set(["a.ts"]),
+        expandedFilePaths: new Set(["b.ts"]),
         measureText: countingMeasurer,
         reuseFrom: [expanded],
       }),
@@ -357,7 +361,7 @@ describe("diff document model", () => {
     const firstFile = expanded.files[0]!;
     const scrollTop = firstFile.top + 20;
     const collapsed = buildDiffDocumentModel(
-      input({ files, collapsedFilePaths: new Set(["a.ts"]), reuseFrom: [expanded] }),
+      input({ files, expandedFilePaths: new Set(["b.ts"]), reuseFrom: [expanded] }),
     );
 
     expect(resolveRelayoutScrollTop(expanded, collapsed, scrollTop)).toBe(collapsed.files[0]!.top);

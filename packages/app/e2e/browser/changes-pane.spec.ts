@@ -4,6 +4,7 @@ import path from "node:path";
 import { type Locator, type Page } from "@playwright/test";
 import { buildHostWorkspaceRoute, buildSettingsSectionRoute } from "../../src/utils/host-routes";
 import { test, expect } from "../support/fixtures";
+import { collapseDiffFile, expandDiffFile } from "../support/helpers/changes-diff";
 import { daemonWsRoutePattern } from "../support/helpers/daemon-port";
 import { getServerId } from "../support/helpers/server-id";
 import { connectSeedClient } from "../support/helpers/seed-client";
@@ -262,15 +263,22 @@ test.afterEach(async () => {
   }
 });
 
-test("Changes opens All changes for a clean checkout", async ({ page }) => {
+test("Changes opens Uncommitted changes for a clean checkout", async ({ page }) => {
   const workspace = await createWorkspaceWithCommittedDiff();
 
   await openWorkspaceChangesSurface(page, workspace, 90_000);
 
   const panel = page.getByTestId("working-diff-panel").filter({ visible: true });
   const tree = page.getByTestId("changes-tree-panel").filter({ visible: true });
-  await expect(tree.getByTestId("changes-diff-status-trigger")).toContainText("All changes");
-  await expect(panel.getByTestId("diff-file-0")).toHaveAccessibleName("committed-only.ts, +1, -0");
+  await expect(tree.getByTestId("changes-diff-status-trigger")).toContainText("Uncommitted");
+  await expect(tree.getByText("No changes to display", { exact: true })).toBeVisible();
+
+  await test.step("All changes still reaches the committed edit", async () => {
+    await selectChangesComparison(page, "All changes");
+    await expect(panel.getByTestId("diff-file-0")).toHaveAccessibleName(
+      "committed-only.ts, +1, -0",
+    );
+  });
 });
 
 test("All changes combines committed and pending edits and preserves an unfinished review", async ({
@@ -284,7 +292,8 @@ test("All changes combines committed and pending edits and preserves an unfinish
   const tree = page.getByTestId("changes-tree-panel").filter({ visible: true });
   const panel = page.getByTestId("working-diff-panel").filter({ visible: true });
   const mode = tree.getByRole("button", { name: "Diff mode", exact: true });
-  await expect(mode).toContainText("All changes");
+  await expect(mode).toContainText("Uncommitted");
+  await selectChangesComparison(page, "All changes");
   await expectNetComparisonFiles(page, ["a-tracked.ts", "b-committed.ts"]);
   await expectRenderedAddedLine(page, "committed");
 
@@ -329,7 +338,7 @@ test("Changes keeps a manual comparison when checkout dirtiness changes", async 
 
   const tree = page.getByTestId("changes-tree-panel").filter({ visible: true });
   const mode = tree.getByTestId("changes-diff-status-trigger");
-  await expect(mode).toContainText("All changes");
+  await expect(mode).toContainText("Uncommitted");
 
   await mode.click();
   await page.getByTestId("changes-diff-mode-committed").click();
@@ -444,9 +453,10 @@ test("canvas file headers select without toggling for context menu and long pres
 
   const firstFile = page.getByTestId("diff-file-0-toggle");
   const deletedFile = page.getByTestId("diff-file-1-toggle");
+  await expandDiffFile(page);
   await deletedFile.click({ button: "right" });
   await expect(deletedFile).toHaveAttribute("aria-selected", "true");
-  await expect(deletedFile).toHaveAttribute("aria-expanded", "true");
+  await expect(deletedFile).toHaveAttribute("aria-expanded", "false");
   await expect(page.getByText("Copy path")).toBeVisible();
   await page.keyboard.press("Escape");
 
@@ -505,6 +515,7 @@ test("in-flow file headers move with the diff document", async ({ page }) => {
   const workspace = await createWorkspaceWithStickyTransitionDiff();
   await useUnwrappedDiffLines(page);
   await openWorkspaceChangesSurface(page, workspace);
+  await expandDiffFile(page);
 
   const motion = await measureInFlowHeaderMotion(page);
 
@@ -517,6 +528,7 @@ test("the outgoing sticky header hands off without a gap or overlap", async ({
   const workspace = await createWorkspaceWithStickyTransitionDiff();
   await useUnwrappedDiffLines(page);
   await openWorkspaceChangesSurface(page, workspace);
+  await expandDiffFile(page);
 
   const scroller = page.getByTestId("git-diff-scroll");
   const first = page.getByTestId("diff-file-0-toggle");
@@ -852,17 +864,20 @@ test("Changes keeps review navigation and controls inside its workspace tab", as
   await expect(visiblePanel.getByTestId("changes-primary-cta")).toHaveCount(0);
   await expect(page.getByTestId("changes-primary-cta")).toHaveCount(1);
   await expect(page.getByTestId("changes-primary-cta")).toContainText("Commit");
-  await expect(visiblePanel.getByTestId("diff-file-0-body")).toBeVisible();
-  await visiblePanel.getByTestId("diff-file-0-toggle").click();
+  const collapseFiles = visiblePanel.getByTestId("changes-toggle-collapse-all");
+  await expect(collapseFiles).toHaveAttribute("aria-label", "Expand all files");
   await expect(visiblePanel.getByTestId("diff-file-0-body")).not.toBeVisible();
+  await visiblePanel.getByTestId("diff-file-0-toggle").click();
+  await expect(visiblePanel.getByTestId("diff-file-0-body")).toBeVisible();
 
   await expect(visiblePanel.getByRole("button", { name: "Diff options" })).toHaveCount(0);
   await expect(page.getByTestId("changes-open-tab")).toHaveCount(0);
-  const collapseFiles = visiblePanel.getByTestId("changes-toggle-collapse-all");
   await expect(collapseFiles).toHaveAttribute("aria-label", "Collapse all files");
   await collapseFiles.click();
   await expect(collapseFiles).toHaveAttribute("aria-label", "Expand all files");
+  await expect(visiblePanel.getByTestId("diff-file-0-body")).not.toBeVisible();
   await collapseFiles.click();
+  await expect(collapseFiles).toHaveAttribute("aria-label", "Collapse all files");
   await expect(visiblePanel.getByTestId("diff-file-0-body")).toBeVisible();
 
   const layout = visiblePanel.getByTestId("changes-toggle-layout");
@@ -1282,8 +1297,9 @@ test("canvas diff clears a selection when collapsing an earlier file", async ({ 
   await useUnwrappedDiffLines(page);
   await openWorkspaceChanges(page, workspace);
 
+  await expandDiffFile(page, 1);
   await dragExactAddedText(page, { startOffset: 2, endOffset: 8 }, 1);
-  await page.getByTestId("diff-file-0-toggle").click();
+  await collapseDiffFile(page);
   await rightClickFirstChangedLine(page, 1);
   await expect(page.getByTestId("diff-source-copy-selection")).toBeDisabled();
 });
@@ -1634,6 +1650,8 @@ async function expectNetComparisonFiles(page: Page, files: string[]): Promise<vo
 
 async function expectRenderedAddedLine(page: Page, contents: string): Promise<void> {
   await changesTree(page).getByText("a-tracked.ts", { exact: true }).click();
+  // Selecting a tree file focuses it, and focus opens a collapsed file.
+  await expect(page.getByTestId("diff-file-0-toggle")).toHaveAttribute("aria-expanded", "true");
   await expect(async () => {
     await page.keyboard.press("Escape");
     await page.evaluate(() => navigator.clipboard.writeText(""));
@@ -1919,13 +1937,20 @@ async function openChangesInVisibleExplorer(page: Page): Promise<void> {
   });
 }
 
+// Menu labels are the assertion surface; the testIDs spell "all" differently.
+const CHANGES_COMPARISON_MODE_IDS: Record<"Committed" | "Uncommitted" | "All changes", string> = {
+  Committed: "committed",
+  Uncommitted: "uncommitted",
+  "All changes": "all",
+};
+
 async function selectChangesComparison(
   page: Page,
-  comparison: "Committed" | "Uncommitted",
+  comparison: "Committed" | "Uncommitted" | "All changes",
 ): Promise<void> {
   const tree = page.getByTestId("changes-tree-panel").filter({ visible: true });
   await tree.getByTestId("changes-diff-status-trigger").click();
-  await page.getByTestId(`changes-diff-mode-${comparison.toLowerCase()}`).click();
+  await page.getByTestId(`changes-diff-mode-${CHANGES_COMPARISON_MODE_IDS[comparison]}`).click();
   await expect(tree.getByTestId("changes-diff-status-trigger")).toContainText(comparison);
 }
 
@@ -1968,7 +1993,7 @@ async function selectChangedFileAndExpectFocused(page: Page, filePath: string): 
 }
 
 async function expectExpandedMountedTabDiff(page: Page): Promise<void> {
-  await expect(page.getByTestId("diff-file-0-body")).toBeVisible({ timeout: 30_000 });
+  await expandDiffFile(page);
   await expect(page.getByTestId("git-diff-canvas")).toBeVisible({ timeout: 30_000 });
 }
 
@@ -2012,6 +2037,7 @@ async function startReviewOnFirstChangedLine(
   page: Page,
   side: "unified" | "right" = "unified",
 ): Promise<void> {
+  await expandDiffFile(page);
   const body = page.getByTestId("diff-file-0-body");
   const canvas = page.getByTestId("git-diff-canvas");
   const [bodyBounds, fontSize] = await Promise.all([
@@ -2027,6 +2053,7 @@ async function startReviewOnFirstChangedLine(
 }
 
 async function clickFirstChangedLine(page: Page): Promise<void> {
+  await expandDiffFile(page);
   const body = page.getByTestId("diff-file-0-body");
   const canvas = page.getByTestId("git-diff-canvas");
   const [bodyBounds, fontSize] = await Promise.all([
@@ -2074,6 +2101,7 @@ async function resizeDiffViewportHeight(page: Page, height: number): Promise<voi
 }
 
 async function rightClickFirstChangedLine(page: Page, fileIndex = 0): Promise<void> {
+  await expandDiffFile(page, fileIndex);
   const body = page.getByTestId(`diff-file-${fileIndex}-body`);
   const canvas = page.getByTestId("git-diff-canvas");
   const [bodyBounds, fontSize] = await Promise.all([
@@ -2088,6 +2116,7 @@ async function rightClickFirstChangedLine(page: Page, fileIndex = 0): Promise<vo
 }
 
 async function hoverFirstChangedGutter(page: Page): Promise<void> {
+  await expandDiffFile(page);
   const body = page.getByTestId("diff-file-0-body");
   const canvas = page.getByTestId("git-diff-canvas");
   const [bodyBounds, fontSize] = await Promise.all([
@@ -2129,6 +2158,7 @@ async function dragExactAddedText(
   offsets: { startOffset: number; endOffset: number },
   fileIndex = 0,
 ): Promise<void> {
+  await expandDiffFile(page, fileIndex);
   const body = page.getByTestId(`diff-file-${fileIndex}-body`);
   const canvas = page.getByTestId("git-diff-canvas");
   const [bodyBounds, metrics] = await Promise.all([
@@ -2170,6 +2200,7 @@ async function dragAddedTextRange(
     horizontalOffset?: number;
   },
 ): Promise<void> {
+  await expandDiffFile(page);
   const body = page.getByTestId("diff-file-0-body");
   const canvas = page.getByTestId("git-diff-canvas");
   const [bounds, metrics] = await Promise.all([
@@ -2223,6 +2254,7 @@ async function readSelectionPaintSamples(
   page: Page,
   side: "unified" | "right" = "unified",
 ): Promise<{ gutter: number[]; code: number[]; opposite: number[] }> {
+  await expandDiffFile(page);
   return page.getByTestId("diff-file-0-body").evaluate((body, selectedSide) => {
     const canvas = document.querySelector<HTMLCanvasElement>('[data-testid="git-diff-canvas"]')!;
     const bodyBounds = body.getBoundingClientRect();
@@ -2250,6 +2282,7 @@ async function readSelectionPaintSamples(
 }
 
 async function dragWithinFirstAddedGrapheme(page: Page): Promise<void> {
+  await expandDiffFile(page);
   const bodyBounds = await page.getByTestId("diff-file-0-body").boundingBox();
   const fontSize = await page
     .getByTestId("git-diff-canvas")
@@ -2266,6 +2299,7 @@ async function dragWithinFirstAddedGrapheme(page: Page): Promise<void> {
 }
 
 async function dragFirstAddedLineIntoHeader(page: Page): Promise<void> {
+  await expandDiffFile(page);
   const bodyBounds = await page.getByTestId("diff-file-0-body").boundingBox();
   const fontSize = await page
     .getByTestId("git-diff-canvas")
@@ -2280,6 +2314,7 @@ async function dragFirstAddedLineIntoHeader(page: Page): Promise<void> {
 }
 
 async function horizontallyScrollFirstFile(page: Page, requestedOffset: number): Promise<number> {
+  await expandDiffFile(page);
   const horizontalScroll = page.getByTestId("diff-file-0-horizontal-scroll");
   const retainedOffset = await horizontalScroll.evaluate((element, offset) => {
     element.scrollLeft = offset;
@@ -2360,6 +2395,7 @@ async function readDiffTypographyGeometry(page: Page): Promise<{
   horizontalExtent: number;
   canvasPixels: string;
 }> {
+  await expandDiffFile(page);
   const horizontalExtent = await page
     .getByTestId("diff-file-0-horizontal-scroll")
     .evaluate((element) => element.scrollWidth);

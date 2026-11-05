@@ -1477,9 +1477,9 @@ export function ChangesSurface({
   const wrapLines = preferences.wrapLines;
   const desktopTreeVisible = instanceState.treeVisible;
   const effectiveLayout = resolveDiffLayout(preferences.layout, canUseSplitLayout);
-  const collapsedFilePaths = instanceState.collapsedFilePaths;
-  const updateCollapsedFilePaths = useCallback(
-    (paths: string[]) => updateState({ ...instanceState, collapsedFilePaths: paths }),
+  const expandedFilePaths = instanceState.expandedFilePaths;
+  const updateExpandedFilePaths = useCallback(
+    (paths: string[]) => updateState({ ...instanceState, expandedFilePaths: paths }),
     [instanceState, updateState],
   );
   const updateCollapsedFolderPaths = useCallback(
@@ -1487,8 +1487,8 @@ export function ChangesSurface({
     [instanceState, updateState],
   );
   const collapseState = useMemo(
-    () => ({ paths: collapsedFilePaths, onChange: updateCollapsedFilePaths }),
-    [collapsedFilePaths, updateCollapsedFilePaths],
+    () => ({ paths: expandedFilePaths, onChange: updateExpandedFilePaths }),
+    [expandedFilePaths, updateExpandedFilePaths],
   );
 
   const handleToggleWrapLines = useCallback(() => {
@@ -1763,14 +1763,14 @@ export function ChangesSurface({
     [files, isDiffLoading],
   );
   const allFilesCollapsed =
-    hasChanges && files.every((file) => collapsedFilePaths.includes(file.path));
+    hasChanges && files.every((file) => !expandedFilePaths.includes(file.path));
   const handleCollapseAllFiles = useCallback(
-    () => updateCollapsedFilePaths(files.map((file) => file.path)),
-    [files, updateCollapsedFilePaths],
+    () => updateExpandedFilePaths([]),
+    [updateExpandedFilePaths],
   );
   const handleExpandAllFiles = useCallback(
-    () => updateCollapsedFilePaths([]),
-    [updateCollapsedFilePaths],
+    () => updateExpandedFilePaths(files.map((file) => file.path)),
+    [files, updateExpandedFilePaths],
   );
   const diffErrorMessage = diffPayloadError?.message ?? null;
   const prErrorMessage = computePrErrorMessage(githubFeaturesEnabled, prPayloadError);

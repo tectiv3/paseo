@@ -1,5 +1,7 @@
 export type WorkingDiffComparison = "uncommitted" | "base" | "all";
 
+export const DEFAULT_WORKING_DIFF_COMPARISON: WorkingDiffComparison = "uncommitted";
+
 export interface WorkingDiffComparisonOverride {
   comparison: WorkingDiffComparison;
 }
@@ -47,5 +49,7 @@ export function resolveWorkingDiffComparisonFromState(
   state: WorkingDiffComparisonState,
   input: WorkingDiffCheckoutIdentity,
 ): WorkingDiffComparison {
-  return state.overrides[workingDiffComparisonKey(input)]?.comparison ?? "all";
+  return (
+    state.overrides[workingDiffComparisonKey(input)]?.comparison ?? DEFAULT_WORKING_DIFF_COMPARISON
+  );
 }

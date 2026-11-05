@@ -4,6 +4,7 @@ import type { CDPSession, Locator, Page, TestInfo } from "@playwright/test";
 import { pullRequestCorpus } from "../../src/git/diff-document/benchmark-corpus";
 import { buildHostWorkspaceRoute } from "../../src/utils/host-routes";
 import { test, expect } from "../support/fixtures";
+import { expandDiffFile } from "../support/helpers/changes-diff";
 import { getServerId } from "../support/helpers/server-id";
 import { connectSeedClient } from "../support/helpers/seed-client";
 import { createTempGitRepo } from "../support/helpers/workspace";
@@ -604,6 +605,7 @@ async function configureUnwrappedUnifiedDiff(page: Page): Promise<void> {
 }
 
 async function openFirstReviewEditor(page: Page): Promise<number> {
+  await expandDiffFile(page);
   const body = page.getByTestId("diff-file-0-body");
   const canvas = page.getByTestId("git-diff-canvas");
   const [bodyBounds, fontSize] = await Promise.all([

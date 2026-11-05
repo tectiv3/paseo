@@ -126,7 +126,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     const reuseFrom = canReuse ? previous?.models : undefined;
     const next = buildDiffDocumentModel({
       files: viewport.width > 0 ? props.files : [],
-      collapsedFilePaths: props.collapsedFilePaths,
+      expandedFilePaths: props.expandedFilePaths,
       layout: props.displayPreferences.layout,
       wrapLines: props.displayPreferences.wrapLines,
       viewportWidth: viewport.width,
@@ -153,7 +153,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     measurement,
     fileWindowTop,
     scrollTop,
-    props.collapsedFilePaths,
+    props.expandedFilePaths,
     props.displayPreferences.layout,
     props.displayPreferences.wrapLines,
     props.files,
@@ -245,7 +245,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
   }, [horizontalOffsets, model.files]);
 
   const mode = props.mode;
-  const collapsedFilePaths = props.collapsedFilePaths;
+  const expandedFilePaths = props.expandedFilePaths;
   const onToggleFile = props.onToggleFile;
   useEffect(() => {
     if (mode.kind !== "working") return;
@@ -253,14 +253,14 @@ export function DiffSurface(props: DiffSurfaceProps) {
     if (!focusPath) return;
     const requestKey = `${mode.focusRequestId ?? "initial"}:${focusPath}`;
     if (consumedFocusRef.current === requestKey) return;
-    if (collapsedFilePaths.has(focusPath)) onToggleFile(focusPath);
+    if (!expandedFilePaths.has(focusPath)) onToggleFile(focusPath);
     const file = model.files.find((entry) => entry.path === focusPath);
     if (file) {
       scrollTop.value = file.top;
       scrollRef.current?.scrollTo({ y: file.top, animated: false });
       consumedFocusRef.current = requestKey;
     }
-  }, [collapsedFilePaths, mode, model.files, onToggleFile, scrollTop]);
+  }, [expandedFilePaths, mode, model.files, onToggleFile, scrollTop]);
   const contentInsetBottom = props.contentInsetBottom ?? 0;
   const contentStyle = useMemo(
     () => ({

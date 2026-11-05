@@ -187,9 +187,10 @@ function buildModel(changedContent: string, overrides: Partial<BuildDiffDocument
       },
     ],
   };
+  const files = overrides.files ?? [file];
   return buildDiffDocumentModel({
-    files: [file],
-    collapsedFilePaths: new Set(),
+    files,
+    expandedFilePaths: new Set(files.map((entry) => entry.path)),
     layout: "unified",
     wrapLines: true,
     viewportWidth: 180,

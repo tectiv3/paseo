@@ -12,31 +12,28 @@ type ThemedDiffDocumentProps = DiffDocumentProps & {
   headerTypography: DiffHeaderTypography;
 };
 
-const EMPTY_PATHS: string[] = [];
-
 function ThemedDiffDocument(props: ThemedDiffDocumentProps) {
   const [selectedPath, setSelectedPath] = useState<string | null>(null);
   const paletteRef = useRef(props.palette);
   paletteRef.current = retainDiffPalette(paletteRef.current, props.palette);
   const palette = paletteRef.current;
-  const collapseState = props.mode.kind === "working" ? props.collapseState : null;
-  const paths = collapseState?.paths ?? EMPTY_PATHS;
-  const collapsedFilePaths = useMemo(() => new Set(paths), [paths]);
+  const { collapseState } = props;
+  const paths = collapseState.paths;
+  const expandedFilePaths = useMemo(() => new Set(paths), [paths]);
   const toggleFile = useCallback(
     (path: string) => {
-      if (!collapseState) return;
-      const next = collapsedFilePaths.has(path)
+      const next = expandedFilePaths.has(path)
         ? paths.filter((entry) => entry !== path)
         : [...paths, path];
       collapseState.onChange(next);
     },
-    [collapseState, collapsedFilePaths, paths],
+    [collapseState, expandedFilePaths, paths],
   );
   return (
     <DiffSurface
       {...props}
       palette={palette}
-      collapsedFilePaths={collapsedFilePaths}
+      expandedFilePaths={expandedFilePaths}
       onToggleFile={toggleFile}
       selectedPath={selectedPath}
       onSelectPath={setSelectedPath}

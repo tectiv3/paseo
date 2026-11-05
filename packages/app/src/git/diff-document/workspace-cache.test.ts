@@ -65,7 +65,7 @@ function modelInput(
 ): BuildDiffDocumentModelInput {
   return {
     files,
-    collapsedFilePaths: new Set(),
+    expandedFilePaths: new Set(files.map((entry) => entry.path)),
     layout: "unified",
     wrapLines: false,
     viewportWidth: 800,
@@ -159,7 +159,7 @@ describe("diff document workspace cache", () => {
 
     const collapsed = cache.buildModel({
       ...input,
-      collapsedFilePaths: new Set(["src/a.ts"]),
+      expandedFilePaths: new Set(),
     });
     expect(collapsed).not.toBe(first);
     expect(collapsed.files[0]?.isCollapsed).toBe(true);

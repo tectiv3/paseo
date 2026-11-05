@@ -1,5 +1,6 @@
 import { describe, expect, it } from "vitest";
 import {
+  DEFAULT_WORKING_DIFF_COMPARISON,
   resolveWorkingDiffComparisonFromState,
   selectWorkingDiffComparisonInState,
   type WorkingDiffComparisonState,
@@ -25,10 +26,16 @@ describe("working diff comparison", () => {
     );
   });
 
-  it.each([true, false])("defaults to All changes when checkout dirtiness is %s", (isDirty) => {
-    const status = { ...checkout, isDirty };
-    expect(resolveWorkingDiffComparisonFromState(emptyState(), status)).toBe("all");
-  });
+  it.each([true, false])(
+    "defaults to Uncommitted changes when checkout dirtiness is %s",
+    (isDirty) => {
+      const status = { ...checkout, isDirty };
+      expect(DEFAULT_WORKING_DIFF_COMPARISON).toBe("uncommitted");
+      expect(resolveWorkingDiffComparisonFromState(emptyState(), status)).toBe(
+        DEFAULT_WORKING_DIFF_COMPARISON,
+      );
+    },
+  );
 
   it.each(["all", "base", "uncommitted"] as const)(
     "keeps the selected %s comparison",
@@ -40,7 +47,7 @@ describe("working diff comparison", () => {
       expect(resolveWorkingDiffComparisonFromState(selected, checkout)).toBe(comparison);
       expect(
         resolveWorkingDiffComparisonFromState(selected, { ...checkout, workspaceId: "other" }),
-      ).toBe("all");
+      ).toBe(DEFAULT_WORKING_DIFF_COMPARISON);
     },
   );
 });

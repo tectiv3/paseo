@@ -180,7 +180,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     }
     const next = workspaceCache.buildModel({
       files: props.files,
-      collapsedFilePaths: props.collapsedFilePaths,
+      expandedFilePaths: props.expandedFilePaths,
       layout: props.displayPreferences.layout,
       wrapLines: props.displayPreferences.wrapLines,
       viewportWidth: viewport.width,
@@ -201,7 +201,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
   }, [
     fileWindowTop,
     measurement,
-    props.collapsedFilePaths,
+    props.expandedFilePaths,
     props.displayPreferences.layout,
     props.displayPreferences.wrapLines,
     props.files,
@@ -483,7 +483,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     [],
   );
   const mode = props.mode;
-  const collapsedFilePaths = props.collapsedFilePaths;
+  const expandedFilePaths = props.expandedFilePaths;
   const onToggleFile = props.onToggleFile;
   useEffect(() => {
     if (mode.kind !== "working") return;
@@ -491,13 +491,13 @@ export function DiffSurface(props: DiffSurfaceProps) {
     if (!focusPath) return;
     const requestKey = `${mode.focusRequestId ?? "initial"}:${focusPath}`;
     if (consumedFocusRef.current === requestKey) return;
-    if (collapsedFilePaths.has(focusPath)) onToggleFile(focusPath);
+    if (!expandedFilePaths.has(focusPath)) onToggleFile(focusPath);
     const file = model.files.find((entry) => entry.path === focusPath);
     if (file && scrollRef.current) {
       scrollRef.current.scrollTop = file.top;
       consumedFocusRef.current = requestKey;
     }
-  }, [collapsedFilePaths, mode, model.files, onToggleFile]);
+  }, [expandedFilePaths, mode, model.files, onToggleFile]);
 
   const handleVerticalScroll = useCallback(
     (scrollElement: HTMLDivElement) => {
@@ -585,7 +585,7 @@ export function DiffSurface(props: DiffSurfaceProps) {
     dragRef.current = null;
     setSelection(null);
   }, [
-    props.collapsedFilePaths,
+    props.expandedFilePaths,
     props.displayPreferences.layout,
     props.files,
     desiredTypography,

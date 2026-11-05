@@ -89,7 +89,7 @@ function build(layout: "unified" | "split") {
       diffFile("src/first.ts", "first-long-content"),
       diffFile("src/second.ts", "second-long-content"),
     ],
-    collapsedFilePaths: new Set(),
+    expandedFilePaths: new Set(["src/first.ts", "src/second.ts"]),
     layout,
     wrapLines: false,
     viewportWidth: 400,

@@ -4,6 +4,11 @@ import type { ReviewableDiffTarget } from "@/utils/diff-layout";
 
 interface DiffDocumentBaseProps {
   files: ParsedDiffFile[];
+  /** Paths whose diff body is open; a file absent from the set renders header only. */
+  collapseState: {
+    paths: readonly string[];
+    onChange: (paths: string[]) => void;
+  };
   /** Scrollable space kept below the last line so a floating control never traps content. */
   contentInsetBottom?: number;
   displayPreferences: {
@@ -33,17 +38,9 @@ export interface WorkingDiffMode {
   onRevert?: (path: string, oldPath?: string) => void;
 }
 
-export type DiffDocumentProps = DiffDocumentBaseProps &
-  (
-    | {
-        mode: WorkingDiffMode;
-        collapseState: {
-          paths: readonly string[];
-          onChange: (paths: string[]) => void;
-        };
-      }
-    | { mode: { kind: "commit" }; collapseState?: never }
-  );
+export type DiffDocumentProps = DiffDocumentBaseProps & {
+  mode: WorkingDiffMode | { kind: "commit" };
+};
 
 export interface DiffTypography {
   family: string;
@@ -177,7 +174,7 @@ export interface TextMeasurer {
 
 export interface BuildDiffDocumentModelInput {
   files: readonly ParsedDiffFile[];
-  collapsedFilePaths: ReadonlySet<string>;
+  expandedFilePaths: ReadonlySet<string>;
   layout: "unified" | "split";
   wrapLines: boolean;
   viewportWidth: number;
@@ -228,7 +225,7 @@ export type DiffScrollAnchor =
 export type DiffSurfaceProps = DiffDocumentProps & {
   palette: DiffPalette;
   headerTypography: DiffHeaderTypography;
-  collapsedFilePaths: ReadonlySet<string>;
+  expandedFilePaths: ReadonlySet<string>;
   onToggleFile: (path: string) => void;
   selectedPath: string | null;
   onSelectPath: (path: string) => void;
