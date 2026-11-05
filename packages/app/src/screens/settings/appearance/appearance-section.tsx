@@ -11,6 +11,8 @@ import {
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
+import { SettingsCard, SettingsRow } from "@/components/settings";
+import { Switch } from "@/components/ui/switch";
 import { ThemePicker } from "@/appearance/theme-picker";
 import { Button } from "@/components/ui/button";
 import {
@@ -166,10 +168,11 @@ function FontSizeRow({
 
 interface ContentWidthRowProps {
   value: AppSettings["contentMaxWidth"];
+  disabled: boolean;
   onChange: (value: AppSettings["contentMaxWidth"]) => void;
 }
 
-function ContentWidthRow({ value, onChange }: ContentWidthRowProps) {
+function ContentWidthRow({ value, disabled, onChange }: ContentWidthRowProps) {
   const { t } = useTranslation();
   const width = resolveContentMaxWidth({ contentMaxWidth: value });
   // The field is uncontrolled, so a saved or reset width is written into it directly.
@@ -200,10 +203,11 @@ function ContentWidthRow({ value, onChange }: ContentWidthRowProps) {
           {t("settings.appearance.layout.contentWidthHint")}
         </Text>
       </View>
-      <View style={styles.sizeField}>
+      <View style={[styles.sizeField, disabled && styles.disabledControl]}>
         {value === null ? null : (
           <Button
             variant="ghost"
+            disabled={disabled}
             onPress={reset}
             accessibilityLabel={t("settings.appearance.layout.resetAccessibility")}
           >
@@ -213,6 +217,7 @@ function ContentWidthRow({ value, onChange }: ContentWidthRowProps) {
         <TextInput
           ref={input}
           initialValue={String(width)}
+          editable={!disabled}
           onBlur={commit}
           onSubmitEditing={commit}
           keyboardType="number-pad"
@@ -224,6 +229,32 @@ function ContentWidthRow({ value, onChange }: ContentWidthRowProps) {
         <Text style={styles.unit}>px</Text>
       </View>
     </View>
+  );
+}
+
+// ---------------------------------------------------------------------------
+// Full width: drops the content cap without clearing the stored pixel width
+// ---------------------------------------------------------------------------
+
+interface ContentFullWidthRowProps {
+  value: boolean;
+  onChange: (value: boolean) => void;
+}
+
+function ContentFullWidthRow({ value, onChange }: ContentFullWidthRowProps) {
+  const { t } = useTranslation();
+
+  return (
+    <SettingsRow
+      label={t("settings.appearance.layout.fullWidth")}
+      hint={t("settings.appearance.layout.fullWidthHint")}
+    >
+      <Switch
+        value={value}
+        onValueChange={onChange}
+        accessibilityLabel={t("settings.appearance.layout.fullWidthAccessibility")}
+      />
+    </SettingsRow>
   );
 }
 
@@ -325,6 +356,13 @@ export function AppearanceSection() {
   const handleContentMaxWidthChange = useCallback(
     (contentMaxWidth: AppSettings["contentMaxWidth"]) => {
       void updateSettings({ contentMaxWidth });
+    },
+    [updateSettings],
+  );
+
+  const handleContentFullWidthChange = useCallback(
+    (contentFullWidth: boolean) => {
+      void updateSettings({ contentFullWidth });
     },
     [updateSettings],
   );
@@ -489,12 +527,17 @@ export function AppearanceSection() {
         </View>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.layout.title")}>
-        <View style={settingsStyles.card}>
+        <SettingsCard>
+          <ContentFullWidthRow
+            value={settings.contentFullWidth}
+            onChange={handleContentFullWidthChange}
+          />
           <ContentWidthRow
             value={settings.contentMaxWidth}
+            disabled={settings.contentFullWidth}
             onChange={handleContentMaxWidthChange}
           />
-        </View>
+        </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>
         <View style={settingsStyles.card}>
@@ -543,6 +586,9 @@ const styles = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     gap: theme.spacing[2],
+  },
+  disabledControl: {
+    opacity: theme.opacity[50],
   },
   sizeInput: {
     width: 64,

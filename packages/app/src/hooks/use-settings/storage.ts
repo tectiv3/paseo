@@ -91,6 +91,8 @@ export interface AppSettings {
   codeFontSize: number; // clamped px, default 12
   /** Max width of chat and markdown content in px; null follows the current default. */
   contentMaxWidth: number | null;
+  /** Full-width content drops the cap entirely, keeping `contentMaxWidth` for when it is off. */
+  contentFullWidth: boolean;
   syntaxTheme: SyntaxThemeId; // default "one"
   workspaceTitleSource: WorkspaceTitleSource;
   sidebarWorkspaceTrailing: SidebarWorkspaceTrailing;
@@ -151,6 +153,7 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   contentFontSize: DEFAULT_CONTENT_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
   contentMaxWidth: null,
+  contentFullWidth: false,
   syntaxTheme: "one",
   workspaceTitleSource: "title",
   sidebarWorkspaceTrailing: "timestamp",
@@ -245,6 +248,7 @@ const StoredAppSettingsSchema = z
       .null()
       .or(clampedNumber(MIN_CONTENT_MAX_WIDTH, MAX_CONTENT_MAX_WIDTH))
       .catch(null),
+    contentFullWidth: z.boolean().catch(false),
     syntaxTheme: z.string().refine(isSyntaxThemeId).catch("one"),
     workspaceTitleSource: z.enum(["title", "branch"]).catch("title"),
     sidebarWorkspaceTrailing: z.enum(["diff", "timestamp", "none"]).catch("timestamp"),
@@ -499,6 +503,16 @@ export function parseContentMaxWidth(value: unknown): number | null {
 
 export function resolveContentMaxWidth(settings: Pick<AppSettings, "contentMaxWidth">): number {
   return settings.contentMaxWidth ?? DEFAULT_CONTENT_MAX_WIDTH;
+}
+
+/**
+ * Theme token for the content column. `undefined` means "no cap": every consumer styles
+ * `maxWidth` from this one token, so full width needs no conditionals at the call sites.
+ */
+export function resolveContentMaxWidthToken(
+  settings: Pick<AppSettings, "contentMaxWidth" | "contentFullWidth">,
+): number | undefined {
+  return settings.contentFullWidth ? undefined : resolveContentMaxWidth(settings);
 }
 
 export function parseClampedFontSize(

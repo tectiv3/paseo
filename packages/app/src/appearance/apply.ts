@@ -17,7 +17,7 @@ export interface AppearanceInput {
   uiBaseFontSize: number; // already clamped
   contentFontSize: number; // already clamped
   codeFontSize: number; // already clamped
-  contentMaxWidth: number; // already clamped, default resolved
+  contentMaxWidth: number | undefined; // already clamped, default resolved; undefined = no cap
   syntaxTheme: SyntaxThemeId;
 }
 

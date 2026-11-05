@@ -2639,6 +2639,10 @@ export const es: TranslationResources = {
         contentWidth: "Ancho del contenido",
         contentWidthHint: "Ancho máximo del chat y de los archivos Markdown en pantallas anchas",
         contentWidthAccessibility: "Ancho del contenido en píxeles",
+        fullWidth: "Ancho completo",
+        fullWidthHint:
+          "Ignora el ancho anterior y deja que el chat y Markdown ocupen toda la pantalla",
+        fullWidthAccessibility: "Contenido a ancho completo",
         reset: "Restablecer",
         resetAccessibility: "Restablecer el ancho del contenido",
       },

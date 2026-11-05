@@ -38,6 +38,7 @@ import {
   parseContentMaxWidth,
   parseTerminalScrollbackLines,
   resolveContentMaxWidth,
+  resolveContentMaxWidthToken,
   sanitizeFontFamily,
   saveAppSettings as saveAppSettingsPure,
   type AppSettings,
@@ -81,6 +82,7 @@ export {
   parseContentMaxWidth,
   parseTerminalScrollbackLines,
   resolveContentMaxWidth,
+  resolveContentMaxWidthToken,
   sanitizeFontFamily,
 };
 export type {

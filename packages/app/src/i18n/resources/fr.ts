@@ -2641,6 +2641,10 @@ export const fr: TranslationResources = {
         contentWidthHint:
           "Largeur maximale de la discussion et des fichiers Markdown sur les grands écrans",
         contentWidthAccessibility: "Largeur du contenu en pixels",
+        fullWidth: "Pleine largeur",
+        fullWidthHint:
+          "Ignore la largeur ci-dessus et laisse la discussion et le Markdown remplir l'écran",
+        fullWidthAccessibility: "Contenu en pleine largeur",
         reset: "Réinitialiser",
         resetAccessibility: "Réinitialiser la largeur du contenu",
       },

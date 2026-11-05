@@ -10,7 +10,7 @@ import {
 import { UnistylesRuntime } from "react-native-unistyles";
 import {
   DEFAULT_THEME_PREFERENCE,
-  resolveContentMaxWidth,
+  resolveContentMaxWidthToken,
   useAppSettings,
   type AppSettings,
 } from "@/hooks/use-settings";
@@ -74,7 +74,10 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
       uiBaseFontSize: settings.uiBaseFontSize,
       contentFontSize: settings.contentFontSize,
       codeFontSize: settings.codeFontSize,
-      contentMaxWidth: resolveContentMaxWidth({ contentMaxWidth: settings.contentMaxWidth }),
+      contentMaxWidth: resolveContentMaxWidthToken({
+        contentMaxWidth: settings.contentMaxWidth,
+        contentFullWidth: settings.contentFullWidth,
+      }),
       syntaxTheme: settings.syntaxTheme,
     });
     setHasAppliedAppearance(true);
@@ -88,6 +91,7 @@ export function AppearanceProvider({ children }: { children: ReactNode }) {
     settings.contentFontSize,
     settings.codeFontSize,
     settings.contentMaxWidth,
+    settings.contentFullWidth,
     settings.syntaxTheme,
   ]);
 

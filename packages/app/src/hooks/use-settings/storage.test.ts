@@ -15,6 +15,7 @@ import {
   parseClampedFontSize,
   parseTerminalScrollbackLines,
   resolveContentMaxWidth,
+  resolveContentMaxWidthToken,
   sanitizeFontFamily,
   saveAppSettings,
   type SettingsDeps,
@@ -1156,6 +1157,28 @@ describe("content max width", () => {
     expect((await load(100_000)).contentMaxWidth).toBe(4000);
     expect((await load(10)).contentMaxWidth).toBe(600);
     expect((await load("wide")).contentMaxWidth).toBeNull();
+  });
+
+  it("drops the cap in full width without clearing the stored width", async () => {
+    const deps = makeDeps();
+    const queryClient = new QueryClient();
+
+    await saveAppSettings({ queryClient, updates: { contentMaxWidth: 1600 }, deps });
+    await saveAppSettings({ queryClient, updates: { contentFullWidth: true }, deps });
+
+    const fullWidth = await loadAppSettingsFromStorage(deps);
+    expect(fullWidth.contentMaxWidth).toBe(1600);
+    expect(resolveContentMaxWidthToken(fullWidth)).toBeUndefined();
+
+    await saveAppSettings({ queryClient, updates: { contentFullWidth: false }, deps });
+    expect(resolveContentMaxWidthToken(await loadAppSettingsFromStorage(deps))).toBe(1600);
+  });
+
+  it("defaults full width off", async () => {
+    const loaded = await loadAppSettingsFromStorage(makeDeps());
+
+    expect(loaded.contentFullWidth).toBe(false);
+    expect(resolveContentMaxWidthToken(loaded)).toBe(DEFAULT_CONTENT_MAX_WIDTH);
   });
 });
 

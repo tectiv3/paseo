@@ -37,7 +37,7 @@ interface FakeTheme {
     "4xl": number;
   };
   lineHeight: { diff: number };
-  contentMaxWidth: number;
+  contentMaxWidth: number | undefined;
   colors: { foreground: string; syntax: Record<string, string> };
 }
 
@@ -109,6 +109,12 @@ describe("applyAppearance", () => {
     applyAppearance(makeInput({ contentMaxWidth: 1600 }));
 
     expect(runCapturedUpdater().contentMaxWidth).toBe(1600);
+  });
+
+  it("patches an absent content max width for full width", () => {
+    applyAppearance(makeInput({ contentMaxWidth: undefined }));
+
+    expect(runCapturedUpdater().contentMaxWidth).toBeUndefined();
   });
 
   it("resolves an empty UI font family to the default stack", () => {
