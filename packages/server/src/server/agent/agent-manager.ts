@@ -98,6 +98,12 @@ import {
   type ProviderSubagentDescriptor,
   type ProviderSubagentStoreEvent,
 } from "./provider-subagents/store.js";
+import type {
+  ProviderSubagentCapability,
+  ProviderSubagentControlAction,
+  ProviderSubagentControlEntry,
+  ProviderSubagentStatus,
+} from "./provider-subagents/control.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { extractAttention } from "../persistence-hooks.js";
 
@@ -1373,6 +1379,83 @@ export class AgentManager {
   ): AgentTimelineFetchResult {
     this.requirePublicAgent(parentAgentId);
     return this.providerSubagents.fetchTimeline(parentAgentId, subagentId, options);
+  }
+
+  /**
+   * What the provider says it can do with its subagents right now. A provider without a control
+   * channel answers with nothing rather than throwing: capability refresh must never fail a read.
+   */
+  async listProviderSubagentControls(
+    parentAgentId: string,
+  ): Promise<ProviderSubagentControlEntry[]> {
+    const agent = this.requirePublicAgent(parentAgentId);
+    const list = agent.session?.listProviderSubagentControls;
+    if (!agent.session || !list) {
+      return [];
+    }
+    return await list.call(agent.session);
+  }
+
+  /**
+   * Run one control action and fold the result into the stored row, so the UI reflects it even when
+   * the provider emits no notice of its own. Provider refusals come back as `ok:false` with the
+   * provider's own reason; only a missing agent or channel throws.
+   */
+  async controlProviderSubagent(
+    parentAgentId: string,
+    input: { subagentId: string; action: ProviderSubagentControlAction },
+  ): Promise<{
+    ok: boolean;
+    reason?: string;
+    status?: ProviderSubagentStatus;
+    capabilities?: ProviderSubagentCapability[];
+  }> {
+    const subagent = this.getProviderSubagent(parentAgentId, input.subagentId);
+    if (!subagent) {
+      throw new Error("Provider subagent not found");
+    }
+    const { controlId } = subagent;
+    if (!controlId) {
+      throw new Error("Provider subagent has no control id");
+    }
+    const session = this.requirePublicAgent(parentAgentId).session;
+    const control = session?.controlProviderSubagent;
+    if (!session || !control) {
+      throw new Error(`Provider '${subagent.provider}' does not expose subagent controls`);
+    }
+    const outcome = await control.call(session, { action: input.action, controlId });
+    if (!outcome.ok) {
+      return { ok: false, reason: outcome.reason };
+    }
+
+    // The provider owns what remains possible after an action, so read it back instead of
+    // predicting it. A failed refresh keeps the observed status and leaves the last known
+    // capabilities in place; the next list refresh corrects them.
+    let status = outcome.status;
+    let capabilities: ProviderSubagentCapability[] | undefined;
+    try {
+      const entry = (await this.listProviderSubagentControls(parentAgentId)).find(
+        (row) => row.id === controlId,
+      );
+      if (entry) {
+        status = entry.status;
+        capabilities = entry.capabilities;
+      }
+    } catch (error) {
+      this.logger.debug(
+        { err: error, agentId: parentAgentId, subagentId: subagent.id },
+        "Provider subagent control refresh failed",
+      );
+    }
+
+    const event = this.providerSubagents.apply(parentAgentId, subagent.provider, {
+      type: "upsert",
+      id: subagent.id,
+      status,
+      ...(capabilities ? { capabilities } : {}),
+    });
+    this.dispatch({ type: "provider_subagent", event });
+    return { ok: true, status, ...(capabilities ? { capabilities } : {}) };
   }
 
   createAgent(

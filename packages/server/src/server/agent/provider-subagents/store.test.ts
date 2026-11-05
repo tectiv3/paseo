@@ -60,6 +60,37 @@ describe("ProviderSubagentStore", () => {
     expect(subagents.list("parent-b")).toHaveLength(1);
   });
 
+  test("keeps a control id and capabilities through partial upserts", () => {
+    const subagents = new ProviderSubagentStore();
+    subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "call-1",
+      title: "scout",
+      status: "running",
+      controlId: "run-1",
+      capabilities: ["stop", "background"],
+    });
+
+    // Presentation-only upserts say nothing about control, so they must not blank it.
+    subagents.apply("parent-a", "pi", { type: "upsert", id: "call-1", subtitle: "scout · 2t" });
+    expect(subagents.get("parent-a", "call-1")).toMatchObject({
+      controlId: "run-1",
+      capabilities: ["stop", "background"],
+    });
+
+    subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "call-1",
+      status: "canceled",
+      capabilities: [],
+    });
+    expect(subagents.get("parent-a", "call-1")).toMatchObject({
+      status: "canceled",
+      capabilities: [],
+      controlId: "run-1",
+    });
+  });
+
   test("limits oversized provider child tool output before storage", () => {
     const subagents = new ProviderSubagentStore();
     const output = "x".repeat(70 * 1024);

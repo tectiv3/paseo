@@ -49,7 +49,6 @@ export class PiExtensionHost {
   private readonly childSubtitles = new Map<string, string>();
   private onFollowEvent?: (event: AgentStreamEvent) => void;
   private followTimer?: ReturnType<typeof setInterval>;
-  private pollingExtensions = false;
 
   constructor(
     extensions: readonly PiExtension[],
@@ -69,12 +68,11 @@ export class PiExtensionHost {
     }
   }
 
-  /** Live sessions follow child files and adapter polls; replay hosts read each file once. */
+  /** Live sessions follow child files; replay hosts read each file once. */
   follow(onEvent: (event: AgentStreamEvent) => void): void {
     this.onFollowEvent = onEvent;
     this.followTimer ??= setInterval(() => {
       for (const [id, follower] of this.followers) void this.readFollower(id, follower);
-      void this.pollExtensions();
     }, 250);
   }
 
@@ -104,22 +102,6 @@ export class PiExtensionHost {
         );
       });
     return follower.pending;
-  }
-
-  private async pollExtensions(): Promise<void> {
-    if (this.pollingExtensions || !this.onFollowEvent) return;
-    this.pollingExtensions = true;
-    try {
-      for (const { id, adapter } of this.sessions) {
-        const mapping = this.safe(id, "poll", () => adapter.poll?.());
-        if (!mapping) continue;
-        const output = this.prepare(id, mapping);
-        for (const event of output.events) this.onFollowEvent?.(event);
-        for (const event of await output.hydration) this.onFollowEvent?.(event);
-      }
-    } finally {
-      this.pollingExtensions = false;
-    }
   }
 
   private safe<T>(id: string, operation: string, call: () => T): T | undefined {

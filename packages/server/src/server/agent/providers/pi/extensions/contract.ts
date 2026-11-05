@@ -65,8 +65,6 @@ export interface PiExtensionSession {
    * row already carries it. Consumers must fall back to emitting when nothing claims it.
    */
   claimMirroredPrompt?(text: string): boolean;
-  /** Called on the live follow cadence to report state Pi only writes to disk. */
-  poll?(): PiExtensionCustomMapping | undefined;
   mapCustomMessage?(
     message: Extract<PiAgentMessage, { role: "custom" }>,
   ): PiExtensionCustomMapping | undefined;

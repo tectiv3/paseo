@@ -746,6 +746,20 @@ export type ProviderSubagentTimelinePayload = Extract<
   SessionOutboundMessage,
   { type: "agent.provider_subagents.timeline.get.response" }
 >["payload"];
+export type ProviderSubagentControlPayload = Extract<
+  SessionOutboundMessage,
+  { type: "agent.provider_subagents.control.response" }
+>["payload"];
+export interface ProviderSubagentControlRequest {
+  parentAgentId: string;
+  /** The provider's own run id from the descriptor's `controlId`, never the descriptor `id`. */
+  subagentId: string;
+  action: ProviderSubagentControlPayload["action"];
+}
+export interface ProviderSubagentControlOptions {
+  requestId?: string;
+  timeout?: number;
+}
 export interface FetchProviderSubagentTimelineOptions {
   direction?: ProviderSubagentTimelinePayload["direction"];
   cursor?: FetchAgentTimelineCursor;
@@ -3834,6 +3848,35 @@ export class DaemonClient {
       throw new Error(payload.error);
     }
     return payload;
+  }
+
+  /**
+   * Stop or background one provider-owned subagent. A refusal is an `ok: false` payload carrying the
+   * provider's own reason, not an exception: the reason is written for a person to read.
+   */
+  async controlProviderSubagent(
+    request: ProviderSubagentControlRequest,
+    options: ProviderSubagentControlOptions = {},
+  ): Promise<ProviderSubagentControlPayload> {
+    const requestId = this.createRequestId(options.requestId);
+    const message = SessionInboundMessageSchema.parse({
+      type: "agent.provider_subagents.control.request",
+      parentAgentId: request.parentAgentId,
+      subagentId: request.subagentId,
+      action: request.action,
+      requestId,
+    });
+    return await this.sendRequest({
+      requestId,
+      message,
+      timeout: options.timeout,
+      options: { skipQueue: true },
+      select: (response) =>
+        response.type === "agent.provider_subagents.control.response" &&
+        response.payload.requestId === requestId
+          ? response.payload
+          : null,
+    });
   }
 
   async fetchProviderSubagentTimeline(

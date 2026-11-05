@@ -3524,6 +3524,49 @@ describe("PiRpcAgentClient", () => {
     expect(fakeSession.treeNavigationRequests).toEqual(["entry-1"]);
   });
 
+  test("lists Pi subagent controls through the extension control bridge", async () => {
+    const { pi, session } = await createSession();
+    pi.latestSession().subagentControlReply = {
+      ok: true,
+      runs: [
+        { id: "run-1", status: "running", capabilities: ["stop", "background"] },
+        { id: "run-2", status: "completed", capabilities: [] },
+      ],
+    };
+
+    await expect(session.listProviderSubagentControls?.()).resolves.toEqual([
+      { id: "run-1", status: "running", capabilities: ["stop", "background"] },
+      { id: "run-2", status: "completed", capabilities: [] },
+    ]);
+    expect(pi.latestSession().subagentControlRequests).toEqual([{ action: "list" }]);
+  });
+
+  test("stops a Pi subagent by the provider run id, not the tool-call id", async () => {
+    const { pi, session } = await createSession();
+    pi.latestSession().subagentControlReply = { ok: true, id: "run-1", status: "canceled" };
+
+    await expect(
+      session.controlProviderSubagent?.({ action: "stop", controlId: "run-1" }),
+    ).resolves.toEqual({ ok: true, id: "run-1", status: "canceled" });
+    expect(pi.latestSession().subagentControlRequests).toEqual([{ action: "stop", id: "run-1" }]);
+  });
+
+  test("reports an unloaded Pi subagent control service as a refusal", async () => {
+    const { session } = await createSession();
+
+    await expect(
+      session.controlProviderSubagent?.({ action: "background", controlId: "run-1" }),
+    ).resolves.toEqual({
+      ok: false,
+      id: "run-1",
+      reason:
+        "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
+    });
+    await expect(session.listProviderSubagentControls?.()).rejects.toThrow(
+      "Pi subagent control is unavailable",
+    );
+  });
+
   test("injects MCP servers without replacing the Pi global MCP config", async () => {
     const agentDir = mkdtempSync(path.join(tmpdir(), "paseo-pi-agent-"));
     onTestFinished(() => rmSync(agentDir, { recursive: true, force: true }));

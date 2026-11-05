@@ -107,6 +107,7 @@ describe("countFinishedSubagents", () => {
     const providerRows: SubagentRow[] = [
       {
         kind: "provider",
+        controls: null,
         id: "native-running",
         parentAgentId: "parent",
         provider: "claude",
@@ -119,6 +120,7 @@ describe("countFinishedSubagents", () => {
       },
       {
         kind: "provider",
+        controls: null,
         id: "native-failed",
         parentAgentId: "parent",
         provider: "claude",
@@ -214,6 +216,7 @@ describe("buildSubagentRowPresentationData for provider rows", () => {
   function providerRow(overrides: Partial<ProviderSubagentRow> = {}): ProviderSubagentRow {
     return {
       kind: "provider",
+      controls: null,
       id: overrides.id ?? "toolu_1",
       parentAgentId: "parent",
       provider: "claude",
@@ -268,6 +271,7 @@ describe("provider-owned row subtitles", () => {
   function providerRow(overrides: Partial<ProviderSubagentRow> = {}): ProviderSubagentRow {
     return {
       kind: "provider",
+      controls: null,
       id: "toolu_1",
       parentAgentId: "parent",
       provider: "claude",
@@ -309,6 +313,7 @@ describe("resolveRunningStartedAt", () => {
   function providerRow(overrides: Partial<ProviderSubagentRow> = {}): ProviderSubagentRow {
     return {
       kind: "provider",
+      controls: null,
       id: "toolu_1",
       parentAgentId: "parent",
       provider: "claude",
@@ -379,6 +384,7 @@ describe("resolveTerminalSubagentStatus", () => {
   function providerRow(overrides: Partial<ProviderSubagentRow> = {}): ProviderSubagentRow {
     return {
       kind: "provider",
+      controls: null,
       id: "toolu_1",
       parentAgentId: "parent",
       provider: "pi",

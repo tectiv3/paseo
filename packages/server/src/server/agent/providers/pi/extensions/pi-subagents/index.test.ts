@@ -1,6 +1,6 @@
 import { describe, expect, test, vi } from "vitest";
 import { fileURLToPath } from "node:url";
-import { appendFile, mkdtemp, writeFile, rm } from "node:fs/promises";
+import { mkdtemp, writeFile, rm } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createPiExtensionHost } from "../index.js";
@@ -40,22 +40,6 @@ function hasChildTimeline(events: AgentStreamEvent[]) {
   return events.some(
     (event) => event.type === "provider_subagent" && event.event.type === "timeline",
   );
-}
-
-function hasCompletedChild(events: AgentStreamEvent[]) {
-  return events.some(
-    (event) =>
-      event.type === "provider_subagent" &&
-      event.event.type === "upsert" &&
-      event.event.status === "completed",
-  );
-}
-
-function childAssistantLine(usage: Record<string, unknown>, model = "test-model"): string {
-  return `${JSON.stringify({
-    type: "message",
-    message: { role: "assistant", model, usage, content: [{ type: "text", text: "step" }] },
-  })}\n`;
 }
 
 describe("pi subagent presentation", () => {
@@ -132,68 +116,6 @@ describe("pi subagent presentation", () => {
     });
   });
 
-  test("emits a subtitle for a running async child only when the stats change", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "paseo-pi-subtitle-"));
-    const file = join(dir, "child.jsonl");
-    const subtitles: string[] = [];
-    let timelines = 0;
-    const host = createPiExtensionHost();
-    try {
-      host.follow((event) => {
-        if (event.type !== "provider_subagent") return;
-        if (event.event.type === "timeline") timelines += 1;
-        else if (event.event.type === "upsert" && event.event.subtitle) {
-          subtitles.push(event.event.subtitle);
-        }
-      });
-      host.mapToolCall({
-        callId: "call-1",
-        toolName: "subagent",
-        args: { agent: "scout", task: "Inspect", async: true },
-        status: "completed",
-        result: {
-          details: { mode: "single", runId: "run-1", asyncId: "run-1", asyncDir: dir, results: [] },
-        },
-      });
-      await writeFile(
-        file,
-        childAssistantLine({ input: 1000, output: 10, totalTokens: 1010, cost: { total: 0.25 } }),
-      );
-      await writeFile(
-        join(dir, "status.json"),
-        JSON.stringify({
-          state: "running",
-          steps: [{ agent: "scout", status: "running", sessionFile: file }],
-        }),
-      );
-      await expect
-        .poll(() => subtitles)
-        .toEqual(["scout · test-model · 1t · ctx 1.0k · ↑1.0k ↓10 · $0.25"]);
-
-      // A line without usage must not restate the same subtitle.
-      await appendFile(
-        file,
-        `${JSON.stringify({ type: "message", message: { role: "user", content: "more" } })}\n`,
-      );
-      await expect.poll(() => timelines).toBeGreaterThanOrEqual(2);
-      expect(subtitles).toHaveLength(1);
-
-      await appendFile(
-        file,
-        childAssistantLine({ input: 500, output: 5, totalTokens: 600, cost: { total: 0.5 } }),
-      );
-      await expect
-        .poll(() => subtitles)
-        .toEqual([
-          "scout · test-model · 1t · ctx 1.0k · ↑1.0k ↓10 · $0.25",
-          "scout · test-model · 2t · ctx 600 · ↑1.5k ↓15 · $0.75",
-        ]);
-    } finally {
-      host.close();
-      await rm(dir, { recursive: true, force: true });
-    }
-  });
-
   test("a subtitle-only upsert keeps the stored title and status", () => {
     const store = new ProviderSubagentStore();
     store.apply("parent", "pi", {
@@ -218,47 +140,38 @@ describe("pi subagent presentation", () => {
 });
 
 describe("pi-subagents adapter", () => {
-  test("follows async status and transcript without bg_wait", async () => {
-    const dir = await mkdtemp(join(tmpdir(), "paseo-pi-async-"));
-    const file = join(dir, "child.jsonl");
-    const received: AgentStreamEvent[] = [];
+  test("carries the provider run id as the control id, not the tool-call id", () => {
     const host = createPiExtensionHost();
-    try {
-      host.follow((event) => received.push(event));
+    const spawn = (status: "running" | "completed", result: PiToolResult) =>
       host.mapToolCall({
         callId: "call-1",
         toolName: "subagent",
         args: { agent: "scout", task: "Inspect", async: true },
-        status: "completed",
-        result: {
-          details: { mode: "single", runId: "run-1", asyncId: "run-1", asyncDir: dir, results: [] },
-        },
-      });
-      await writeFile(
-        file,
-        '{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"BEGIN"}]}}\n',
-      );
-      await writeFile(
-        join(dir, "status.json"),
-        JSON.stringify({
-          state: "running",
-          steps: [{ agent: "scout", status: "running", sessionFile: file }],
-        }),
-      );
-      await expect.poll(() => hasChildTimeline(received)).toBe(true);
-      await writeFile(
-        join(dir, "status.json"),
-        JSON.stringify({
-          state: "complete",
-          steps: [{ agent: "scout", status: "complete", sessionFile: file }],
-        }),
-      );
-      await expect.poll(() => hasCompletedChild(received)).toBe(true);
-    } finally {
-      host.close();
-      await rm(dir, { recursive: true, force: true });
-    }
+        status,
+        result,
+      })?.subagents;
+
+    // A background spawn answers before the run ends, and `asyncId` is the run's id.
+    expect(
+      spawn("completed", {
+        details: { mode: "single", asyncId: "run-1", asyncDir: "/tmp/x", results: [] },
+      }),
+    ).toEqual([expect.objectContaining({ id: "call-1", controlId: "run-1" })]);
+
+    // A foreground run only names its id in the partial result while it is still running.
+    expect(
+      spawn("running", {
+        details: { mode: "single", results: [{ agent: "scout", subagentId: "run-2" }] },
+      }),
+    ).toEqual([expect.objectContaining({ id: "call-1", controlId: "run-2", status: "running" })]);
+
+    // Nothing names the run: no control id is invented from the tool-call id.
+    const unaddressable = spawn("completed", {
+      details: { mode: "single", results: [{ agent: "scout" }] },
+    });
+    expect(unaddressable?.[0]).not.toHaveProperty("controlId");
   });
+
   test("settles an async run and reads its transcript from the completion notice on replay", async () => {
     const dir = await mkdtemp(join(tmpdir(), "paseo-pi-async-"));
     const file = join(dir, "child.jsonl");

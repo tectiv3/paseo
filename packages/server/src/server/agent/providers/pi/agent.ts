@@ -42,6 +42,16 @@ import {
   type ProviderCatalog,
   type ProviderRefreshContext,
 } from "../../agent-sdk-types.js";
+import {
+  PROVIDER_SUBAGENT_CAPABILITIES,
+  PROVIDER_SUBAGENT_STATUSES,
+  type ProviderSubagentCapability,
+  type ProviderSubagentControlAction,
+  type ProviderSubagentControlEntry,
+  type ProviderSubagentControlOutcome,
+  type ProviderSubagentControlReply,
+  type ProviderSubagentStatus,
+} from "../../provider-subagents/control.js";
 import { importSessionFromPersistence } from "../../provider-session-import.js";
 import { runProviderRefreshActivity } from "../../provider-refresh-deadline.js";
 import { runProviderTurn } from "../provider-runner.js";
@@ -109,12 +119,21 @@ const PI_PROVIDER = "pi";
 const DEFAULT_PI_THINKING_LEVEL: PiThinkingLevel = "medium";
 const PI_BINARY_COMMAND = process.env.PI_COMMAND ?? process.env.PI_ACP_PI_COMMAND ?? "pi";
 const PASEO_PI_TREE_EXTENSION_COMMAND = "paseo_tree";
+const PASEO_PI_SUBAGENT_CONTROL_EXTENSION_COMMAND = "paseo_subagent_control";
 const PASEO_PI_CAPTURE_EXTENSION_COMMAND = "paseo_capture_entries";
 const PASEO_PI_REWIND_ENTRY_TYPE = "paseo_rewind";
 const PASEO_PI_ENTRY_CAPTURE_MARKER = "PASEO_ENTRY_CAPTURE";
 const PASEO_PI_SUBMITTED_USER_ENTRY_MARKER = "PASEO_SUBMITTED_USER_ENTRY";
 const PASEO_PI_COMMAND_RESULT_MARKER = "PASEO_COMMAND_RESULT";
 const DEFAULT_PI_EXTENSION_RESULT_TIMEOUT_MS = 30_000;
+/**
+ * Capability refresh rides on a read path, so it gets its own budget. The extension command runs
+ * synchronously in the pi process with no model turn (pi executes registered commands even while
+ * streaming), so a live session answers in milliseconds; the wait is only there to cut off a pi
+ * process that has stopped reading its socket. Thirty seconds of that would stall every subagent
+ * list request in the daemon.
+ */
+const PI_SUBAGENT_CONTROL_LIST_TIMEOUT_MS = 2_000;
 const DEFAULT_PI_RPC_TIMEOUT_MS = 60_000;
 const QUESTION_RESPONSE_HEADER = "Response";
 
@@ -654,6 +673,51 @@ function createPiPaseoExtensionFile({
 	  return JSON.parse(Buffer.from(encoded, "base64url").toString("utf8"));
 	}
 
+	function errorMessage(error) {
+	  return error instanceof Error ? error.message : String(error);
+	}
+
+	// Read per call: the subagent extension registers its service at load, and a session that
+	// started before it was installed must start working without a restart.
+	function readSubagentControl() {
+	  const service = globalThis[Symbol.for("pi-extensions:subagent:control")];
+	  if (!service || typeof service !== "object" || service.version !== 1) {
+	    return undefined;
+	  }
+	  return service;
+	}
+
+	async function dispatchSubagentControl(payload) {
+	  const service = readSubagentControl();
+	  if (!service) {
+	    return {
+	      ok: false,
+	      id: typeof payload.id === "string" ? payload.id : "",
+	      reason:
+	        "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
+	    };
+	  }
+	  if (payload.action === "list") {
+	    try {
+	      return { ok: true, runs: service.list() };
+	    } catch (error) {
+	      return { ok: false, id: "", reason: errorMessage(error) };
+	    }
+	  }
+	  if (typeof service[payload.action] !== "function") {
+	    return {
+	      ok: false,
+	      id: typeof payload.id === "string" ? payload.id : "",
+	      reason: "Pi subagent control does not support " + String(payload.action),
+	    };
+	  }
+	  try {
+	    return await service[payload.action](payload.id);
+	  } catch (error) {
+	    return { ok: false, id: String(payload.id), reason: errorMessage(error) };
+	  }
+	}
+
 	function readTextContent(content) {
 	  if (typeof content === "string") {
 	    return content;
@@ -784,6 +848,22 @@ function createPiPaseoExtensionFile({
 	      }
 	    },
 	  });
+
+	  pi.registerCommand("${PASEO_PI_SUBAGENT_CONTROL_EXTENSION_COMMAND}", {
+	    description: "Internal Paseo subagent control bridge",
+	    handler: async (args, ctx) => {
+	      let payload;
+	      try {
+	        payload = decodePayload(args.trim());
+	      } catch (error) {
+	        return;
+	      }
+	      // A dead or missing service is an answer, not a command failure: the caller reports the
+	      // reason to the user instead of waiting for a result that never comes.
+	      const result = await dispatchSubagentControl(payload);
+	      emitCommandResult(ctx, payload.requestId, { ok: true, result });
+	    },
+	  });
 	}
 `.trimStart(),
     // MCP server headers and env can carry credentials.
@@ -886,6 +966,57 @@ function latestPiErrorMessage(messages: PiAgentMessage[]): string | null {
 function isPiAbortedTerminalResponse(messages: PiAgentMessage[]): boolean {
   const latestAssistant = messages.findLast((message) => message.role === "assistant");
   return latestAssistant?.stopReason?.toLowerCase() === "aborted";
+}
+
+function readProviderSubagentStatus(value: unknown): ProviderSubagentStatus | undefined {
+  return PROVIDER_SUBAGENT_STATUSES.find((status) => status === value);
+}
+
+function isProviderSubagentCapability(value: unknown): value is ProviderSubagentCapability {
+  return PROVIDER_SUBAGENT_CAPABILITIES.some((capability) => capability === value);
+}
+
+/**
+ * The control reply crossed a process boundary as JSON from an extension this build does not own,
+ * so every field is checked instead of trusted. An unrecognised shape is reported as a failure the
+ * caller can show; it is never guessed into a success.
+ */
+function toProviderSubagentControlReply(raw: unknown): ProviderSubagentControlReply {
+  if (!isRecord(raw)) {
+    return { ok: false, id: "", reason: "Pi subagent control returned no answer" };
+  }
+  const id = typeof raw.id === "string" ? raw.id : "";
+  if (raw.ok !== true) {
+    return {
+      ok: false,
+      id,
+      reason: typeof raw.reason === "string" ? raw.reason : "Pi subagent control failed",
+    };
+  }
+  if (Array.isArray(raw.runs)) {
+    const runs: ProviderSubagentControlEntry[] = [];
+    for (const entry of raw.runs) {
+      const status = isRecord(entry) ? readProviderSubagentStatus(entry.status) : undefined;
+      if (!isRecord(entry) || typeof entry.id !== "string" || !status) continue;
+      runs.push({
+        id: entry.id,
+        status,
+        capabilities: Array.isArray(entry.capabilities)
+          ? entry.capabilities.filter(isProviderSubagentCapability)
+          : [],
+      });
+    }
+    return { ok: true, runs };
+  }
+  const status = readProviderSubagentStatus(raw.status);
+  if (typeof raw.id !== "string" || !status) {
+    return {
+      ok: false,
+      id,
+      reason: "Pi subagent control returned an unrecognised result",
+    };
+  }
+  return { ok: true, id: raw.id, status };
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1642,6 +1773,52 @@ export class PiRpcAgentSession implements AgentSession {
     return await resultPromise;
   }
 
+  async listProviderSubagentControls(): Promise<ProviderSubagentControlEntry[]> {
+    const reply = await this.runPiSubagentControlCommand(
+      { action: "list" },
+      PI_SUBAGENT_CONTROL_LIST_TIMEOUT_MS,
+    );
+    if (!reply.ok) {
+      throw new Error(reply.reason);
+    }
+    if (!("runs" in reply)) {
+      throw new Error("Pi subagent control returned no run listing");
+    }
+    return reply.runs;
+  }
+
+  async controlProviderSubagent(input: {
+    action: ProviderSubagentControlAction;
+    controlId: string;
+  }): Promise<ProviderSubagentControlOutcome> {
+    const reply = await this.runPiSubagentControlCommand({
+      action: input.action,
+      id: input.controlId,
+    });
+    if (!reply.ok) {
+      return reply;
+    }
+    if ("runs" in reply) {
+      return {
+        ok: false,
+        id: input.controlId,
+        reason: "Pi subagent control returned a run listing",
+      };
+    }
+    return reply;
+  }
+
+  private async runPiSubagentControlCommand(
+    payload: { action: "list" } | { action: ProviderSubagentControlAction; id: string },
+    timeoutMs = this.extensionTimeoutMs,
+  ): Promise<ProviderSubagentControlReply> {
+    const requestId = randomUUID();
+    const resultPromise = this.waitForExtensionResult(requestId, timeoutMs);
+    const encoded = Buffer.from(JSON.stringify({ ...payload, requestId })).toString("base64url");
+    await this.runtimeSession.prompt(`/${PASEO_PI_SUBAGENT_CONTROL_EXTENSION_COMMAND} ${encoded}`);
+    return toProviderSubagentControlReply(await resultPromise);
+  }
+
   async canStopRuntime(): Promise<boolean> {
     if (
       this.closed ||
@@ -1992,12 +2169,15 @@ export class PiRpcAgentSession implements AgentSession {
     await resultPromise;
   }
 
-  private waitForExtensionResult(requestId: string): Promise<unknown> {
+  private waitForExtensionResult(
+    requestId: string,
+    timeoutMs = this.extensionTimeoutMs,
+  ): Promise<unknown> {
     return new Promise((resolve, reject) => {
       const timer = setTimeout(() => {
         this.pendingExtensionResults.delete(requestId);
         reject(new Error(`Pi extension result timed out for request ${requestId}`));
-      }, this.extensionTimeoutMs);
+      }, timeoutMs);
       this.pendingExtensionResults.set(requestId, { resolve, reject, timer });
     });
   }

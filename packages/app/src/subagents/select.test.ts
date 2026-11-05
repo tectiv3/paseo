@@ -147,6 +147,52 @@ describe("selectSubagentsForParent", () => {
     ).toBe("Codex worker · 4.2k tokens");
   });
 
+  it("carries the provider's control handle only when it offers an action", () => {
+    const store = useProviderSubagentStore.getState();
+    const base = {
+      parentAgentId: "parent-a",
+      provider: "pi" as const,
+      title: "worker",
+      description: null,
+      status: "running" as const,
+      createdAt: "2026-03-08T10:01:00.000Z",
+      updatedAt: "2026-03-08T10:02:00.000Z",
+      toolCallId: null,
+    };
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: {
+        ...base,
+        id: "controllable",
+        controlId: "run-1",
+        capabilities: ["stop", "background"],
+      },
+    });
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: { ...base, id: "uncontrolled", controlId: "run-2" },
+    });
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: { ...base, id: "no-actions", controlId: "run-3", capabilities: [] },
+    });
+
+    const rows = selectProviderSubagentsForParent(
+      useProviderSubagentStore.getState(),
+      { serverId: SERVER_ID, parentAgentId: "parent-a" },
+      true,
+    );
+    const controlsByRow = new Map(rows.map((row) => [row.id, row.controls]));
+
+    expect(controlsByRow.get("controllable")).toEqual({
+      id: "run-1",
+      actions: ["stop", "background"],
+    });
+    // No capabilities (control service unavailable) and an empty list both mean no controls at all.
+    expect(controlsByRow.get("uncontrolled")).toBeNull();
+    expect(controlsByRow.get("no-actions")).toBeNull();
+  });
+
   it("hides locally dismissed provider children while retaining their descriptor", () => {
     const store = useProviderSubagentStore.getState();
     store.applyUpdate(SERVER_ID, {

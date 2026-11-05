@@ -145,6 +145,10 @@ export class FakePiSession implements PiRuntimeSession {
   readonly setModelRequests: Array<{ provider: string; modelId: string }> = [];
   readonly setThinkingLevelRequests: string[] = [];
   readonly treeNavigationRequests: string[] = [];
+  /** Control commands the adapter sent, in order, with the run id it addressed. */
+  readonly subagentControlRequests: Array<{ action: string; id?: string }> = [];
+  /** What the fake's control service answers with; null stands for an unloaded extension. */
+  subagentControlReply: unknown = null;
   readonly handoffRequests: Array<{ customInstructions?: string }> = [];
   readonly sessionNameRequests: string[] = [];
   readonly rawFrames: Array<object & { type: string }> = [];
@@ -231,6 +235,7 @@ export class FakePiSession implements PiRuntimeSession {
     }
     this.handleTreeNavigationCommand(message);
     this.handleEntryCaptureCommand(message);
+    this.handleSubagentControlCommand(message);
     return this.promptAck;
   }
 
@@ -485,6 +490,32 @@ export class FakePiSession implements PiRuntimeSession {
     this.treeNavigationRequests.push(payload.targetId);
     this.emitEntryCapture(undefined, "tree_navigation");
     this.emitExtensionCommandResult(payload.requestId, { ok: true, result: {} });
+  }
+
+  private handleSubagentControlCommand(message: string): void {
+    const prefix = "/paseo_subagent_control ";
+    if (!message.startsWith(prefix)) {
+      return;
+    }
+    const payload = JSON.parse(
+      Buffer.from(message.slice(prefix.length), "base64url").toString("utf8"),
+    ) as { action?: unknown; id?: unknown; requestId?: unknown };
+    if (typeof payload.action !== "string" || typeof payload.requestId !== "string") {
+      return;
+    }
+    this.subagentControlRequests.push({
+      action: payload.action,
+      ...(typeof payload.id === "string" ? { id: payload.id } : {}),
+    });
+    this.emitExtensionCommandResult(payload.requestId, {
+      ok: true,
+      result: this.subagentControlReply ?? {
+        ok: false,
+        id: typeof payload.id === "string" ? payload.id : "",
+        reason:
+          "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
+      },
+    });
   }
 
   private handleEntryCaptureCommand(message: string): void {

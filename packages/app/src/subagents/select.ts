@@ -5,7 +5,11 @@ import { usePendingArchiveAgentKeys } from "@/hooks/use-archive-agent";
 import equal from "fast-deep-equal";
 import { useStoreWithEqualityFn } from "zustand/traditional";
 import { useSessionStore, type Agent } from "@/stores/session-store";
-import { refreshProviderSubagents, useProviderSubagentStore } from "./provider-store";
+import {
+  refreshProviderSubagents,
+  useProviderSubagentStore,
+  type ProviderSubagentCapability,
+} from "./provider-store";
 import type { ProviderSubagentDescriptorPayload } from "@getpaseo/protocol/messages";
 
 export interface PaseoSubagentRow {
@@ -23,6 +27,12 @@ export interface PaseoSubagentRow {
   createdAt: Agent["createdAt"];
 }
 
+export interface ProviderSubagentControls {
+  /** The provider's own id for the run. Control requests address this, never the descriptor `id`. */
+  id: string;
+  actions: readonly ProviderSubagentCapability[];
+}
+
 export interface ProviderSubagentRow {
   kind: "provider";
   id: string;
@@ -38,6 +48,12 @@ export interface ProviderSubagentRow {
   status: ProviderSubagentDescriptorPayload["status"];
   requiresAttention: boolean;
   createdAt: Date;
+  /**
+   * What the daemon says can be done with this row right now, or null when the provider exposes no
+   * control channel (the extension is not loaded, or the host predates the capability). Null is the
+   * row's only "no controls" state, so the track never draws a disabled ghost button.
+   */
+  controls: ProviderSubagentControls | null;
 }
 
 export type SubagentRow = PaseoSubagentRow | ProviderSubagentRow;
@@ -134,6 +150,15 @@ export function createSubagentsForParentSelector(
   };
 }
 
+function providerSubagentControls(
+  subagent: ProviderSubagentDescriptorPayload,
+): ProviderSubagentControls | null {
+  const id = subagent.controlId;
+  const actions = subagent.capabilities ?? [];
+  if (!id || actions.length === 0) return null;
+  return { id, actions };
+}
+
 export function selectProviderSubagentsForParent(
   state: ProviderSubagentStoreSnapshot,
   params: SelectSubagentsParams,
@@ -163,6 +188,7 @@ export function selectProviderSubagentsForParent(
       status: subagent.status,
       requiresAttention: subagent.status === "failed",
       createdAt: new Date(subagent.createdAt),
+      controls: providerSubagentControls(subagent),
     });
   }
   rows.sort((left, right) => left.createdAt.getTime() - right.createdAt.getTime());

@@ -27,6 +27,7 @@ function provider(
 ): ProviderSubagentRow {
   return {
     kind: "provider",
+    controls: null,
     id,
     parentAgentId: "parent",
     provider: "codex",

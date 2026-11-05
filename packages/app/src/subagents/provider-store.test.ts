@@ -438,6 +438,51 @@ describe("provider subagent client store", () => {
     ]);
   });
 
+  test("folds a control reply into the stored row without resurrecting a removed one", () => {
+    const store = useProviderSubagentStore.getState();
+    const key = providerSubagentKey(SERVER_ID, PARENT_ID, SUBAGENT_ID);
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: {
+        id: SUBAGENT_ID,
+        parentAgentId: PARENT_ID,
+        provider: "pi",
+        title: "worker",
+        description: null,
+        status: "running",
+        createdAt: "2026-07-12T10:00:00.000Z",
+        updatedAt: "2026-07-12T10:00:00.000Z",
+        toolCallId: null,
+        controlId: "run-1",
+        capabilities: ["stop", "background"],
+      },
+    });
+
+    store.applyControlResult(SERVER_ID, {
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+      status: "canceled",
+      capabilities: [],
+    });
+
+    const stored = useProviderSubagentStore.getState().descriptors.get(key);
+    expect(stored?.status).toBe("canceled");
+    expect(stored?.capabilities).toEqual([]);
+
+    store.applyUpdate(SERVER_ID, {
+      kind: "remove",
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+    });
+    store.applyControlResult(SERVER_ID, {
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+      status: "canceled",
+    });
+
+    expect(useProviderSubagentStore.getState().descriptors.has(key)).toBe(false);
+  });
+
   test("replaces cached rows with an authoritative tail page after a reconnect gap", () => {
     const store = useProviderSubagentStore.getState();
     store.replaceTimeline(SERVER_ID, {

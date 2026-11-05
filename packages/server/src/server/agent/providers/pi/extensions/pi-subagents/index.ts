@@ -1,6 +1,4 @@
 import { z } from "zod";
-import { readFileSync } from "node:fs";
-import { join } from "node:path";
 import { extractTextFromToolResult } from "../../tool-call-mapper.js";
 import { buildPiSubagentSubtitle } from "../../subagent-presentation.js";
 import type { PiExtension, PiExtensionToolCall, PiExtensionToolMapping } from "../contract.js";
@@ -27,6 +25,8 @@ const Usage = z
 const Row = z
   .object({
     index: z.number().int().nonnegative().optional(),
+    /** The run id the extension's control service addresses; `id` on the row is the call id. */
+    subagentId: z.string().trim().min(1).optional(),
     agent: z.string().trim().min(1),
     exitCode: z.number().optional(),
     success: z.boolean().optional(),
@@ -48,21 +48,6 @@ const Details = z
     completions: z.array(Completion).optional(),
   })
   .passthrough();
-const AsyncStatus = z
-  .object({
-    state: z.string(),
-    steps: z.array(
-      z
-        .object({
-          agent: z.string().trim().min(1),
-          status: z.string().optional(),
-          sessionFile: z.string().trim().min(1).optional(),
-        })
-        .passthrough(),
-    ),
-  })
-  .passthrough();
-
 /**
  * The parent-facing half of a terminal notice. `text` is the notification the parent received
  * verbatim, so a row shows the same words the model saw. Absent in transcripts written before
@@ -99,6 +84,15 @@ const MODEL_ONLY_BLOCKS: readonly RegExp[] = [
   /^If you already collected this id, no action is needed\.$/,
   /^\/subagents resume \S+$/,
 ];
+
+/**
+ * The id the extension's control service addresses. A backgrounded run publishes it as `asyncId`;
+ * a foreground run only carries it on the single result while the call is still running.
+ */
+function subagentRunId(details: z.infer<typeof Details>): string | undefined {
+  if (details.asyncId) return details.asyncId;
+  return details.results.length === 1 ? details.results[0]?.subagentId : undefined;
+}
 
 export function stripNoticeBoilerplate(text: string): string {
   return text
@@ -156,13 +150,6 @@ function scanNoticeLines(
   return { subagents, childSessions, firstOwner };
 }
 
-function asyncChildStatus(runState: string, stepStatus?: string) {
-  if (!["complete", "failed", "stopped"].includes(runState)) return "running";
-  if (runState === "stopped" || stepStatus === "stopped") return "canceled";
-  if (runState === "failed" || stepStatus === "failed" || stepStatus === "error") return "failed";
-  return "completed";
-}
-
 /** The `subagent-notify` header; a grouped notice reports every run as completed. */
 function noticeStatus(header: string) {
   if (/^Background tasks completed \(\d+\):/.test(header)) return "completed";
@@ -178,8 +165,11 @@ export const piSubagents: PiExtension = {
   createSession: () => {
     const callsByRun = new Map<string, string>();
     const readSessions = new Set<string>();
-    /** Keyed by async directory, which both status.json and the completion notice carry. */
-    const asyncRuns = new Map<string, { owner: string; polling: boolean }>();
+    /**
+     * Keyed by async directory: the completion notice names the run only by its async directory,
+     * so the spawn call that owns it is resolved through here.
+     */
+    const asyncRuns = new Map<string, string>();
     /**
      * Short id → the settlement a row already shows. Consumed once by the mirrored user message,
      * so the raw bubble never repeats a row, and dropped by TTL so a human who types the same
@@ -226,7 +216,7 @@ export const piSubagents: PiExtension = {
     };
     const rememberAsyncRun = (details: z.infer<typeof Details>, call: PiExtensionToolCall) => {
       if (details.asyncDir && call.status !== "failed") {
-        asyncRuns.set(details.asyncDir, { owner: call.callId, polling: true });
+        asyncRuns.set(details.asyncDir, call.callId);
       }
     };
     const collectRows = (
@@ -252,6 +242,7 @@ export const piSubagents: PiExtension = {
           title: row.agent,
           description,
           toolCallId: owner,
+          ...(row.subagentId ? { controlId: row.subagentId } : {}),
           ...(subtitle ? { subtitle } : {}),
           status:
             failed || row.success === false || (row.success !== true && row.exitCode !== 0)
@@ -293,18 +284,23 @@ export const piSubagents: PiExtension = {
         // COMPAT(subagent-log): remove after 2027-04-30.
         log: "",
       };
+      // Partial results arrive while the call runs, and they already name the run: the row needs
+      // the control id before settlement, because a control request addresses the run and the
+      // extension has never seen this tool-call id.
+      const details = Details.safeParse(
+        typeof call.result === "object" ? call.result?.details : null,
+      );
+      const runId = details.success ? subagentRunId(details.data) : undefined;
       const base = {
         type: "upsert" as const,
         id: call.callId,
         title: args.data.agent,
         description: args.data.task,
         toolCallId: call.callId,
+        ...(runId ? { controlId: runId } : {}),
       };
       if (call.status === "running")
         return { detail, subagents: [{ ...base, status: "running" as const }] };
-      const details = Details.safeParse(
-        typeof call.result === "object" ? call.result?.details : null,
-      );
       if (!details.success || details.data.mode === "management")
         return call.status === "failed"
           ? { detail, subagents: [{ ...base, status: "failed" as const }] }
@@ -351,7 +347,7 @@ export const piSubagents: PiExtension = {
         const { subagents, childSessions, firstOwner } = scanNoticeLines(
           lines,
           status,
-          (dir) => asyncRuns.get(dir)?.owner,
+          (dir) => asyncRuns.get(dir),
           readSessions,
         );
         const row =
@@ -376,42 +372,6 @@ export const piSubagents: PiExtension = {
         if (!claimed) return false;
         for (const { shortId } of headers) mirroredNotices.delete(shortId);
         return true;
-      },
-      poll() {
-        const subagents: NonNullable<PiExtensionToolMapping["subagents"]> = [];
-        const childSessions: NonNullable<PiExtensionToolMapping["childSessions"]> = [];
-        for (const [dir, run] of asyncRuns) {
-          if (!run.polling) continue;
-          let raw: unknown;
-          try {
-            raw = JSON.parse(readFileSync(join(dir, "status.json"), "utf8"));
-          } catch {
-            continue;
-          }
-          const parsed = AsyncStatus.safeParse(raw);
-          if (!parsed.success) continue;
-          const terminal = ["complete", "failed", "stopped"].includes(parsed.data.state);
-          for (const [index, step] of parsed.data.steps.entries()) {
-            const id = parsed.data.steps.length === 1 ? run.owner : `${run.owner}:${index}`;
-            const status = asyncChildStatus(parsed.data.state, step.status);
-            subagents.push({ type: "upsert", id, title: step.agent, status });
-            if (step.sessionFile && !readSessions.has(step.sessionFile)) {
-              readSessions.add(step.sessionFile);
-              childSessions.push({ id, file: step.sessionFile });
-            }
-          }
-          if (terminal) {
-            if (parsed.data.steps.length === 0) {
-              subagents.push({
-                type: "upsert",
-                id: run.owner,
-                status: parsed.data.state === "complete" ? "completed" : "failed",
-              });
-            }
-            run.polling = false;
-          }
-        }
-        return subagents.length || childSessions.length ? { subagents, childSessions } : undefined;
       },
     };
   },

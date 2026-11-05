@@ -1999,6 +1999,14 @@ export const ProviderSubagentListRequestMessageSchema = z.object({
   requestId: z.string(),
 });
 
+export const ProviderSubagentControlRequestMessageSchema = z.object({
+  type: z.literal("agent.provider_subagents.control.request"),
+  parentAgentId: z.string(),
+  subagentId: z.string(),
+  action: z.enum(["stop", "background"]),
+  requestId: z.string(),
+});
+
 export const ProviderSubagentTimelineRequestMessageSchema = z.object({
   type: z.literal("agent.provider_subagents.timeline.get.request"),
   parentAgentId: z.string(),
@@ -3430,6 +3438,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   AgentTimelineListPromptsRequestMessageSchema,
   ProviderSubagentListRequestMessageSchema,
   ProviderSubagentTimelineRequestMessageSchema,
+  ProviderSubagentControlRequestMessageSchema,
   SetAgentTimelineSubscriptionRequestMessageSchema,
   AgentForkContextRequestMessageSchema,
   SetAgentModeRequestMessageSchema,
@@ -4923,6 +4932,14 @@ export const ProviderSubagentDescriptorPayloadSchema = z.object({
   // Compact provider-owned context for the shared track. Providers choose what belongs here and
   // format it for display; clients must not parse provider-specific facts out of this string.
   subtitle: z.string().nullable().optional(),
+  // The provider's own id for the run, when the row's `id` is only a tool-call id. Control
+  // requests address this value, never `id`.
+  // COMPAT(providerSubagentControls): added in v0.15.3, remove optional after 2027-11-05.
+  controlId: z.string().optional(),
+  // What the provider says the user can do with the row right now. Absent means the daemon does
+  // not know, so a client shows no controls.
+  // COMPAT(providerSubagentControls): added in v0.15.3, remove optional after 2027-11-05.
+  capabilities: z.array(z.enum(["stop", "background"])).optional(),
 });
 
 export type ProviderSubagentDescriptorPayload = z.infer<
@@ -4979,6 +4996,20 @@ export const ProviderSubagentTimelineResponseMessageSchema = z.object({
       }),
     ),
     error: z.string().nullable(),
+  }),
+});
+
+export const ProviderSubagentControlResponseMessageSchema = z.object({
+  type: z.literal("agent.provider_subagents.control.response"),
+  payload: z.object({
+    requestId: z.string(),
+    parentAgentId: z.string(),
+    subagentId: z.string(),
+    action: z.enum(["stop", "background"]),
+    ok: z.boolean(),
+    reason: z.string().optional(),
+    status: z.enum(["running", "completed", "failed", "canceled"]).optional(),
+    capabilities: z.array(z.enum(["stop", "background"])).optional(),
   }),
 });
 
@@ -7211,6 +7242,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   AgentTimelineListPromptsResponseMessageSchema,
   ProviderSubagentListResponseMessageSchema,
   ProviderSubagentTimelineResponseMessageSchema,
+  ProviderSubagentControlResponseMessageSchema,
   ProviderSubagentUpdateMessageSchema,
   SetAgentTimelineSubscriptionResponseMessageSchema,
   AgentAttentionRequiredMessageSchema,

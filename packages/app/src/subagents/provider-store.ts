@@ -14,6 +14,12 @@ import {
 import type { StreamItem } from "@/types/stream";
 import type { AgentLifecycleStatus } from "@getpaseo/protocol/agent-lifecycle";
 
+export type ProviderSubagentStatus = ProviderSubagentDescriptorPayload["status"];
+
+export type ProviderSubagentCapability = NonNullable<
+  ProviderSubagentDescriptorPayload["capabilities"]
+>[number];
+
 export interface ProviderSubagentTimelineState {
   tail: StreamItem[];
   head: StreamItem[];
@@ -44,6 +50,7 @@ interface ProviderSubagentState {
       { type: "agent.provider_subagents.update" }
     >["payload"],
   ): void;
+  applyControlResult(serverId: string, input: ProviderSubagentControlResult): void;
   replaceTimeline(
     serverId: string,
     payload: Extract<
@@ -51,6 +58,15 @@ interface ProviderSubagentState {
       { type: "agent.provider_subagents.timeline.get.response" }
     >["payload"],
   ): void;
+}
+
+/** The stored facts a control reply carries for the row it acted on. */
+export interface ProviderSubagentControlResult {
+  parentAgentId: string;
+  /** The descriptor id, not the control id the request addressed. */
+  subagentId: string;
+  status?: ProviderSubagentStatus;
+  capabilities?: ProviderSubagentCapability[];
 }
 
 export function providerSubagentKey(
@@ -168,6 +184,32 @@ function settleTimeline(
   };
 }
 
+/**
+ * Store one descriptor and keep the child timeline in step with a status change. Both the update
+ * feed and a control reply land here, so a row reaches the same state whichever arrives first.
+ */
+function mergeDescriptor(
+  state: ProviderSubagentState,
+  serverId: string,
+  subagent: ProviderSubagentDescriptorPayload,
+): Partial<ProviderSubagentState> {
+  const key = providerSubagentKey(serverId, subagent.parentAgentId, subagent.id);
+  const descriptors = new Map(state.descriptors);
+  const hiddenFromTrack = new Set(state.hiddenFromTrack);
+  const previous = descriptors.get(key);
+  descriptors.set(key, subagent);
+  if (subagent.status === "running") {
+    hiddenFromTrack.delete(key);
+  }
+  let timelines = state.timelines;
+  const current = state.timelines.get(key);
+  if (current && previous?.status !== subagent.status) {
+    timelines = new Map(state.timelines);
+    timelines.set(key, settleTimeline(current, subagent));
+  }
+  return { descriptors, timelines, hiddenFromTrack };
+}
+
 export const useProviderSubagentStore = create<ProviderSubagentState>((set) => ({
   descriptors: new Map(),
   timelines: new Map(),
@@ -222,25 +264,7 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
   applyUpdate(serverId, payload) {
     set((state) => {
       if (payload.kind === "upsert") {
-        const key = providerSubagentKey(
-          serverId,
-          payload.subagent.parentAgentId,
-          payload.subagent.id,
-        );
-        const descriptors = new Map(state.descriptors);
-        const hiddenFromTrack = new Set(state.hiddenFromTrack);
-        const previous = descriptors.get(key);
-        descriptors.set(key, payload.subagent);
-        if (payload.subagent.status === "running") {
-          hiddenFromTrack.delete(key);
-        }
-        let timelines = state.timelines;
-        const current = state.timelines.get(key);
-        if (current && previous?.status !== payload.subagent.status) {
-          timelines = new Map(state.timelines);
-          timelines.set(key, settleTimeline(current, payload.subagent));
-        }
-        return { descriptors, timelines, hiddenFromTrack };
+        return mergeDescriptor(state, serverId, payload.subagent);
       }
       if (payload.kind === "remove") {
         const key = providerSubagentKey(serverId, payload.parentAgentId, payload.subagentId);
@@ -287,6 +311,20 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
         ),
       );
       return { timelines };
+    });
+  },
+  applyControlResult(serverId, input) {
+    set((state) => {
+      const key = providerSubagentKey(serverId, input.parentAgentId, input.subagentId);
+      const current = state.descriptors.get(key);
+      // The provider may have removed the row while the request was in flight; a reply about a
+      // row that no longer exists must not resurrect it.
+      if (!current) return state;
+      return mergeDescriptor(state, serverId, {
+        ...current,
+        ...(input.status ? { status: input.status } : {}),
+        ...(input.capabilities ? { capabilities: input.capabilities } : {}),
+      });
     });
   },
   replaceTimeline(serverId, payload) {

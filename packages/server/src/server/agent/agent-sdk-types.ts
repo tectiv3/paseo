@@ -11,6 +11,11 @@ import type {
 import type { AgentMessage } from "@getpaseo/protocol/agent-message";
 import type { AgentAttachment } from "@getpaseo/protocol/messages";
 import type { PaseoToolCatalog } from "./tools/types.js";
+import type {
+  ProviderSubagentControlAction,
+  ProviderSubagentControlEntry,
+  ProviderSubagentControlOutcome,
+} from "./provider-subagents/control.js";
 
 export type {
   AgentFeature,
@@ -718,6 +723,16 @@ export interface AgentSession {
   revertConversation?(input: { messageId: string }): Promise<void>;
   revertFiles?(input: { messageId: string }): Promise<void>;
   revertBoth?(input: { messageId: string }): Promise<void>;
+  /**
+   * Rows the provider can act on right now, keyed by its own run id. Absent when the provider
+   * offers no control channel at all; a provider whose channel is dead rejects instead.
+   */
+  listProviderSubagentControls?(): Promise<ProviderSubagentControlEntry[]>;
+  /** Act on one run. `controlId` is the provider's run id, never a tool-call id. */
+  controlProviderSubagent?(input: {
+    action: ProviderSubagentControlAction;
+    controlId: string;
+  }): Promise<ProviderSubagentControlOutcome>;
   /**
    * Out-of-band prompt handler. When non-null, the manager runs the returned
    * handler instead of allocating a turn. The handler emits stream events

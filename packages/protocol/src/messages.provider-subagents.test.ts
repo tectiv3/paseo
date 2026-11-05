@@ -36,6 +36,61 @@ describe("provider subagent protocol", () => {
     });
   });
 
+  test("accepts a subagent control request and answer without new required fields", () => {
+    expect(
+      SessionInboundMessageSchema.parse({
+        type: "agent.provider_subagents.control.request",
+        parentAgentId: "parent-1",
+        subagentId: "child-1",
+        action: "stop",
+        requestId: "request-1",
+      }),
+    ).toMatchObject({ subagentId: "child-1", action: "stop" });
+
+    expect(
+      SessionOutboundMessageSchema.parse({
+        type: "agent.provider_subagents.control.response",
+        payload: {
+          requestId: "request-1",
+          parentAgentId: "parent-1",
+          subagentId: "child-1",
+          action: "background",
+          ok: false,
+          reason: "background applies to foreground single-mode runs only",
+        },
+      }),
+    ).toMatchObject({ payload: { ok: false, action: "background" } });
+
+    // Every new field is optional: a daemon from before controls still parses.
+    expect(
+      SessionOutboundMessageSchema.parse({
+        type: "agent.provider_subagents.list.response",
+        payload: {
+          requestId: "request-1",
+          parentAgentId: "parent-1",
+          subagents: [
+            {
+              id: "child-1",
+              parentAgentId: "parent-1",
+              provider: "pi",
+              title: "scout",
+              description: null,
+              status: "running",
+              createdAt: "2026-11-05T10:00:00.000Z",
+              updatedAt: "2026-11-05T10:00:00.000Z",
+              toolCallId: "call-1",
+              controlId: "run-1",
+              capabilities: ["stop"],
+            },
+          ],
+          error: null,
+        },
+      }),
+    ).toMatchObject({
+      payload: { subagents: [{ controlId: "run-1", capabilities: ["stop"] }] },
+    });
+  });
+
   test("accepts a provider child working directory while remaining compatible when absent", () => {
     const descriptor = {
       id: "child-1",

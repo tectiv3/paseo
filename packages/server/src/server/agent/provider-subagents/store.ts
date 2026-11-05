@@ -6,8 +6,9 @@ import type {
   AgentTimelineFetchResult,
   AgentTimelineRow,
 } from "../agent-timeline-store-types.js";
+import type { ProviderSubagentCapability, ProviderSubagentStatus } from "./control.js";
 
-export type ProviderSubagentStatus = "running" | "completed" | "failed" | "canceled";
+export type { ProviderSubagentStatus };
 
 export interface ProviderSubagentDescriptor {
   id: string;
@@ -23,6 +24,13 @@ export interface ProviderSubagentDescriptor {
   toolCallId: string | null;
   cwd: string | null;
   subtitle: string | null;
+  /**
+   * The provider's own run id, when `id` is only the tool-call id. Control requests address this
+   * value; a descriptor without one cannot be controlled.
+   */
+  controlId: string | null;
+  /** What the provider last said the user can do with this run, or null when it never answered. */
+  capabilities: ProviderSubagentCapability[] | null;
 }
 
 export type ProviderSubagentInputEvent =
@@ -40,6 +48,9 @@ export type ProviderSubagentInputEvent =
       cwd?: string | null;
       subtitle?: string | null;
       parentSubagentId?: string | null;
+      controlId?: string | null;
+      /** Omitted keeps the stored capabilities: only the provider decides what is on offer. */
+      capabilities?: ProviderSubagentCapability[] | null;
       timestamp?: string;
     }
   | {
@@ -126,6 +137,8 @@ export class ProviderSubagentStore {
       cwd: stickyField(event.cwd, previous?.cwd),
       subtitle: stickyField(event.subtitle, previous?.subtitle),
       parentSubagentId: stickyField(event.parentSubagentId, previous?.parentSubagentId),
+      controlId: stickyField(event.controlId, previous?.controlId),
+      capabilities: stickyField(event.capabilities, previous?.capabilities),
     };
     this.descriptors.set(key, subagent);
     return { type: "upsert", subagent };

@@ -14,7 +14,16 @@ import type {
 import { relative } from "node:path";
 import { isAbsolute } from "node:path";
 import { CreationService, type CreatedAgent } from "./creation/index.js";
-import type { CreationSnapshot, AgentCreateRequest } from "@getpaseo/protocol/messages";
+import type {
+  CreationSnapshot,
+  AgentCreateRequest,
+  ProviderSubagentDescriptorPayload,
+} from "@getpaseo/protocol/messages";
+import type { ProviderSubagentDescriptor } from "./agent/provider-subagents/store.js";
+import type {
+  ProviderSubagentCapability,
+  ProviderSubagentStatus,
+} from "./agent/provider-subagents/control.js";
 import type { MessageReceipts } from "./message-receipts/index.js";
 import equal from "fast-deep-equal";
 import { WorkspaceSetupObservation } from "./workspace-setup-observation.js";
@@ -620,6 +629,28 @@ function parseClientCapabilities(
     }
   }
   return new Set(result);
+}
+
+function toProviderSubagentPayload(
+  subagent: ProviderSubagentDescriptor,
+  capabilities: ProviderSubagentCapability[] | undefined = subagent.capabilities ?? undefined,
+): ProviderSubagentDescriptorPayload {
+  return {
+    id: subagent.id,
+    parentAgentId: subagent.parentAgentId,
+    provider: subagent.provider,
+    title: subagent.title,
+    description: subagent.description,
+    status: subagent.status,
+    createdAt: subagent.createdAt,
+    updatedAt: subagent.updatedAt,
+    toolCallId: subagent.toolCallId,
+    cwd: subagent.cwd,
+    subtitle: subagent.subtitle,
+    parentSubagentId: subagent.parentSubagentId,
+    ...(subagent.controlId ? { controlId: subagent.controlId } : {}),
+    ...(capabilities ? { capabilities } : {}),
+  };
 }
 
 function sessionRequestId(message: SessionInboundMessage): string | null {
@@ -1944,6 +1975,25 @@ export class Session {
     return supportsProjection && this.supportsTimelineItem(item, source);
   }
 
+  /**
+   * Stored rows keep absent facts as `null`; the wire keeps them absent, so a client can tell
+   * "the provider does not control this" from "no controls on offer".
+   */
+  private async readProviderSubagentCapabilities(
+    parentAgentId: string,
+  ): Promise<Map<string, ProviderSubagentCapability[]> | null> {
+    try {
+      const entries = await this.agentManager.listProviderSubagentControls(parentAgentId);
+      return new Map(entries.map((entry) => [entry.id, entry.capabilities]));
+    } catch (error) {
+      this.sessionLogger.debug(
+        { err: error, parentAgentId },
+        "Provider subagent control listing failed",
+      );
+      return null;
+    }
+  }
+
   private forwardProviderSubagentUpdate(
     update: Extract<AgentManagerEvent, { type: "provider_subagent" }>["event"],
   ): void {
@@ -1951,7 +2001,7 @@ export class Session {
     if (update.type === "upsert") {
       message = {
         type: "agent.provider_subagents.update",
-        payload: { kind: "upsert", subagent: update.subagent },
+        payload: { kind: "upsert", subagent: toProviderSubagentPayload(update.subagent) },
       };
     } else if (update.type === "timeline") {
       message = {
@@ -2935,6 +2985,8 @@ export class Session {
         return this.handleAgentTimelineListPromptsRequest(msg, source);
       case "agent.provider_subagents.list.request":
         return this.handleProviderSubagentListRequest(msg);
+      case "agent.provider_subagents.control.request":
+        return this.handleProviderSubagentControlRequest(msg, source);
       case "agent.provider_subagents.timeline.get.request":
         return this.handleProviderSubagentTimelineRequest(msg, source);
       case "session.events.set_subscription.request": {
@@ -8346,12 +8398,25 @@ export class Session {
         agentStorage: this.agentStorage,
         logger: this.sessionLogger,
       });
+      // Capabilities are refresh-on-read: one bounded control call per list request, no polling.
+      const controls = await this.readProviderSubagentCapabilities(msg.parentAgentId);
+      // The provider lists only the runs its runtime still holds, so a settled run is absent from
+      // the listing and its status record is gone with it. Absence therefore says nothing about
+      // how the run ended; the stored status stays as the last fact Paseo observed.
+      const subagents = this.agentManager
+        .listProviderSubagents(msg.parentAgentId)
+        .map((subagent) =>
+          toProviderSubagentPayload(
+            subagent,
+            controls && subagent.controlId ? (controls.get(subagent.controlId) ?? []) : undefined,
+          ),
+        );
       this.emit({
         type: "agent.provider_subagents.list.response",
         payload: {
           requestId: msg.requestId,
           parentAgentId: msg.parentAgentId,
-          subagents: this.agentManager.listProviderSubagents(msg.parentAgentId),
+          subagents,
           error: null,
         },
       });
@@ -8364,6 +8429,53 @@ export class Session {
           subagents: [],
           error: error instanceof Error ? error.message : String(error),
         },
+      });
+    }
+  }
+
+  private async handleProviderSubagentControlRequest(
+    msg: Extract<SessionInboundMessage, { type: "agent.provider_subagents.control.request" }>,
+    source?: object,
+  ): Promise<void> {
+    const respond = (result: {
+      ok: boolean;
+      reason?: string;
+      status?: ProviderSubagentStatus;
+      capabilities?: ProviderSubagentCapability[];
+    }): void => {
+      this.emitForSource(
+        {
+          type: "agent.provider_subagents.control.response",
+          payload: {
+            requestId: msg.requestId,
+            parentAgentId: msg.parentAgentId,
+            subagentId: msg.subagentId,
+            action: msg.action,
+            ok: result.ok,
+            ...(result.reason === undefined ? {} : { reason: result.reason }),
+            ...(result.status === undefined ? {} : { status: result.status }),
+            ...(result.capabilities === undefined ? {} : { capabilities: result.capabilities }),
+          },
+        },
+        source,
+      );
+    };
+    try {
+      await ensureUnarchivedAgentLoaded(msg.parentAgentId, {
+        agentManager: this.agentManager,
+        agentStorage: this.agentStorage,
+        logger: this.sessionLogger,
+      });
+      respond(
+        await this.agentManager.controlProviderSubagent(msg.parentAgentId, {
+          subagentId: msg.subagentId,
+          action: msg.action,
+        }),
+      );
+    } catch (error) {
+      respond({
+        ok: false,
+        reason: error instanceof Error ? error.message : String(error),
       });
     }
   }

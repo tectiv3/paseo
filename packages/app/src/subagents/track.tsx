@@ -3,9 +3,10 @@ import { useHosts } from "@/runtime/host-runtime";
 import { useCallback, useMemo, useState, type ReactElement, type ReactNode } from "react";
 import { Text, View } from "react-native";
 import { useTranslation } from "react-i18next";
-import { Archive, Unlink } from "lucide-react-native";
+import { Archive, Minimize2, Unlink, X } from "lucide-react-native";
 import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import { LiveElapsed } from "@/components/message";
+import { LoadingSpinner } from "@/components/ui/loading-spinner";
 import { useProviderIcon } from "@/components/provider-icons";
 import { useMenuContext } from "@/components/ui/menu";
 import { ComposerTrackActions, ComposerTrackPill, ComposerTrackRow } from "@/composer/tracks";
@@ -26,6 +27,8 @@ import { useSheetPanePage } from "@/screens/workspace/sheet-pane";
 import type { SheetTab } from "@/stores/workspace-layout-store";
 import type { SubagentRow } from "./select";
 import type { ArchiveFinishedStatus } from "./use-archive-finished";
+import type { ProviderSubagentCapability } from "./provider-store";
+import { useProviderSubagentControl } from "./use-provider-subagent-control";
 import {
   buildSubagentPillPresentation,
   buildSubagentRowPresentationData,
@@ -37,6 +40,9 @@ import {
 
 const ThemedArchive = withUnistyles(Archive);
 const ThemedUnlink = withUnistyles(Unlink);
+const ThemedX = withUnistyles(X);
+const ThemedMinimize2 = withUnistyles(Minimize2);
+const ThemedSpinner = withUnistyles(LoadingSpinner);
 
 const foregroundColorMapping = (theme: Theme) => ({ color: theme.colors.foreground });
 const foregroundMutedColorMapping = (theme: Theme) => ({
@@ -272,6 +278,49 @@ function SubagentsTrackRow({
     accessibilityLabel = `${displayLabel}, ${terminalBadge.label}`;
   }
 
+  // The paseo row and a controllable provider row each render their own cluster; a provider row
+  // without capabilities renders nothing at all.
+  const renderActions = useCallback(
+    (active: boolean) => {
+      const visible = actionsAlwaysVisible || active;
+      if (row.kind === "paseo") {
+        return (
+          <SubagentRowActions
+            rowId={row.id}
+            displayLabel={displayLabel}
+            compact={isCompact}
+            visible={visible}
+            onDetachPress={onDetachSubagent ? handleDetachPress : undefined}
+            onArchivePress={handleArchivePress}
+          />
+        );
+      }
+      if (!row.controls) return null;
+      return (
+        <ProviderSubagentRowActions
+          serverId={serverId}
+          parentAgentId={row.parentAgentId}
+          subagentId={row.id}
+          controlId={row.controls.id}
+          actions={row.controls.actions}
+          displayLabel={displayLabel}
+          compact={isCompact}
+          visible={visible}
+        />
+      );
+    },
+    [
+      actionsAlwaysVisible,
+      displayLabel,
+      handleArchivePress,
+      handleDetachPress,
+      isCompact,
+      onDetachSubagent,
+      row,
+      serverId,
+    ],
+  );
+
   const renderRow = useCallback(
     ({ active }: { active: boolean }) => (
       <>
@@ -301,28 +350,15 @@ function SubagentsTrackRow({
             onElapsedChange={reportElapsed}
           />
         ) : null}
-        {row.kind === "paseo" ? (
-          <SubagentRowActions
-            rowId={row.id}
-            displayLabel={displayLabel}
-            compact={isCompact}
-            visible={actionsAlwaysVisible || active}
-            onDetachPress={onDetachSubagent ? handleDetachPress : undefined}
-            onArchivePress={handleArchivePress}
-          />
-        ) : null}
+        {renderActions(active)}
       </>
     ),
     [
-      actionsAlwaysVisible,
       displayLabel,
-      handleArchivePress,
-      handleDetachPress,
-      isCompact,
       isPanelOpen,
-      onDetachSubagent,
       presentation,
       reportElapsed,
+      renderActions,
       row.kind,
       row.id,
       serverId,
@@ -406,11 +442,83 @@ function SubagentRowActions({
   );
 }
 
+function ProviderSubagentRowActions({
+  serverId,
+  parentAgentId,
+  subagentId,
+  controlId,
+  actions,
+  displayLabel,
+  compact,
+  visible,
+}: {
+  serverId: string;
+  parentAgentId: string;
+  subagentId: string;
+  controlId: string;
+  actions: readonly ProviderSubagentCapability[];
+  displayLabel: string;
+  compact: boolean;
+  visible: boolean;
+}): ReactElement {
+  const { t } = useTranslation();
+  const iconSize = paneContentToolbarIconSize(compact);
+  const { pendingAction, run } = useProviderSubagentControl({
+    serverId,
+    parentAgentId,
+    subagentId,
+    controlId,
+  });
+  const handleStopPress = useCallback(() => run("stop"), [run]);
+  const handleBackgroundPress = useCallback(() => run("background"), [run]);
+  const isPending = pendingAction !== null;
+  return (
+    <View
+      style={visible ? styles.actionClusterVisible : styles.actionClusterHidden}
+      pointerEvents={visible ? "auto" : "none"}
+    >
+      {actions.includes("stop") ? (
+        <SubagentActionButton
+          label={t("subagents.stopAction", { label: displayLabel })}
+          tooltipLabel={t("subagents.stopTooltip")}
+          compact={compact}
+          disabled={isPending}
+          onPress={handleStopPress}
+          testID={`subagents-track-stop-${subagentId}`}
+        >
+          {pendingAction === "stop" ? (
+            <ThemedSpinner size="small" uniProps={mutedIconColorMapping} />
+          ) : (
+            <ThemedX size={iconSize} uniProps={mutedIconColorMapping} />
+          )}
+        </SubagentActionButton>
+      ) : null}
+      {actions.includes("background") ? (
+        <SubagentActionButton
+          label={t("subagents.backgroundAction", { label: displayLabel })}
+          tooltipLabel={t("subagents.backgroundTooltip")}
+          compact={compact}
+          disabled={isPending}
+          onPress={handleBackgroundPress}
+          testID={`subagents-track-background-${subagentId}`}
+        >
+          {pendingAction === "background" ? (
+            <ThemedSpinner size="small" uniProps={mutedIconColorMapping} />
+          ) : (
+            <ThemedMinimize2 size={iconSize} uniProps={mutedIconColorMapping} />
+          )}
+        </SubagentActionButton>
+      ) : null}
+    </View>
+  );
+}
+
 /** The standard icon action, with a tooltip that names the action without repeating the row. */
 function SubagentActionButton({
   label,
   tooltipLabel,
   compact,
+  disabled = false,
   onPress,
   testID,
   children,
@@ -418,6 +526,7 @@ function SubagentActionButton({
   label: string;
   tooltipLabel: string;
   compact: boolean;
+  disabled?: boolean;
   onPress: () => void;
   testID: string;
   children: ReactNode;
@@ -432,6 +541,7 @@ function SubagentActionButton({
       tooltip={tooltip}
       tooltipSide="top"
       compact={compact}
+      disabled={disabled}
       onPress={onPress}
       testID={testID}
     >
