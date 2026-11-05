@@ -42,6 +42,13 @@ Linux produces the `paseo-desktop` launcher and desktop entry. macOS produces
 Electron runtime and the checkout's built daemon, client, and renderer rather
 than downloading a published desktop release.
 
+`nix develop` covers the daemon and desktop toolchain: Node, Python and the C
+toolchain `node-pty` needs, plus the same nixpkgs Electron the package uses,
+exposed through `ELECTRON_OVERRIDE_DIST_PATH`. The shell does not install
+dependencies — run `npm ci` once inside it. `npm run build` in `packages/desktop`
+still downloads Electron with electron-builder unless you pass
+`--config.electronDist=...`.
+
 ### PASEO_HOME
 
 `PASEO_HOME` is the directory that holds runtime state (agents, worktrees, workspace config, sockets, daemon log). Resolution rules:
