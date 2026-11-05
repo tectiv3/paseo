@@ -217,6 +217,28 @@ const darkStatusDotColors = {
   statusDotRunning: "#5caaf6",
 };
 
+// The wash over a host-stored chat background. It is the current surface at an alpha rather than a
+// palette color, so a tinted theme keeps its tint and a theme switch never leaves another theme's
+// wash behind the image.
+//
+// Text over the background uses `foreground` and `foregroundMuted` directly, so this alpha alone
+// sets legibility. No alpha can guarantee `foregroundMuted`'s 4.5:1 for an arbitrary image: in the
+// light theme #71717a needs surface0 at 0.97 over a black image, which leaves 3% of the image
+// showing — a background nobody can see. 0.9 is where muted text still clears the 3:1 band over the
+// worst-case image (3.87 light, 5.20 dark) while a tenth of the image shows through. Content that
+// has to stay fully readable already sits on opaque surface1/surface2 cards, which this wash never
+// touches. Recompute these four numbers if surface0 or foregroundMuted moves.
+const CHAT_BACKGROUND_SCRIM_ALPHA = 0.9;
+
+function surfaceScrim(surface: string, alpha: number): string {
+  const hex = surface.replace("#", "");
+  const expanded = hex.length === 3 ? hex.replace(/./g, (digit) => digit + digit) : hex;
+  const red = Number.parseInt(expanded.slice(0, 2), 16);
+  const green = Number.parseInt(expanded.slice(2, 4), 16);
+  const blue = Number.parseInt(expanded.slice(4, 6), 16);
+  return `rgba(${red}, ${green}, ${blue}, ${alpha})`;
+}
+
 export interface LightThemeConfig {
   surface0: string;
   surface1: string;
@@ -270,6 +292,7 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     surfaceSidebarHover: tint.surface3,
     surfaceSidebarSelected: tint.surface4,
     surfaceWorkspace: tint.surface0,
+    chatBackgroundScrim: surfaceScrim(tint.surface0, CHAT_BACKGROUND_SCRIM_ALPHA),
     interactionHighlight: "rgba(0, 0, 0, 0.06)",
 
     foreground: tint.foreground,
@@ -401,6 +424,7 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     surfaceSidebarHover: tint.surface1,
     surfaceSidebarSelected: tint.surface2,
     surfaceWorkspace: tint.surface1,
+    chatBackgroundScrim: surfaceScrim(tint.surface0, CHAT_BACKGROUND_SCRIM_ALPHA),
     interactionHighlight: "rgba(255, 255, 255, 0.08)",
 
     foreground,

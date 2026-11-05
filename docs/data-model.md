@@ -45,6 +45,9 @@ Store APIs own persistence atomicity and should not make services coordinate raw
 ```
 $PASEO_HOME/
 ├── config.json                          # Daemon configuration
+├── appearance/
+│   ├── chat-background.bin              # Host-scoped chat background image bytes
+│   └── chat-background.json             # Its revision + MIME sidecar; mimeType null means cleared
 ├── server-id                            # Stable daemon identifier (plain text, "srv_<base64url>")
 ├── daemon-keypair.json                  # E2EE keypair for relay (mode 0600)
 ├── paseo.pid                            # Daemon PID lock file
@@ -71,6 +74,8 @@ $PASEO_HOME/
 ```
 
 The `agents/{sanitized-cwd}/` directory name is derived from the agent's `cwd` by stripping the filesystem root and replacing path separators with `-` (Windows drive letters become a `C-` style prefix). Persistent server stores write atomically by writing a temp file in the target directory and then renaming it into place.
+
+`appearance/` is host-scoped rather than workspace state, because a background chosen on one client has to be readable from every other client on the same host. The sidecar is the commit point and carries a monotonic `revision`; `mimeType: null` records a cleared background so the revision keeps advancing across a clear.
 
 ---
 
