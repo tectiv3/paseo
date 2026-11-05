@@ -548,6 +548,7 @@ describe("PiRpcAgentSession", () => {
             header: "Response",
             options: [{ label: "A" }, { label: "B" }],
             multiSelect: false,
+            allowOther: true,
           },
         ],
       },
@@ -566,6 +567,30 @@ describe("PiRpcAgentSession", () => {
       requestId: "ui-1",
       resolution: { behavior: "allow" },
     });
+  });
+
+  test("returns free-text select answers as the Pi select value", async () => {
+    const { pi, session, events } = await createSession();
+    const fakeSession = pi.latestSession();
+
+    await session.startTurn("ask");
+    fakeSession.emit({
+      type: "extension_ui_request",
+      id: "ui-freeform",
+      method: "select",
+      title: "Pick one",
+      options: ["A", "B"],
+    });
+
+    await events.nextPermissionRequest();
+    await session.respondToPermission("ui-freeform", {
+      behavior: "allow",
+      updatedInput: { answers: { Response: "something else" } },
+    });
+
+    expect(fakeSession.extensionUiResponses).toEqual([
+      { id: "ui-freeform", response: { value: "something else" } },
+    ]);
   });
 
   test("bridges Pi RPC input and confirm extension UI responses", async () => {

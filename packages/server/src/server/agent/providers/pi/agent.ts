@@ -977,6 +977,12 @@ function mapExtensionUiRequestToPermission(
         question: optionalString(event.title) ?? "Select an option",
         options: selectOptions,
         multiSelect: false,
+        // Pi's RPC select resolves with whatever string the client sends, so the
+        // card offers the free-text field next to the option chips. Confirm stays
+        // Yes/No because it answers with `confirmed`, not the typed text. A
+        // caller-supplied free-text sentinel stays a chip, as Claude and OMP do;
+        // extensions with a Pi adapter claim their dialog before this path.
+        allowOther: true,
       });
     }
     case "input": {
@@ -1061,6 +1067,7 @@ function buildExtensionUiQuestionPermission(
     multiSelect: boolean;
     placeholder?: string;
     allowEmpty?: boolean;
+    allowOther?: boolean;
     dismissLabel?: string;
   },
 ): AgentPermissionRequest {
@@ -1079,6 +1086,7 @@ function buildExtensionUiQuestionPermission(
           multiSelect: input.multiSelect,
           ...(input.placeholder ? { placeholder: input.placeholder } : {}),
           ...(input.allowEmpty ? { allowEmpty: true } : {}),
+          ...(input.allowOther ? { allowOther: true } : {}),
           ...(input.dismissLabel ? { dismissLabel: input.dismissLabel } : {}),
         },
       ],
