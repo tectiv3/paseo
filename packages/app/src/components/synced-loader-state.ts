@@ -20,3 +20,13 @@ export function getSyncedLoaderDotOpacity(step: number, dot: number): number {
   "worklet";
   return SYNCED_LOADER_OPACITY_STATES[step]?.[dot] ?? 0;
 }
+
+export function getSyncedLoaderMsUntilNextStep(nowMs: number): number {
+  "worklet";
+  const elapsedMs = nowMs % SYNCED_LOADER_DURATION_MS;
+  const step = getSyncedLoaderStep(nowMs);
+  const nextStepStartMs = Math.ceil(
+    ((step + 1) * SYNCED_LOADER_DURATION_MS) / SYNCED_LOADER_DOT_COUNT,
+  );
+  return nextStepStartMs - elapsedMs;
+}

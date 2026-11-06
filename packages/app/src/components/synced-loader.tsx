@@ -12,8 +12,10 @@ import { useRetainedPanelActive } from "@/components/retained-panel";
 import {
   SYNCED_LOADER_DOT_COUNT,
   getSyncedLoaderDotOpacity,
+  getSyncedLoaderMsUntilNextStep,
   getSyncedLoaderStep,
 } from "@/components/synced-loader-state";
+import { isWeb } from "@/constants/platform";
 
 const GRID_COLUMNS = 2;
 const DOT_KEYS = Array.from({ length: SYNCED_LOADER_DOT_COUNT }, (_, i) => `dot-${i}`);
@@ -32,6 +34,12 @@ function advanceSharedStep(): void {
   const nextStep = getSyncedLoaderStep(Date.now());
   if (sharedStep.value !== nextStep) {
     sharedStep.value = nextStep;
+  }
+  // On web a per-frame rAF loop makes Chromium run the full frame lifecycle at the display rate
+  // (120Hz on ProMotion) although the dots only change about six times a second.
+  if (isWeb) {
+    setTimeout(advanceSharedStep, getSyncedLoaderMsUntilNextStep(Date.now()));
+    return;
   }
   requestAnimationFrame(advanceSharedStep);
 }

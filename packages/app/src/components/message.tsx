@@ -20,6 +20,7 @@ import { isNative, isWeb } from "@/constants/platform";
 import { useRevealedText, type MarkdownPhase } from "@/hooks/use-revealed-text";
 import { ICON_SIZE, type Theme } from "@/styles/theme";
 import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
+import { getShimmerBandMaskStyle, useShimmerBandAnimationRefs } from "@/components/shimmer-band";
 import { buildToolCallPresentation } from "@/tool-calls/presentation";
 import type { TaskActivity, TodoEntry, UserMessageImageAttachment } from "@/types/stream";
 import { setAssistantMessageHeight } from "@/utils/assistant-message-height-estimate";
@@ -76,6 +77,7 @@ import Animated, {
   Easing,
   cancelAnimation,
   useAnimatedStyle,
+  useReducedMotion,
   useSharedValue,
   withRepeat,
   withTiming,
@@ -129,8 +131,6 @@ function useDisableOuterSpacing(disableOuterSpacing: boolean | undefined) {
   return disableOuterSpacing ?? contextValue;
 }
 
-const WEB_TOOLCALL_SHIMMER_KEYFRAME_ID = "paseo-toolcall-shimmer-keyframes";
-const WEB_TOOLCALL_SHIMMER_ANIMATION_NAME = "paseo-toolcall-shimmer";
 const ThemedMicVocal = withUnistyles(MicVocal);
 const ThemedFileSymlinkIcon = withUnistyles(FileSymlink);
 const ThemedTriangleAlertIcon = withUnistyles(TriangleAlertIcon);
@@ -149,48 +149,12 @@ const mutedForegroundColorMapping = (theme: Theme) => ({
 const destructiveColorMapping = (theme: Theme) => ({ color: theme.colors.destructive });
 const infoColorMapping = (theme: Theme) => ({ color: theme.colors.palette.blue[300] });
 const warningColorMapping = (theme: Theme) => ({ color: theme.colors.palette.amber[500] });
-const WEB_TOOLCALL_SHIMMER_KEYFRAME_CSS = `
-  @keyframes ${WEB_TOOLCALL_SHIMMER_ANIMATION_NAME} {
-    0% {
-      background-position: var(--paseo-shimmer-start, -200px) 0;
-    }
-    100% {
-      background-position: var(--paseo-shimmer-end, 200px) 0;
-    }
-  }
-`;
-let webToolCallShimmerRegistered = false;
 const SCROLL_EDGE_EPSILON = 0.5;
 
 // Font size for stream metadata (timestamps, durations, live elapsed timer).
 // Lives between theme.fontSize.sm (12) and theme.fontSize.base (14); no token.
 export const STREAM_METADATA_FONT_SIZE = 13;
 type ScrollAxis = "x" | "y";
-
-function ensureWebToolCallShimmerKeyframes() {
-  if (isNative) {
-    return;
-  }
-  if (typeof document === "undefined") {
-    return;
-  }
-  const existing = document.getElementById(WEB_TOOLCALL_SHIMMER_KEYFRAME_ID);
-  if (existing) {
-    if (existing.textContent !== WEB_TOOLCALL_SHIMMER_KEYFRAME_CSS) {
-      existing.textContent = WEB_TOOLCALL_SHIMMER_KEYFRAME_CSS;
-    }
-    webToolCallShimmerRegistered = true;
-    return;
-  }
-  if (webToolCallShimmerRegistered) {
-    return;
-  }
-  const styleElement = document.createElement("style");
-  styleElement.id = WEB_TOOLCALL_SHIMMER_KEYFRAME_ID;
-  styleElement.textContent = WEB_TOOLCALL_SHIMMER_KEYFRAME_CSS;
-  document.head.appendChild(styleElement);
-  webToolCallShimmerRegistered = true;
-}
 
 function getWheelEventElementTarget(event: WheelEvent, fallback: HTMLElement): HTMLElement {
   const { target } = event;
@@ -950,9 +914,8 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
     color: theme.colors.foreground,
   },
   shimmerText: {
-    color: "transparent",
-    fontSize: theme.fontSize.base,
-    fontWeight: theme.fontWeight.normal,
+    color: "#ffffff",
+    opacity: 1,
   },
   spacer: {
     flex: 1,
@@ -1007,6 +970,13 @@ const expandableBadgeStylesheet = StyleSheet.create((theme) => ({
     flexDirection: "row",
     alignItems: "center",
     overflow: "hidden",
+  },
+  webShimmerBand: {
+    position: "absolute",
+    top: 0,
+    right: 0,
+    bottom: 0,
+    left: 0,
   },
   shimmerMaskRow: {
     flexDirection: "row",
@@ -1576,6 +1546,10 @@ interface ExpandableBadgeWebShimmerOverlayProps {
   shimmerLabelTextStyle: StyleProp<TextStyle>;
   shimmerSecondaryTextStyle: StyleProp<TextStyle>;
   showOpenFileButton: boolean;
+  peakWidth: number;
+  trackStart: number;
+  trackEnd: number;
+  durationSeconds: number;
 }
 
 function ExpandableBadgeWebShimmerOverlay({
@@ -1584,9 +1558,60 @@ function ExpandableBadgeWebShimmerOverlay({
   shimmerLabelTextStyle,
   shimmerSecondaryTextStyle,
   showOpenFileButton,
+  peakWidth,
+  trackStart,
+  trackEnd,
+  durationSeconds,
 }: ExpandableBadgeWebShimmerOverlayProps) {
+  const { bandRef, contentRef } = useShimmerBandAnimationRefs({
+    trackStart,
+    trackEnd,
+    durationMs: durationSeconds * 1000,
+  });
+  const bandStyle = useMemo(
+    () => [
+      expandableBadgeStylesheet.webShimmerBand,
+      inlineUnistylesStyle(getShimmerBandMaskStyle(peakWidth)),
+    ],
+    [peakWidth],
+  );
   return (
     <View style={expandableBadgeStylesheet.shimmerOverlay} pointerEvents="none">
+      <View ref={bandRef} style={bandStyle} pointerEvents="none">
+        <View
+          ref={contentRef}
+          style={expandableBadgeStylesheet.shimmerOverlay}
+          pointerEvents="none"
+        >
+          <ExpandableBadgeWebShimmerContent
+            label={label}
+            secondaryLabel={secondaryLabel}
+            shimmerLabelTextStyle={shimmerLabelTextStyle}
+            shimmerSecondaryTextStyle={shimmerSecondaryTextStyle}
+            showOpenFileButton={showOpenFileButton}
+          />
+        </View>
+      </View>
+    </View>
+  );
+}
+
+function ExpandableBadgeWebShimmerContent({
+  label,
+  secondaryLabel,
+  shimmerLabelTextStyle,
+  shimmerSecondaryTextStyle,
+  showOpenFileButton,
+}: Pick<
+  ExpandableBadgeWebShimmerOverlayProps,
+  | "label"
+  | "secondaryLabel"
+  | "shimmerLabelTextStyle"
+  | "shimmerSecondaryTextStyle"
+  | "showOpenFileButton"
+>) {
+  return (
+    <>
       <Text style={shimmerLabelTextStyle} numberOfLines={1}>
         {label}
       </Text>
@@ -1603,7 +1628,7 @@ function ExpandableBadgeWebShimmerOverlay({
       {!secondaryLabel && !showOpenFileButton ? (
         <View style={expandableBadgeStylesheet.spacer} />
       ) : null}
-    </View>
+    </>
   );
 }
 
@@ -1621,6 +1646,9 @@ interface ExpandableBadgeLabelRowProps {
   labelRowWidth: number;
   labelRowHeight: number;
   nativeShimmerPeakWidth: number;
+  webShimmerPeakWidth: number;
+  webShimmerTrackStart: number;
+  webShimmerTrackEnd: number;
   shimmerDuration: number;
   nativeGradientId: string;
   onLabelRowLayout: (event: LayoutChangeEvent) => void;
@@ -1647,6 +1675,9 @@ function ExpandableBadgeLabelRow({
   labelRowWidth,
   labelRowHeight,
   nativeShimmerPeakWidth,
+  webShimmerPeakWidth,
+  webShimmerTrackStart,
+  webShimmerTrackEnd,
   shimmerDuration,
   nativeGradientId,
   onLabelRowLayout,
@@ -1701,6 +1732,10 @@ function ExpandableBadgeLabelRow({
           shimmerLabelTextStyle={shimmerLabelTextStyle}
           shimmerSecondaryTextStyle={shimmerSecondaryTextStyle}
           showOpenFileButton={showOpenFileButton}
+          peakWidth={webShimmerPeakWidth}
+          trackStart={webShimmerTrackStart}
+          trackEnd={webShimmerTrackEnd}
+          durationSeconds={shimmerDuration}
         />
       ) : null}
       {isNativeShimmer ? (
@@ -1790,6 +1825,7 @@ function computeShimmerMetrics(input: {
   label: string;
   secondaryLabel: string | undefined;
   isLoading: boolean;
+  reduceMotion: boolean;
   labelRowWidth: number;
   labelRowHeight: number;
   labelOffsetX: number;
@@ -1807,11 +1843,12 @@ function computeShimmerMetrics(input: {
     32,
     Math.min(120, input.labelRowWidth > 0 ? input.labelRowWidth * 0.28 : 0),
   );
-  const isWebShimmer = input.isLoading && isWeb;
+  const isShimmering = input.isLoading && !input.reduceMotion;
+  const isWebShimmer = isShimmering && isWeb;
   // React Native Web only observes a node when onLayout exists at mount. Keep
   // measuring while idle so a retained badge has dimensions when it starts loading.
   const shouldMeasureWebShimmer = isWeb;
-  const shouldMeasureNativeShimmer = input.isLoading && isNative;
+  const shouldMeasureNativeShimmer = isShimmering && isNative;
   const isNativeShimmer =
     shouldMeasureNativeShimmer && input.labelRowWidth > 0 && input.labelRowHeight > 0;
   const webShimmerSpanStartX = input.labelOffsetX;
@@ -1859,33 +1896,6 @@ function useDetailWheelPropagationBlocker(input: {
       node.removeEventListener("wheel", stopWheelPropagation);
     };
   }, [detailWrapperRef, enabled]);
-}
-
-const SHIMMER_GRADIENT =
-  "linear-gradient(90deg, rgba(255, 255, 255, 0) 0%, rgba(255, 255, 255, 0.45) 24%, #ffffff 40%, #ffffff 60%, rgba(255, 255, 255, 0.45) 76%, rgba(255, 255, 255, 0) 100%)";
-
-function buildShimmerTextStyle(input: {
-  isWebShimmer: boolean;
-  webShimmerPeakWidth: number;
-  shimmerDuration: number;
-  webShimmerTrackStart: number;
-  webShimmerTrackEnd: number;
-  offsetX: number;
-}): object | null {
-  if (!input.isWebShimmer) return null;
-  return inlineUnistylesStyle({
-    opacity: 1,
-    color: "transparent",
-    backgroundImage: SHIMMER_GRADIENT,
-    backgroundSize: `${input.webShimmerPeakWidth}px 100%`,
-    backgroundRepeat: "no-repeat",
-    backgroundClip: "text",
-    WebkitBackgroundClip: "text",
-    WebkitTextFillColor: "transparent",
-    animation: `${WEB_TOOLCALL_SHIMMER_ANIMATION_NAME} ${input.shimmerDuration}s linear infinite`,
-    "--paseo-shimmer-start": `${input.webShimmerTrackStart - input.offsetX}px`,
-    "--paseo-shimmer-end": `${input.webShimmerTrackEnd - input.offsetX}px`,
-  });
 }
 
 export const ExpandableBadge = memo(function ExpandableBadge({
@@ -1939,6 +1949,7 @@ export const ExpandableBadge = memo(function ExpandableBadge({
   const nativeGradientIdRef = useRef(
     `shimmer-gradient-${Math.random().toString(36).substring(2, 9)}`,
   );
+  const reduceMotion = useReducedMotion();
   const [labelRowWidth, setLabelRowWidth] = useState(0);
   const [labelRowHeight, setLabelRowHeight] = useState(0);
   const [labelOffsetX, setLabelOffsetX] = useState(0);
@@ -1960,6 +1971,7 @@ export const ExpandableBadge = memo(function ExpandableBadge({
     label,
     secondaryLabel,
     isLoading,
+    reduceMotion,
     labelRowWidth,
     labelRowHeight,
     labelOffsetX,
@@ -2004,57 +2016,10 @@ export const ExpandableBadge = memo(function ExpandableBadge({
     [shouldMeasureWebShimmer, secondaryLabel],
   );
 
-  useEffect(() => {
-    if (!isWebShimmer) {
-      return;
-    }
-    ensureWebToolCallShimmerKeyframes();
-  }, [isWebShimmer]);
-
   useDetailWheelPropagationBlocker({
     detailWrapperRef,
     enabled: !isNative && isExpanded && hasDetailContent,
   });
-
-  const shimmerLabelStyle = useMemo<StyleProp<TextStyle>>(
-    () =>
-      buildShimmerTextStyle({
-        isWebShimmer,
-        webShimmerPeakWidth,
-        shimmerDuration,
-        webShimmerTrackStart,
-        webShimmerTrackEnd,
-        offsetX: labelOffsetX,
-      }),
-    [
-      isWebShimmer,
-      webShimmerPeakWidth,
-      shimmerDuration,
-      webShimmerTrackStart,
-      webShimmerTrackEnd,
-      labelOffsetX,
-    ],
-  );
-
-  const shimmerSecondaryStyle = useMemo<StyleProp<TextStyle>>(
-    () =>
-      buildShimmerTextStyle({
-        isWebShimmer,
-        webShimmerPeakWidth,
-        shimmerDuration,
-        webShimmerTrackStart,
-        webShimmerTrackEnd,
-        offsetX: secondaryOffsetX,
-      }),
-    [
-      isWebShimmer,
-      webShimmerPeakWidth,
-      shimmerDuration,
-      webShimmerTrackStart,
-      webShimmerTrackEnd,
-      secondaryOffsetX,
-    ],
-  );
 
   const containerStyle = useMemo(
     () => [
@@ -2118,18 +2083,13 @@ export const ExpandableBadge = memo(function ExpandableBadge({
       expandableBadgeStylesheet.label,
       isLoading && expandableBadgeStylesheet.labelLoading,
       expandableBadgeStylesheet.shimmerText,
-      shimmerLabelStyle,
     ],
-    [isLoading, shimmerLabelStyle],
+    [isLoading],
   );
 
   const shimmerSecondaryTextStyle = useMemo(
-    () => [
-      expandableBadgeStylesheet.secondaryLabel,
-      expandableBadgeStylesheet.shimmerText,
-      shimmerSecondaryStyle,
-    ],
-    [shimmerSecondaryStyle],
+    () => [expandableBadgeStylesheet.secondaryLabel, expandableBadgeStylesheet.shimmerText],
+    [],
   );
 
   const chevronStyle = useMemo(
@@ -2189,6 +2149,9 @@ export const ExpandableBadge = memo(function ExpandableBadge({
             labelRowWidth={labelRowWidth}
             labelRowHeight={labelRowHeight}
             nativeShimmerPeakWidth={nativeShimmerPeakWidth}
+            webShimmerPeakWidth={webShimmerPeakWidth}
+            webShimmerTrackStart={webShimmerTrackStart}
+            webShimmerTrackEnd={webShimmerTrackEnd}
             shimmerDuration={shimmerDuration}
             nativeGradientId={nativeGradientIdRef.current}
             onLabelRowLayout={handleLabelRowLayout}

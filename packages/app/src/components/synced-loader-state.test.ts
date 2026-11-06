@@ -1,5 +1,9 @@
 import { describe, expect, test } from "vitest";
-import { getSyncedLoaderDotOpacity, getSyncedLoaderStep } from "./synced-loader-state";
+import {
+  getSyncedLoaderDotOpacity,
+  getSyncedLoaderMsUntilNextStep,
+  getSyncedLoaderStep,
+} from "./synced-loader-state";
 
 describe("synced loader state", () => {
   test("advances through six wall-clock-aligned steps every 950 milliseconds", () => {
@@ -8,6 +12,18 @@ describe("synced loader state", () => {
     const steps = sampleTimes.map(getSyncedLoaderStep);
 
     expect(steps).toEqual([0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 0]);
+  });
+
+  test("waits until the first millisecond of the next step", () => {
+    const sampleTimes = [0, 100, 158, 159, 948, 949, 950, 1_000_000];
+
+    const landings = sampleTimes.map((now) => {
+      const delay = getSyncedLoaderMsUntilNextStep(now);
+      return { delay, stepAdvanced: getSyncedLoaderStep(now + delay) !== getSyncedLoaderStep(now) };
+    });
+
+    expect(landings.map((landing) => landing.delay)).toEqual([159, 59, 1, 158, 2, 1, 159, 34]);
+    expect(landings.every((landing) => landing.stepAdvanced)).toBe(true);
   });
 
   test("preserves the six visible snake states", () => {
