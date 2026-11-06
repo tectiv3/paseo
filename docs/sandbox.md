@@ -22,7 +22,7 @@ Prefer toolchain dirs (`~/.bun`, `~/.cargo`, `~/Library/pnpm`) in `read`, not `w
 
 ## Config: `$XDG_CONFIG_HOME/paseo/sandbox.json`
 
-One file for every Paseo home on the machine. It sits outside `$PASEO_HOME` so an agent cannot edit it. Edit it from a shell outside Paseo: `paseo daemon sandbox show|edit`.
+One file for every Paseo home on the machine. It sits outside `$PASEO_HOME` so an agent cannot edit it. Edit it from a shell outside Paseo: `paseo daemon sandbox show|edit`. The app shows the state and the allowlists read-only in the host's Agents settings (`daemon.get_status.response.sandbox`, gated on the `sandboxStatus` feature); it never writes the file, because anything that could would hand agents a way to widen their own access.
 
 | Field           | Default | Meaning                                                                                                        |
 | --------------- | ------- | -------------------------------------------------------------------------------------------------------------- |
