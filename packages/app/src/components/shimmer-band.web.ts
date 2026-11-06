@@ -1,5 +1,6 @@
 import { useCallback, useLayoutEffect, useRef, type RefCallback } from "react";
 import type { View as NativeView } from "react-native";
+import { useRetainedPanelActive } from "@/components/retained-panel";
 
 // Alpha profile of the moving highlight. The band carries it as a static mask, so the browser
 // rasterises it once and only the band's transform changes per frame.
@@ -39,13 +40,15 @@ export function useShimmerBandAnimationRefs(input: {
   durationMs: number;
 }): { bandRef: RefCallback<NativeView>; contentRef: RefCallback<NativeView> } {
   const { trackStart, trackEnd, durationMs } = input;
+  // Element animations, unlike CSS ones, keep ticking under a display:none retained panel.
+  const active = useRetainedPanelActive();
   const [band, bandRef] = useElementRef();
   const [content, contentRef] = useElementRef();
 
   useLayoutEffect(() => {
     const bandElement = band.current;
     const contentElement = content.current;
-    if (!bandElement || !contentElement) {
+    if (!active || !bandElement || !contentElement) {
       return;
     }
     const timing: KeyframeAnimationOptions = {
@@ -69,7 +72,7 @@ export function useShimmerBandAnimationRefs(input: {
       bandAnimation.cancel();
       contentAnimation.cancel();
     };
-  }, [band, content, durationMs, trackEnd, trackStart]);
+  }, [active, band, content, durationMs, trackEnd, trackStart]);
 
   return { bandRef, contentRef };
 }
