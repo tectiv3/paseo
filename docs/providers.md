@@ -34,6 +34,17 @@ Exact MCP preapproval is a separate daemon-owned contract. A new provider must f
 closed for Hub unattended execution until it can approve one exact injected MCP
 server and tool identity without approving native tools.
 
+## Sandbox declarations
+
+A built-in provider that keeps state under `$HOME` is declared in
+`packages/server/src/sandbox/provider-sandbox-paths.ts`: its state directories, its default command
+and the directories that command's realpath lives in. The declaration calls the provider's own
+path resolver (for example `claudeConfigDir`, `resolveCodexHomeDir`) with the launcher's
+environment, so the sandbox and the provider cannot disagree about where state lives. It does not
+go in the protocol package's provider manifest, which clients share. A provider without a
+declaration fails on its first write under the Seatbelt sandbox until the user adds its directory
+to `write`; cursor, kimi, kiro and trae are in that state.
+
 ## Core adapter patterns
 
 ### ACP (Agent Client Protocol) -- recommended
