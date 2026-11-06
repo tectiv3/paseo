@@ -1,4 +1,5 @@
 import { createRestartRecovery } from "./agent/restart-recovery/index.js";
+import { readSandboxState } from "../sandbox/sandbox-state.js";
 import { sendPromptToAgent } from "./agent/agent-prompt.js";
 import { createIdleRuntimeCleanup } from "./agent/idle-runtime-cleanup/index.js";
 import {
@@ -619,6 +620,15 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
   return initialConfig;
 }
 
+function logSandboxState(logger: Logger): void {
+  const state = readSandboxState();
+  if (state.mode !== "seatbelt") return;
+  logger.info(
+    { sandboxHash: state.hash },
+    `daemon sandboxed (seatbelt, ${state.hash ?? "unknown"}); agent-level sandboxes disabled`,
+  );
+}
+
 export async function createPaseoDaemon(
   config: PaseoDaemonConfig,
   rootLogger: Logger,
@@ -636,6 +646,7 @@ export async function createPaseoDaemon(
   const bootstrapStart = performance.now();
   const elapsed = () => `${(performance.now() - bootstrapStart).toFixed(0)}ms`;
   const daemonVersion = config.daemonVersion ?? resolveDaemonVersion(import.meta.url);
+  logSandboxState(logger);
   const initialMutableConfig = createInitialMutableDaemonConfig(config);
   const speechService = createSpeechService({
     logger,
