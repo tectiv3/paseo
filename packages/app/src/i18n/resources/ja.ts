@@ -2869,6 +2869,21 @@ export const ja: TranslationResources = {
           hint: "1 時間のアイドル状態の後にメモリを解放します。",
           info: "会話を保持したままエージェントのプロセスを停止します。メッセージを送信すると再開します。\n\n実行中の作業、保留中の通知、プロバイダーの安全性チェックがある場合は解放しません。",
         },
+        sandbox: {
+          title: "サンドボックス",
+          info: "デーモンとそこから起動されるものはすべて macOS の Seatbelt サンドボックス内で動作します。ホームフォルダの読み取りとすべての書き込みは、下記のフォルダに制限されます。\n\nポリシーはエージェントが書き込めないファイルにあり、Paseo の外のターミナルからのみ変更できます。",
+          on: "オン（Seatbelt、プロファイル {{hash}}）",
+          off: "オフ",
+          restartRequired:
+            "sandbox.json が実行中のサンドボックスと異なります。適用するにはデーモンを停止して再起動してください。",
+          configError: "sandbox.json を読み取れません: {{error}}",
+          write: "読み取りと書き込み",
+          read: "読み取りのみ",
+          deny: "拒否",
+          none: "なし",
+          editHint:
+            "`paseo daemon sandbox edit` で {{file}} を編集し、`paseo daemon stop` と `paseo daemon start` を実行してください。",
+        },
       },
       workspaces: {
         unavailable: "ワークスペースを管理するにはこのホストに接続してください",

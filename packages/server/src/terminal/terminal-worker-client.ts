@@ -1,5 +1,7 @@
 import { EventEmitter } from "node:events";
+import { randomUUID } from "node:crypto";
 import { createConnection } from "node:net";
+import type { SandboxState } from "../sandbox/sandbox-state.js";
 import { attachFramedSocket, type FramedSocket } from "./terminal-worker-frames.js";
 import {
   TERMINAL_WORKER_PROTOCOL_VERSION,
@@ -20,6 +22,8 @@ export interface TerminalWorkerConnection {
   disconnect(): void;
   on(event: "message", listener: (message: TerminalWorkerToParentMessage) => void): this;
   on(event: "close", listener: () => void): this;
+  off(event: "message", listener: (message: TerminalWorkerToParentMessage) => void): this;
+  off(event: "close", listener: () => void): this;
 }
 
 export class TerminalWorkerConnectError extends Error {
@@ -138,4 +142,48 @@ export function connectTerminalWorker(input: {
       framed.send(hello);
     });
   });
+}
+
+/**
+ * Asks a worker what its environment said about its sandbox at spawn. Resolves null when the
+ * worker does not answer in time, closes, or reports an error, which the caller treats as "not
+ * shown to be sandboxed".
+ */
+export function queryTerminalWorkerSandbox(
+  connection: TerminalWorkerConnection,
+  timeoutMs = 2_000,
+): Promise<SandboxState | null> {
+  return new Promise((resolve) => {
+    const requestId = randomUUID();
+    let settled = false;
+    const finish = (state: SandboxState | null) => {
+      if (settled) return;
+      settled = true;
+      clearTimeout(timer);
+      connection.off("message", onMessage);
+      connection.off("close", onClose);
+      // The `settled` guard above makes this the only resolution; the rule cannot see through it.
+      // eslint-disable-next-line promise/no-multiple-resolved
+      resolve(state);
+    };
+    const onMessage = (message: TerminalWorkerToParentMessage) => {
+      if (message.type !== "response" || message.requestId !== requestId) return;
+      finish(message.ok ? parseSandboxResult(message.result) : null);
+    };
+    const onClose = () => finish(null);
+    const timer = setTimeout(() => finish(null), timeoutMs);
+    connection.on("message", onMessage);
+    connection.on("close", onClose);
+    connection.send({ type: "getSandboxState", requestId }, (error) => {
+      if (error) finish(null);
+    });
+  });
+}
+
+function parseSandboxResult(result: unknown): SandboxState {
+  const fields = (result ?? {}) as Partial<SandboxState>;
+  return {
+    mode: fields.mode === "seatbelt" ? "seatbelt" : "off",
+    hash: typeof fields.hash === "string" ? fields.hash : null,
+  };
 }

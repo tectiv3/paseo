@@ -8,3 +8,5 @@ conversations
 .cache
 .debug/
 .env.test
+
+native/paseo-ps

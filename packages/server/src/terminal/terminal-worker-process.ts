@@ -19,6 +19,7 @@ import {
   type TerminalWorkerRecord,
 } from "./terminal-worker-record.js";
 import { createTerminalWorkerRecordPublisher } from "./terminal-worker-record-publisher.js";
+import { readSandboxState } from "../sandbox/sandbox-state.js";
 import { resolveTerminalWorkerSocketPath } from "./terminal-worker-socket-path.js";
 import {
   TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV,
@@ -171,6 +172,7 @@ type TerminalCreateRequest = Extract<TerminalWorkerRequest, { type: "createTermi
 function runWorker(argv: string[]): void {
   const args = parseWorkerArgs(argv, TERMINAL_WORKER_MARKER_ARG);
   const protocolVersion = reportedProtocolVersion();
+  const sandboxState = readSandboxState();
   const manager = createTerminalManager();
   const inspector = createTerminalWorkerProcessInspector();
   const sessionsById = new Map<string, LocalTerminalSession>();
@@ -589,6 +591,16 @@ function runWorker(argv: string[]): void {
           requestId: message.requestId,
           ok: true,
           result: listTerminals(),
+        });
+        return;
+      }
+
+      case "getSandboxState": {
+        sendToController({
+          type: "response",
+          requestId: message.requestId,
+          ok: true,
+          result: sandboxState,
         });
         return;
       }

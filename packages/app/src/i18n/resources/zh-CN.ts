@@ -2810,6 +2810,20 @@ export const zhCN: TranslationResources = {
           hint: "空闲一小时后释放内存。",
           info: "停止 Agent 进程，但保留对话。发送消息即可继续。\n\n进行中的工作、待处理的通知和 Provider 安全检查会阻止清理。",
         },
+        sandbox: {
+          title: "沙盒",
+          info: "守护进程及其启动的所有程序都运行在 macOS Seatbelt 沙盒中。对主目录的读取和所有写入都限制在下列文件夹内。\n\n策略保存在代理无法写入的文件中，只能在 Paseo 之外的终端中修改。",
+          on: "已开启（Seatbelt，配置 {{hash}}）",
+          off: "已关闭",
+          restartRequired: "sandbox.json 与正在运行的沙盒不同。请停止并重新启动守护进程以应用。",
+          configError: "无法读取 sandbox.json：{{error}}",
+          write: "可读写",
+          read: "只读",
+          deny: "已拒绝",
+          none: "无",
+          editHint:
+            "使用 `paseo daemon sandbox edit` 编辑 {{file}}，然后运行 `paseo daemon stop` 和 `paseo daemon start`。",
+        },
       },
       workspaces: {
         unavailable: "连接到这个 Host 以管理 Workspace",

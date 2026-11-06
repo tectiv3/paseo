@@ -66,6 +66,8 @@ For remote access, use the relay connection. It is the supported path for reachi
 
 Host header validation and CORS origin checks are defense-in-depth controls for localhost exposure. They help block DNS rebinding and browser-based attacks, but they do not replace network isolation.
 
+On macOS the daemon can run its whole process tree under a Seatbelt sandbox that limits reads under `$HOME` and writes everywhere. See [docs/sandbox.md](docs/sandbox.md) for what it does and does not protect against.
+
 ## DNS rebinding protection
 
 CORS is not a complete security boundary. It controls which browser origins can make requests, but does not prevent a malicious website from resolving its domain to your local machine (DNS rebinding).

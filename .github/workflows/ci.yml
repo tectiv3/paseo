@@ -281,7 +281,7 @@ jobs:
   # otherwise has no server-test coverage. Scoped to the observer/watcher suites to
   # bound runtime.
   server-tests-macos:
-    name: server-tests (macos-latest, file observation)
+    name: server-tests (macos-latest, file observation and sandbox)
     needs: changes
     if: ${{ !cancelled() && (needs.changes.outputs.full != 'false' || needs.changes.outputs.server != 'false') }}
     runs-on: macos-latest
@@ -299,12 +299,16 @@ jobs:
       - name: Build server dependencies
         run: npm run build:server-deps
 
+      - name: Build the macOS process helper
+        run: node packages/server/scripts/build-native.mjs
+
       - name: Run file observation tests
         run: |
           npm run test:unit --workspace=@getpaseo/server -- \
             src/server/file-observer \
             src/server/workspace-git-service.observation.test.ts \
             src/server/workspace-git-service.observation.integration.test.ts \
+            src/sandbox \
             --bail=1
 
   desktop-tests-ubuntu:

@@ -32,6 +32,16 @@ export class TerminalWorkerIncompatibleError extends Error {
   }
 }
 
+/** A sandboxed daemon could not confirm that every unsandboxed worker in the home is gone. */
+export class TerminalWorkerSandboxError extends Error {
+  readonly code = "terminal_worker_unsandboxed";
+
+  constructor(message: string) {
+    super(message);
+    this.name = "TerminalWorkerSandboxError";
+  }
+}
+
 export class NoTerminalWorkerAvailableError extends Error {
   constructor(message: string) {
     super(message);
@@ -52,8 +62,8 @@ export interface TerminalWorkerPoolMember {
 export interface TerminalWorkerPoolOptions {
   current: TerminalWorkerPoolMember | null;
   draining: TerminalWorkerPoolMember[];
-  /** Set when a worker from a newer Paseo holds this home's terminals. */
-  incompatible: TerminalWorkerIncompatibleError | null;
+  /** Set when terminals cannot be served at all: a newer worker, or one the sandbox must not trust. */
+  incompatible: Error | null;
   /**
    * Starts a current worker when there is none. Throws NoTerminalWorkerAvailableError, saying
    * why, while no worker may start.

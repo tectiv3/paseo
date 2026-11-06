@@ -1,4 +1,6 @@
 import { validateProviderOptions } from "../provider-options.js";
+import { readSandboxState } from "../../../sandbox/sandbox-state.js";
+import { resolveCodexHomeDir } from "./codex/home-dir.js";
 import {
   getAgentStreamEventTurnId,
   type AgentPermissionAction,
@@ -47,7 +49,6 @@ import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_pr
 import { randomUUID } from "node:crypto";
 import { Dirent } from "node:fs";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -288,6 +289,23 @@ const CODEX_MODES: AgentMode[] = [
 ];
 
 const DEFAULT_CODEX_MODE_ID = "auto";
+
+// Codex's own sandbox is also Seatbelt, which cannot nest inside the daemon's: every command it
+// ran would fail with sandbox_apply "Operation not permitted". Under the daemon sandbox Codex
+// runs with its sandbox off and keeps its approvals.
+const SANDBOXED_CODEX_SANDBOX_MODE = "danger-full-access";
+
+function isDaemonSandboxed(): boolean {
+  return readSandboxState().mode === "seatbelt";
+}
+
+function assertCodexModeAllowedUnderSandbox(modeId: string): void {
+  if (modeId === "read-only" && isDaemonSandboxed()) {
+    throw new Error(
+      "Codex's read-only mode needs Codex's own sandbox, which cannot run inside the Paseo daemon sandbox. Use another mode, or turn the daemon sandbox off.",
+    );
+  }
+}
 
 interface CodexAppServerClientLike {
   request(method: string, params?: unknown): Promise<unknown>;
@@ -644,10 +662,6 @@ async function checkCodexLaunchAvailable(launch: ResolvedProviderLaunch) {
     command: "codex",
     resolvePath: findDefaultCodexBinary,
   });
-}
-
-function resolveCodexHomeDir(env: NodeJS.ProcessEnv): string {
-  return env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
 }
 
 function decodeEscapedChar(next: string): string {
@@ -3611,6 +3625,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     });
     if (config.modeId !== undefined) {
       validateCodexMode(config.modeId);
+      assertCodexModeAllowedUnderSandbox(config.modeId);
     }
     this.hasWorkflowModeOverride = config.modeId !== undefined;
     this.currentMode = config.modeId ?? DEFAULT_CODEX_MODE_ID;
@@ -4316,9 +4331,10 @@ export class CodexAppServerAgentSession implements AgentSession {
     preset: CodexModePreset,
   ): { approvalPolicy?: string; sandboxPolicyType?: string } {
     const approvalPolicy = this.hasWorkflowModeOverride ? preset.approvalPolicy : undefined;
-    const sandboxPolicyType =
-      this.providerOptions.sandbox_mode ??
-      (this.hasWorkflowModeOverride ? preset.sandbox : undefined);
+    const sandboxPolicyType = isDaemonSandboxed()
+      ? SANDBOXED_CODEX_SANDBOX_MODE
+      : (this.providerOptions.sandbox_mode ??
+        (this.hasWorkflowModeOverride ? preset.sandbox : undefined));
     if (approvalPolicy && this.providerOptions.approval_policy === undefined) {
       params.approvalPolicy = approvalPolicy;
     }
@@ -4690,6 +4706,7 @@ export class CodexAppServerAgentSession implements AgentSession {
 
   async setMode(modeId: string): Promise<void | AgentProviderNotice> {
     validateCodexMode(modeId);
+    assertCodexModeAllowedUnderSandbox(modeId);
     this.currentMode = modeId;
     this.hasWorkflowModeOverride = true;
     this.config.modeId = modeId;
@@ -5582,7 +5599,8 @@ export class CodexAppServerAgentSession implements AgentSession {
   } {
     const preset = MODE_PRESETS[this.currentMode] ?? MODE_PRESETS[DEFAULT_CODEX_MODE_ID];
     const approvalPolicy = this.hasWorkflowModeOverride ? preset.approvalPolicy : undefined;
-    const sandbox = this.hasWorkflowModeOverride ? preset.sandbox : undefined;
+    const modeSandbox = this.hasWorkflowModeOverride ? preset.sandbox : undefined;
+    const sandbox = isDaemonSandboxed() ? SANDBOXED_CODEX_SANDBOX_MODE : modeSandbox;
     const innerConfig = this.buildCodexInnerConfig();
     const developerInstructions = composeSystemPromptParts(
       this.config.systemPrompt,
@@ -5594,7 +5612,9 @@ export class CodexAppServerAgentSession implements AgentSession {
       ...(approvalPolicy && this.providerOptions.approval_policy === undefined
         ? { approvalPolicy }
         : {}),
-      ...(sandbox && this.providerOptions.sandbox_mode === undefined ? { sandbox } : {}),
+      ...(sandbox && (isDaemonSandboxed() || this.providerOptions.sandbox_mode === undefined)
+        ? { sandbox }
+        : {}),
       ...(developerInstructions ? { developerInstructions } : {}),
       ...(innerConfig ? { config: innerConfig } : {}),
       ...(this.ephemeral ? { ephemeral: true } : {}),
@@ -5617,6 +5637,10 @@ export class CodexAppServerAgentSession implements AgentSession {
         mcpServers[name] = toCodexMcpConfig(serverConfig);
       }
       innerConfig.mcp_servers = mcpServers;
+    }
+    if (isDaemonSandboxed()) {
+      innerConfig.sandbox_mode = SANDBOXED_CODEX_SANDBOX_MODE;
+      delete innerConfig.sandbox_workspace_write;
     }
     const configured = applyCodexToolPolicy(innerConfig, this.config.toolPolicy);
     return Object.keys(configured).length > 0 ? configured : null;
@@ -7518,6 +7542,11 @@ export class CodexAppServerAgentClient implements AgentClient {
   ): Promise<ChildProcessWithoutNullStreams> {
     const launchPrefix = await resolveCodexLaunchPrefix(this.runtimeSettings);
     const args = [...launchPrefix.args, "app-server"];
+    if (isDaemonSandboxed()) {
+      // Command-line config outranks config.toml and every profile (checked against Codex
+      // 0.164: a `default_permissions` profile in config.toml does not win).
+      args.push("-c", `sandbox_mode="${SANDBOXED_CODEX_SANDBOX_MODE}"`);
+    }
     if (options?.goalsEnabled) {
       args.push("--enable", "goals");
     }

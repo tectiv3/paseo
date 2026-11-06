@@ -1,10 +1,16 @@
+import { EventEmitter } from "node:events";
 import { afterEach, describe, expect, it } from "vitest";
 import { existsSync, mkdtempSync, rmSync, statSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { isPlatform } from "../test-utils/platform.js";
 import { encodeFrame, FrameDecoder, TerminalWorkerFrameError } from "./terminal-worker-frames.js";
-import { connectTerminalWorker, TerminalWorkerConnectError } from "./terminal-worker-client.js";
+import {
+  connectTerminalWorker,
+  queryTerminalWorkerSandbox,
+  TerminalWorkerConnectError,
+  type TerminalWorkerConnection,
+} from "./terminal-worker-client.js";
 import { launchTerminalWorker } from "./terminal-worker-launch.js";
 import { terminalWorkerRecordPath } from "./terminal-worker-record.js";
 
@@ -114,4 +120,51 @@ it("bounds a stalled framed writer to one chunk and resumes in order", async () 
     writer.destroy();
     await new Promise<void>((resolve) => server.close(() => resolve()));
   }
+});
+
+describe("queryTerminalWorkerSandbox", () => {
+  it("reports the sandbox state a real worker started with", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "tw-sandbox-"));
+    temporaryDirs.push(paseoHome);
+    const { record } = await launchTerminalWorker({ paseoHome, paseoVersion: "0.0.0-test" });
+    const connection = await connectTerminalWorker({
+      socketPath: record.socketPath,
+      secret: record.secret,
+    });
+    try {
+      expect(await queryTerminalWorkerSandbox(connection)).toEqual({ mode: "off", hash: null });
+    } finally {
+      connection.disconnect();
+    }
+  });
+
+  it("gives up with null when the worker never answers", async () => {
+    const silent = Object.assign(new EventEmitter(), {
+      connected: true,
+      workerPid: 1,
+      send: (_message: unknown, callback: (error: Error | null) => void) => {
+        callback(null);
+        return true;
+      },
+      disconnect: () => undefined,
+    }) as unknown as TerminalWorkerConnection;
+
+    expect(await queryTerminalWorkerSandbox(silent, 20)).toBeNull();
+    expect((silent as unknown as EventEmitter).listenerCount("message")).toBe(0);
+  });
+
+  it("returns null when the connection closes before an answer", async () => {
+    const closing = Object.assign(new EventEmitter(), {
+      connected: true,
+      workerPid: 1,
+      send: (_message: unknown, callback: (error: Error | null) => void) => {
+        callback(null);
+        setImmediate(() => closing.emit("close"));
+        return true;
+      },
+      disconnect: () => undefined,
+    }) as unknown as TerminalWorkerConnection & EventEmitter;
+
+    expect(await queryTerminalWorkerSandbox(closing, 5_000)).toBeNull();
+  });
 });

@@ -1,8 +1,9 @@
 import { mapCustomMessageToToolCall } from "../custom-message.js";
+import { resolvePiAgentDir } from "./agent-dir.js";
 import { randomUUID } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { basename, join, resolve as resolvePath } from "node:path";
+import { basename, join } from "node:path";
 import type { Logger } from "pino";
 import stripAnsi from "strip-ansi";
 import { z } from "zod";
@@ -576,20 +577,6 @@ function toPiBuiltinMcpServers(
     piServers[name] = toPiMcpConfig(config);
   }
   return piServers;
-}
-
-function resolvePiAgentDir(env: Record<string, string> | undefined): string {
-  const configured = env?.PI_CODING_AGENT_DIR?.trim() || process.env.PI_CODING_AGENT_DIR?.trim();
-  if (!configured) {
-    return join(homedir(), ".pi", "agent");
-  }
-  if (configured === "~") {
-    return homedir();
-  }
-  if (configured.startsWith("~/")) {
-    return resolvePath(homedir(), configured.slice(2));
-  }
-  return resolvePath(configured);
 }
 
 function readPiGlobalMcpConfig(env: Record<string, string> | undefined): Record<string, unknown> {

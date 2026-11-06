@@ -2902,6 +2902,21 @@ export const es: TranslationResources = {
           hint: "Libera memoria tras una hora de inactividad.",
           info: "Detiene el proceso del agente y conserva la conversación. Envía un mensaje para reanudarla.\n\nEl trabajo activo, las notificaciones pendientes y las comprobaciones de seguridad del proveedor impiden la limpieza.",
         },
+        sandbox: {
+          title: "Sandbox",
+          info: "El daemon y todo lo que inicia se ejecutan en un sandbox Seatbelt de macOS. La lectura en tu carpeta personal y todas las escrituras se limitan a las carpetas de abajo.\n\nLa política está en un archivo que los agentes no pueden escribir, así que solo se cambia desde una terminal fuera de Paseo.",
+          on: "Activado (Seatbelt, perfil {{hash}})",
+          off: "Desactivado",
+          restartRequired:
+            "sandbox.json difiere del sandbox en ejecución. Detén e inicia el daemon para aplicarlo.",
+          configError: "No se puede leer sandbox.json: {{error}}",
+          write: "Lectura y escritura",
+          read: "Solo lectura",
+          deny: "Denegado",
+          none: "Ninguna",
+          editHint:
+            "Edita {{file}} con `paseo daemon sandbox edit` y luego ejecuta `paseo daemon stop` y `paseo daemon start`.",
+        },
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",

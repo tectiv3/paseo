@@ -1,4 +1,6 @@
-import { isAbsolute, relative, resolve as resolvePath } from "node:path";
+import { realpathSync } from "node:fs";
+import { isInsideDirectory, stageUploadFiles, UploadStagingError } from "./upload-staging.js";
+import { dirname, isAbsolute, relative, resolve as resolvePath } from "node:path";
 
 import type {
   BrowserAutomationCommand,
@@ -1432,10 +1434,21 @@ async function executeUpload(
         "browser_upload only accepts files inside the agent workspace.",
       );
     }
+    let stagedPaths: string[];
+    try {
+      stagedPaths = await stageUploadFiles(filePaths, workspaceRoot);
+    } catch (error) {
+      if (!(error instanceof UploadStagingError)) throw error;
+      return fail(
+        requestId,
+        "browser_unsupported",
+        "browser_upload only accepts existing regular files inside the agent workspace.",
+      );
+    }
 
     await target.contents.sendDebugCommand("DOM.setFileInputFiles", {
       backendNodeId,
-      files: filePaths,
+      files: stagedPaths,
     });
     return {
       requestId,
@@ -1451,22 +1464,47 @@ async function executeUpload(
 }
 
 function resolveUploadWorkspaceRoot(cwd: string | undefined): string | null {
-  return cwd ? resolvePath(cwd) : null;
-}
-
-function resolveWorkspaceFilePaths(filePaths: string[], workspaceRoot: string): string[] | null {
-  const resolvedPaths = filePaths.map((filePath) =>
-    isAbsolute(filePath) ? resolvePath(filePath) : resolvePath(workspaceRoot, filePath),
-  );
-  if (resolvedPaths.some((filePath) => !isPathInsideDirectory(filePath, workspaceRoot))) {
+  if (!cwd) return null;
+  try {
+    return resolveRealPath(resolvePath(cwd));
+  } catch {
     return null;
   }
-  return resolvedPaths;
 }
 
-function isPathInsideDirectory(filePath: string, directory: string): boolean {
-  const relativePath = relative(directory, filePath);
-  return relativePath === "" || (!relativePath.startsWith("..") && !isAbsolute(relativePath));
+// Containment is checked on real paths: a symlink inside the workspace must not
+// let an agent upload files (e.g. ~/.ssh) from outside it. The check is repeated against the
+// opened inode when the file is staged.
+function resolveWorkspaceFilePaths(filePaths: string[], workspaceRoot: string): string[] | null {
+  try {
+    const resolvedPaths = filePaths.map((filePath) =>
+      resolveRealPath(
+        isAbsolute(filePath) ? resolvePath(filePath) : resolvePath(workspaceRoot, filePath),
+      ),
+    );
+    if (resolvedPaths.some((filePath) => !isInsideDirectory(filePath, workspaceRoot))) {
+      return null;
+    }
+    return resolvedPaths;
+  } catch {
+    // ELOOP, EACCES and the like: a path that cannot be resolved is not uploaded.
+    return null;
+  }
+}
+
+// A missing tail is resolved against its nearest existing ancestor so a workspace under a
+// symlinked directory still compares equal. Any other error propagates and denies the upload.
+function resolveRealPath(absolutePath: string): string {
+  try {
+    return realpathSync(absolutePath);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    const parent = dirname(absolutePath);
+    if (parent === absolutePath) {
+      return absolutePath;
+    }
+    return resolvePath(resolveRealPath(parent), relative(parent, absolutePath));
+  }
 }
 
 function delay(ms: number): Promise<void> {

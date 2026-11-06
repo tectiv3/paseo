@@ -1,4 +1,4 @@
-import { describe, expect, test, vi } from "vitest";
+import { afterEach, describe, expect, test, vi } from "vitest";
 import type { ChildProcessWithoutNullStreams } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { type Dirent, existsSync, mkdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
@@ -8048,5 +8048,60 @@ describe("legacy empty additions", () => {
       "diff --git a/empty.txt b/empty.txt\n--- /dev/null\n+++ b/empty.txt",
     );
     expect(item.detail.unifiedDiff).toContain("diff --git a/second.txt b/second.txt");
+  });
+});
+
+describe("Codex session under the daemon sandbox", () => {
+  afterEach(() => {
+    vi.unstubAllEnvs();
+  });
+
+  test("thread/start turns Codex's sandbox off and keeps the approval policy", async () => {
+    vi.stubEnv("PASEO_SANDBOX", "seatbelt");
+    const requests: Array<{ method: string; params: unknown }> = [];
+    const session = createSession({
+      modeId: "auto",
+      thinkingOptionId: "medium",
+      providerOptions: {
+        sandbox_mode: "read-only",
+        sandbox_workspace_write: { network_access: false },
+      },
+    });
+    session.currentThreadId = null;
+    session.activeForegroundTurnId = null;
+    session.client = {
+      request: vi.fn(async (method: string, params: unknown) => {
+        requests.push({ method, params });
+        return method === "thread/start" ? { thread: { id: "sandboxed-thread" } } : {};
+      }),
+    };
+
+    await session.startTurn("trigger thread creation");
+
+    const start = requests.find((req) => req.method === "thread/start");
+    expect(start?.params).toMatchObject({
+      approvalPolicy: "on-request",
+      sandbox: "danger-full-access",
+      config: { sandbox_mode: "danger-full-access" },
+    });
+    expect(start?.params).not.toHaveProperty("config.sandbox_workspace_write");
+    const turn = requests.find((req) => req.method === "turn/start");
+    expect(turn?.params).toMatchObject({
+      approvalPolicy: "on-request",
+      sandboxPolicy: { type: "dangerFullAccess" },
+    });
+  });
+
+  test("rejects the read-only mode at creation and when switching", async () => {
+    vi.stubEnv("PASEO_SANDBOX", "seatbelt");
+    expect(() => createSession({ modeId: "read-only" })).toThrow(/read-only mode/);
+    await expect(createSession({ modeId: "auto" }).setMode("read-only")).rejects.toThrow(
+      /read-only mode/,
+    );
+  });
+
+  test("allows the read-only mode when the daemon is not sandboxed", async () => {
+    vi.stubEnv("PASEO_SANDBOX", "");
+    expect(() => createSession({ modeId: "read-only" })).not.toThrow();
   });
 });

@@ -2906,6 +2906,21 @@ export const fr: TranslationResources = {
           hint: "Libère de la mémoire après une heure d’inactivité.",
           info: "Arrête le processus de l’agent tout en conservant sa conversation. Envoyez un message pour la reprendre.\n\nLe travail en cours, les notifications en attente et les vérifications de sécurité du fournisseur empêchent le nettoyage.",
         },
+        sandbox: {
+          title: "Bac à sable",
+          info: "Le démon et tout ce qu'il lance s'exécutent dans un bac à sable macOS Seatbelt. La lecture dans votre dossier personnel et toutes les écritures sont limitées aux dossiers ci-dessous.\n\nLa politique se trouve dans un fichier que les agents ne peuvent pas modifier ; elle ne peut être changée que depuis un terminal extérieur à Paseo.",
+          on: "Activé (Seatbelt, profil {{hash}})",
+          off: "Désactivé",
+          restartRequired:
+            "sandbox.json diffère du bac à sable en cours. Arrêtez puis démarrez le démon pour l'appliquer.",
+          configError: "Impossible de lire sandbox.json : {{error}}",
+          write: "Lecture et écriture",
+          read: "Lecture seule",
+          deny: "Refusé",
+          none: "Aucun",
+          editHint:
+            "Modifiez {{file}} avec `paseo daemon sandbox edit`, puis exécutez `paseo daemon stop` et `paseo daemon start`.",
+        },
       },
       workspaces: {
         unavailable: "Connectez-vous à cet hôte pour gérer les espaces de travail",

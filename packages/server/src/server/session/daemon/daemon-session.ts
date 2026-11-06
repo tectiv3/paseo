@@ -2,6 +2,7 @@ import type pino from "pino";
 import type { ProviderAvailability } from "../../agent/agent-manager.js";
 import type { SessionInboundMessage, SessionOutboundMessage } from "../../messages.js";
 import { getPidLockInfo } from "../../pid-lock.js";
+import { readSandboxReport } from "../../../sandbox/sandbox-status.js";
 import { readUnconfirmedTerminalCleanup } from "../../../terminal/terminal-worker-reaper.js";
 import { generateLocalPairingOffer } from "../../pairing-offer.js";
 import {
@@ -185,6 +186,7 @@ export class DaemonSession {
       ({ pid, role, reason, detail }) => ({ pid, role, reason, detail }),
     );
     const terminalsUnavailable = this.getTerminalsUnavailable();
+    const sandbox = await readSandboxReport();
     try {
       const pidInfo = await getPidLockInfo(this.paseoHome);
       const providers = (await this.listProviderAvailability()).map((p) => ({
@@ -206,6 +208,7 @@ export class DaemonSession {
           providers,
           terminalCleanupUnconfirmed,
           ...(terminalsUnavailable ? { terminalsUnavailable } : {}),
+          sandbox,
         },
       });
     } catch (error) {
@@ -224,6 +227,7 @@ export class DaemonSession {
           providers: [],
           terminalCleanupUnconfirmed,
           ...(terminalsUnavailable ? { terminalsUnavailable } : {}),
+          sandbox,
         },
       });
     }

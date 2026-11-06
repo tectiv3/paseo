@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { processTableCommand } from "../../sandbox/process-table-command.js";
 import { promises as fs } from "node:fs";
 import path from "node:path";
 import type { Logger } from "pino";
@@ -160,7 +161,7 @@ class SystemManagedProcessTable implements ManagedProcessTable {
   private async inspectPosix(pid: number): Promise<ManagedProcessInspection> {
     let stdout: string;
     try {
-      ({ stdout } = await this.commandRunner.exec("ps", [
+      ({ stdout } = await this.commandRunner.exec(processTableCommand(), [
         "-ww",
         "-p",
         String(pid),

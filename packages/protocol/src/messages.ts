@@ -3779,6 +3779,8 @@ export const ServerInfoStatusPayloadSchema = z
         skillManagement: z.boolean().optional(),
         // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, remove gate after 2027-04-26.
         idleRuntimeCleanupSetting: z.boolean().optional(),
+        // COMPAT(sandboxStatus): added in v0.15.3, remove gate after 2027-05-06.
+        sandboxStatus: z.boolean().optional(),
         // COMPAT(restartRecovery): added in v0.14.0, remove gate after 2027-04-28.
         resumeOnStartupSetting: z.boolean().optional(),
         // COMPAT(terminalRestoreModes): added in v0.1.81, remove gate after 2026-11-23.
@@ -5244,6 +5246,28 @@ export const DaemonGetStatusResponseSchema = z.object({
       // Set when this host's terminals are held by a terminal worker from a newer Paseo, which
       // this daemon leaves running but cannot drive: why, and what the user can do.
       terminalsUnavailable: z.string().optional(),
+      // The macOS Seatbelt sandbox the daemon runs under, for display only. Absent on daemons
+      // without the sandboxStatus feature.
+      sandbox: z
+        .object({
+          mode: z.enum(["seatbelt", "off"]),
+          hash: z.string().nullable(),
+          configFile: z.string(),
+          // Null when sandbox.json is missing (the sandbox is off) or could not be read.
+          config: z
+            .object({
+              enabled: z.boolean(),
+              write: z.array(z.string()),
+              read: z.array(z.string()),
+              deny: z.array(z.string()),
+              allowKeychain: z.boolean(),
+            })
+            .nullable(),
+          configError: z.string().nullable(),
+          // sandbox.json now describes a different policy than the one this daemon runs under.
+          restartRequired: z.boolean(),
+        })
+        .optional(),
     })
     .passthrough(),
 });
