@@ -1,13 +1,103 @@
-import { mkdirSync, mkdtempSync, rmSync, symlinkSync } from "node:fs";
+import { execFileSync } from "node:child_process";
+import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
 import { describe, expect, test } from "vitest";
-import { deriveProjectGroupingDisplayName, deriveProjectKey } from "./project-key.js";
+import {
+  deriveProjectGroupingDisplayName,
+  deriveProjectKey,
+  deriveProjectKeyForCheckout,
+} from "./project-key.js";
+
+describe("deriveProjectKeyForCheckout", () => {
+  const env = {
+    ...process.env,
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, { cwd, encoding: "utf8", env }).trim();
+
+  test("groups checkouts of one repo whose remotes differ per machine", async () => {
+    const tempRoot = realpathSync(mkdtempSync(path.join(tmpdir(), "project-key-root-")));
+    try {
+      const bare = path.join(tempRoot, "bare.git");
+      const hostA = path.join(tempRoot, "a");
+      const hostB = path.join(tempRoot, "b");
+      mkdirSync(hostA);
+      git(hostA, "init", "-b", "main");
+      writeFileSync(path.join(hostA, "f"), "x");
+      git(hostA, "add", ".");
+      git(hostA, "commit", "-m", "root");
+      git(tempRoot, "clone", "--bare", hostA, bare);
+      git(tempRoot, "clone", bare, hostB);
+      git(hostA, "remote", "add", "origin", "git@github.com:me/repo.git");
+      git(hostB, "remote", "set-url", "origin", bare);
+
+      const keyFor = (rootPath: string, remoteUrl: string | null, serverId: string) =>
+        deriveProjectKeyForCheckout({
+          rootPath,
+          checkout: { remoteUrl, worktreeRoot: rootPath, mainRepoRoot: null },
+          serverId,
+        });
+
+      const a = await keyFor(hostA, "git@github.com:me/repo.git", "srv-a");
+      const b = await keyFor(hostB, bare, "srv-b");
+      expect(a).toMatch(/^root:[0-9a-f]{40}$/u);
+      expect(b).toBe(a);
+    } finally {
+      rmSync(tempRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("keeps the remote key for a directory that is not a repository", async () => {
+    const dir = mkdtempSync(path.join(tmpdir(), "project-key-nogit-"));
+    try {
+      expect(
+        await deriveProjectKeyForCheckout({
+          rootPath: dir,
+          checkout: {
+            remoteUrl: "git@github.com:me/repo.git",
+            worktreeRoot: dir,
+            mainRepoRoot: null,
+          },
+          serverId: "srv",
+        }),
+      ).toBe("remote:github.com/me/repo");
+    } finally {
+      rmSync(dir, { recursive: true, force: true });
+    }
+  });
+});
 
 describe("deriveProjectKey", () => {
   const rootPath = path.resolve("repo");
   const derive = (remoteUrl: string) =>
     deriveProjectKey({ rootPath, remoteUrl, worktreeRoot: rootPath, mainRepoRoot: null });
+
+  test("a root commit wins over the remote and keeps the subdir suffix", () => {
+    const worktreeRoot = path.resolve("host-a", "repo");
+    const remoteUrl = "git@github.com:getpaseo/paseo.git";
+    const base = { remoteUrl, worktreeRoot, mainRepoRoot: null, rootCommit: "abc123" };
+    expect(deriveProjectKey({ ...base, rootPath: worktreeRoot })).toBe("root:abc123");
+    expect(
+      deriveProjectKey({ ...base, rootPath: path.join(worktreeRoot, "packages", "app") }),
+    ).toBe("root:abc123#subdir:packages/app");
+  });
+
+  test("falls back to the remote key without a root commit", () => {
+    expect(
+      deriveProjectKey({
+        rootPath,
+        remoteUrl: "git@github.com:getpaseo/paseo.git",
+        worktreeRoot: rootPath,
+        mainRepoRoot: null,
+        rootCommit: null,
+      }),
+    ).toBe("remote:github.com/getpaseo/paseo");
+  });
 
   test.each([
     "https://github.com/getpaseo/paseo.git",
