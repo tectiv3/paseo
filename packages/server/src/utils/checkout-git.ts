@@ -1405,6 +1405,48 @@ export async function getOriginRemoteUrl(
   }
 }
 
+// A root commit never changes for a repository, so cache by common dir to keep large repos from
+// re-walking history on every reconciliation. Only successes are cached.
+const rootCommitCache = new Map<string, string>();
+
+/**
+ * The repo's smallest root commit, identical in every clone, mirror and bare copy. Null for
+ * shallow clones (the visible "root" is a per-clone graft boundary), repos without commits, and
+ * non-git directories.
+ */
+export async function getRootCommit(
+  cwd: string,
+  context?: CheckoutContext,
+): Promise<string | null> {
+  try {
+    const run = getRunGitCommand(context);
+    const commonDir = await resolveGitCommonDir(cwd, context);
+    const cached = commonDir ? rootCommitCache.get(commonDir) : undefined;
+    if (cached) return cached;
+
+    const shallow = await run(["rev-parse", "--is-shallow-repository"], {
+      cwd,
+      envOverlay: READ_ONLY_GIT_ENV,
+    });
+    if (shallow.stdout.trim() === "true") return null;
+
+    const { stdout } = await run(["rev-list", "--max-parents=0", "HEAD"], {
+      cwd,
+      envOverlay: READ_ONLY_GIT_ENV,
+    });
+    const root =
+      stdout
+        .split("\n")
+        .map((line) => line.trim())
+        .filter((line) => line.length > 0)
+        .sort()[0] ?? null;
+    if (root && commonDir) rootCommitCache.set(commonDir, root);
+    return root;
+  } catch {
+    return null;
+  }
+}
+
 export async function hasOriginRemote(cwd: string): Promise<boolean> {
   const url = await getOriginRemoteUrl(cwd);
   return url !== null;
