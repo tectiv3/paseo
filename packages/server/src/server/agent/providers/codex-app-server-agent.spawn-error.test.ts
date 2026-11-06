@@ -1,8 +1,12 @@
-import { describe, expect, test, vi } from "vitest";
+import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { CodexAppServerAgentClient } from "./codex-app-server-agent.js";
 import { runProviderRefreshWithDeadline } from "../provider-refresh-deadline.js";
 import { createTestLogger } from "../../../test-utils/test-logger.js";
+import { asInternals } from "../../test-utils/class-mocks.js";
 import { createCodexAppServerChildProcess } from "./codex/test-utils/fake-app-server.js";
 
 describe("CodexAppServerAgentClient spawn error handling", () => {
@@ -80,5 +84,44 @@ describe("CodexAppServerAgentClient spawn error handling", () => {
     } finally {
       process.off("uncaughtException", onUncaught);
     }
+  });
+});
+
+describe("CodexAppServerAgentClient app-server arguments under the daemon sandbox", () => {
+  const dirs: string[] = [];
+  afterEach(() => {
+    vi.unstubAllEnvs();
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  async function appServerArgs(): Promise<string[]> {
+    const dir = mkdtempSync(join(tmpdir(), "codex-args-"));
+    dirs.push(dir);
+    const shim = join(dir, "codex");
+    const out = join(dir, "args");
+    writeFileSync(shim, `#!/bin/sh\nprintf '%s\\n' "$@" > ${JSON.stringify(out)}\n`);
+    chmodSync(shim, 0o755);
+    const client = new CodexAppServerAgentClient(createTestLogger(), {
+      command: { mode: "replace", argv: [shim] },
+    });
+    const child = await asInternals<{
+      spawnAppServer: () => Promise<import("node:child_process").ChildProcess>;
+    }>(client).spawnAppServer();
+    await new Promise((resolve) => child.once("exit", resolve));
+    return readFileSync(out, "utf8").trim().split("\n");
+  }
+
+  test("forces sandbox_mode on the command line", async () => {
+    vi.stubEnv("PASEO_SANDBOX", "seatbelt");
+    expect(await appServerArgs()).toEqual([
+      "app-server",
+      "-c",
+      'sandbox_mode="danger-full-access"',
+    ]);
+  });
+
+  test("leaves the arguments alone when the daemon is not sandboxed", async () => {
+    vi.stubEnv("PASEO_SANDBOX", "");
+    expect(await appServerArgs()).toEqual(["app-server"]);
   });
 });

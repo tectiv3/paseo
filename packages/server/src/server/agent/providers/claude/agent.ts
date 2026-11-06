@@ -1,4 +1,5 @@
 import { setImmediate } from "node:timers/promises";
+import { readSandboxState } from "../../../../sandbox/sandbox-state.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 import { validateProviderOptions } from "../../provider-options.js";
 import type { ChildProcess } from "node:child_process";
@@ -154,6 +155,10 @@ import { execCommand } from "../../../../utils/spawn.js";
 import { composeSystemPromptParts } from "../../system-prompt.js";
 
 const fsPromises = promises;
+function isDaemonSandboxed(): boolean {
+  return readSandboxState().mode === "seatbelt";
+}
+
 const CLAUDE_SETTING_SOURCES: NonNullable<ClaudeOptions["settingSources"]> = [
   "user",
   "project",
@@ -3751,6 +3756,9 @@ class ClaudeAgentSession implements AgentSession {
         ...this.runtimeSettings.disallowedTools,
       ];
     }
+    if (isDaemonSandboxed()) {
+      base.sandbox = { enabled: false };
+    }
     return base;
   }
 
@@ -3762,10 +3770,17 @@ class ClaudeAgentSession implements AgentSession {
     // Internal agents do daemon work such as naming a branch, so the user's and
     // project's hooks must not run for them.
     const disableAllHooks = this.config.internal === true;
-    if (fastMode === null && !input.ultracode && !disableAllHooks) {
+    const sandboxed = isDaemonSandboxed();
+    if (fastMode === null && !input.ultracode && !disableAllHooks && !sandboxed) {
       return {};
     }
     const updates = {
+      // Claude's own sandbox is Seatbelt too and cannot nest inside the daemon's: every Bash
+      // command would fail with sandbox_apply "Operation not permitted". Flag settings outrank
+      // user, project and local settings files (checked against Claude Code 2.1.318 with a
+      // project settings.json enabling the sandbox and failIfUnavailable). Going through here
+      // also folds in a user's `--settings` instead of replacing it.
+      ...(sandboxed ? { sandbox: { enabled: false } } : {}),
       ...(fastMode === null ? {} : { fastMode }),
       ...(input.ultracode ? { ultracode: true } : {}),
       ...(disableAllHooks ? { disableAllHooks: true } : {}),
