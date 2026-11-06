@@ -112,6 +112,16 @@ function buildApplicationMenuTemplate(
         { role: "copy" },
         { role: "paste" },
         { role: "selectAll" },
+        ...(isMac
+          ? [
+              { type: "separator" as const },
+              { role: "toggleSpellChecker" as const },
+              {
+                label: "Speech",
+                submenu: [{ role: "startSpeaking" as const }, { role: "stopSpeaking" as const }],
+              },
+            ]
+          : []),
       ],
     },
     {
