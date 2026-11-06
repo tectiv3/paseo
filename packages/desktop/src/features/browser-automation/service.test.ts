@@ -1,6 +1,15 @@
-import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import {
+  linkSync,
+  mkdirSync,
+  mkdtempSync,
+  readFileSync,
+  realpathSync,
+  rmSync,
+  symlinkSync,
+  writeFileSync,
+} from "node:fs";
 import { tmpdir } from "node:os";
-import { join, resolve as resolvePath } from "node:path";
+import { basename, join, resolve as resolvePath } from "node:path";
 
 import { describe, expect, test, vi } from "vitest";
 import type {
@@ -1847,52 +1856,21 @@ describe("executeAutomationCommand", () => {
     ]);
   });
 
-  test("upload resolves workspace files before setting them on the file input", async () => {
-    const browser = new BrowserAutomationHarness();
-    browser.tab.snapshotNodes = [
-      {
-        role: "textbox",
-        tagName: "input",
-        name: "Upload",
-        ref: "@e1",
-      },
-    ];
-    const workspaceRoot = resolvePath("/workspace/project");
+  test("upload stages a copy of the workspace file and sets the copy on the file input", async () => {
+    const { workspaceRoot } = makeUploadFixture();
+    const browser = await uploadHarness();
 
-    await browser.snapshot();
-    const result = await browser.execute(
-      {
-        command: "upload",
-        args: { browserId: BROWSER_A, ref: "@e1", filePaths: ["uploads/a.txt"] },
-      },
-      { cwd: workspaceRoot },
-    );
+    const result = await browser.execute(uploadCommand(["ok.txt"]), { cwd: workspaceRoot });
 
-    expect(result).toEqual({
-      requestId: "req-upload",
+    expect(result).toMatchObject({
       ok: true,
-      result: {
-        command: "upload",
-        browserId: BROWSER_A,
-        ref: "@e1",
-        filePaths: [resolvePath(workspaceRoot, "uploads/a.txt")],
-      },
+      result: { filePaths: [join(workspaceRoot, "ok.txt")] },
     });
-    expect(browser.tab.debugCommands).toEqual([
-      {
-        command: "Runtime.evaluate",
-        params: {
-          expression: expect.stringContaining('"@e1"'),
-          objectGroup: "paseo-browser-automation",
-          returnByValue: false,
-        },
-      },
-      { command: "DOM.describeNode", params: { objectId: "object-1" } },
-      {
-        command: "DOM.setFileInputFiles",
-        params: { backendNodeId: 2, files: [resolvePath(workspaceRoot, "uploads/a.txt")] },
-      },
-    ]);
+    const files = setFileInputFiles(browser);
+    expect(files).toHaveLength(1);
+    expect(files[0]).not.toBe(join(workspaceRoot, "ok.txt"));
+    expect(basename(files[0]!)).toBe("ok.txt");
+    expect(readFileSync(files[0]!, "utf8")).toBe("ok");
   });
 
   test("upload denies paths outside the agent workspace", async () => {
@@ -1938,45 +1916,59 @@ describe("executeAutomationCommand", () => {
     ]);
   });
 
-  test("upload denies a symlink that leaves the workspace and accepts a symlinked workspace root", async () => {
-    const base = realpathSync(mkdtempSync(join(tmpdir(), "paseo-upload-")));
-    const workspaceRoot = join(base, "project");
-    const outside = join(base, "outside");
-    mkdirSync(workspaceRoot);
-    mkdirSync(outside);
-    writeFileSync(join(outside, "secret.txt"), "x");
-    writeFileSync(join(workspaceRoot, "ok.txt"), "x");
-    symlinkSync(outside, join(workspaceRoot, "link"));
+  test("upload accepts a workspace reached through a symlinked root", async () => {
+    const { base, workspaceRoot } = makeUploadFixture();
     const aliasRoot = join(base, "alias");
     symlinkSync(workspaceRoot, aliasRoot);
-    const nodes = [{ role: "textbox", tagName: "input", name: "Upload", ref: "@e1" }];
+    const browser = await uploadHarness();
 
-    const denied = new BrowserAutomationHarness();
-    denied.tab.snapshotNodes = nodes;
-    await denied.snapshot();
-    const deniedResult = await denied.execute(
-      {
-        command: "upload",
-        args: { browserId: BROWSER_A, ref: "@e1", filePaths: ["link/secret.txt"] },
-      },
-      { cwd: workspaceRoot },
-    );
-    expect(deniedResult).toMatchObject({ ok: false, error: { code: "browser_unsupported" } });
+    const result = await browser.execute(uploadCommand(["ok.txt"]), { cwd: aliasRoot });
 
-    const allowed = new BrowserAutomationHarness();
-    allowed.tab.snapshotNodes = nodes;
-    await allowed.snapshot();
-    const allowedResult = await allowed.execute(
-      {
-        command: "upload",
-        args: { browserId: BROWSER_A, ref: "@e1", filePaths: ["ok.txt"] },
-      },
-      { cwd: aliasRoot },
-    );
-    expect(allowedResult).toMatchObject({
+    expect(result).toMatchObject({
       ok: true,
       result: { filePaths: [join(workspaceRoot, "ok.txt")] },
     });
+  });
+
+  test("upload accepts an absolute path inside the workspace", async () => {
+    const { workspaceRoot } = makeUploadFixture();
+    const browser = await uploadHarness();
+
+    const result = await browser.execute(uploadCommand([join(workspaceRoot, "ok.txt")]), {
+      cwd: workspaceRoot,
+    });
+
+    expect(result).toMatchObject({ ok: true });
+  });
+
+  test.each([
+    ["a symlinked directory leaving the workspace", "link/secret.txt"],
+    ["a symlinked file leaving the workspace", "secret-link.txt"],
+    ["a dangling symlink", "dangling.txt"],
+    ["a missing file", "missing.txt"],
+    ["a directory", "subdir"],
+    ["a hard link to another file", "hard.txt"],
+  ])("upload denies %s", async (_name, filePath) => {
+    const { workspaceRoot } = makeUploadFixture();
+    const browser = await uploadHarness();
+
+    const result = await browser.execute(uploadCommand([filePath]), { cwd: workspaceRoot });
+
+    expect(result).toMatchObject({ ok: false, error: { code: "browser_unsupported" } });
+    expect(setFileInputFiles(browser)).toEqual([]);
+  });
+
+  test("upload copies the file contents as they were when it was checked", async () => {
+    const { workspaceRoot } = makeUploadFixture();
+    const browser = await uploadHarness();
+    await browser.execute(uploadCommand(["ok.txt"]), { cwd: workspaceRoot });
+    const staged = setFileInputFiles(browser)[0]!;
+
+    // The page reads later; replacing the workspace file afterwards must not change what it sees.
+    rmSync(join(workspaceRoot, "ok.txt"));
+    symlinkSync(join(workspaceRoot, "..", "outside", "secret.txt"), join(workspaceRoot, "ok.txt"));
+
+    expect(readFileSync(staged, "utf8")).toBe("ok");
   });
 
   test("upload reports missing cwd before setting files on the file input", async () => {
@@ -2018,3 +2010,40 @@ describe("executeAutomationCommand", () => {
     ]);
   });
 });
+
+function makeUploadFixture(): { base: string; workspaceRoot: string } {
+  const base = realpathSync(mkdtempSync(join(tmpdir(), "paseo-upload-test-")));
+  const workspaceRoot = join(base, "project");
+  const outside = join(base, "outside");
+  mkdirSync(workspaceRoot);
+  mkdirSync(outside);
+  mkdirSync(join(workspaceRoot, "subdir"));
+  writeFileSync(join(outside, "secret.txt"), "secret");
+  writeFileSync(join(workspaceRoot, "ok.txt"), "ok");
+  symlinkSync(outside, join(workspaceRoot, "link"));
+  symlinkSync(join(outside, "secret.txt"), join(workspaceRoot, "secret-link.txt"));
+  symlinkSync(join(outside, "not-yet.txt"), join(workspaceRoot, "dangling.txt"));
+  writeFileSync(join(workspaceRoot, "other.txt"), "other");
+  linkSync(join(workspaceRoot, "other.txt"), join(workspaceRoot, "hard.txt"));
+  return { base, workspaceRoot };
+}
+
+async function uploadHarness(): Promise<BrowserAutomationHarness> {
+  const browser = new BrowserAutomationHarness();
+  browser.tab.snapshotNodes = [{ role: "textbox", tagName: "input", name: "Upload", ref: "@e1" }];
+  await browser.snapshot();
+  return browser;
+}
+
+function uploadCommand(filePaths: string[]) {
+  return {
+    command: "upload" as const,
+    args: { browserId: BROWSER_A, ref: "@e1", filePaths },
+  };
+}
+
+function setFileInputFiles(browser: BrowserAutomationHarness): string[] {
+  return browser.tab.debugCommands
+    .filter((entry) => entry.command === "DOM.setFileInputFiles")
+    .flatMap((entry) => (entry.params as { files: string[] }).files);
+}
