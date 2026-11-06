@@ -104,3 +104,10 @@ Enter back to the composer when no dictation is running.
 Shortcuts do not reach content inside sandboxed frames: the file pane's html and
 document previews, and any plugin surface that embeds a frame. A browser pane is not
 in that list — its guest preload runs in every frame and forwards the published policy.
+
+## Keys shared with text editing
+
+A binding on a key the platform already uses for editing, such as Cmd/Ctrl+Z for
+workspace archive undo, declares `editable: false` and registers its handler with
+`isActive` true only while it has work. An inactive handler leaves the key
+unhandled, so the pipeline skips `preventDefault` and the platform's own undo runs.
