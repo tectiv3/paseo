@@ -38,12 +38,18 @@ server and tool identity without approving native tools.
 
 A built-in provider that keeps state under `$HOME` is declared in
 `packages/server/src/sandbox/provider-sandbox-paths.ts`: its state directories, its default command
-and the directories that command's realpath lives in. The declaration calls the provider's own
-path resolver (for example `claudeConfigDir`, `resolveCodexHomeDir`) with the launcher's
-environment, so the sandbox and the provider cannot disagree about where state lives. It does not
-go in the protocol package's provider manifest, which clients share. A provider without a
-declaration fails on its first write under the Seatbelt sandbox until the user adds its directory
-to `write`; cursor, kimi, kiro and trae are in that state.
+and the directories that command's realpath lives in. Where the provider has its own path resolver
+(`claudeConfigDir`, `resolveCodexHomeDir`, `resolvePiAgentDir`, `openCodeConfigDirectory`,
+`resolveOmpDiagnosticPaths`) the declaration calls it, so the grant follows the provider. Other
+paths (Copilot, OpenCode's data, cache and state directories, Claude's `.claude.json` and install
+directory) are stated in the declaration and change with the provider by hand. Empty and relative
+environment overrides are dropped. The declaration does not go in the protocol package's provider
+manifest, which clients share.
+
+A provider without a declaration fails on its first write under the Seatbelt sandbox until the
+user adds its directory to `write`; cursor, kimi, kiro and trae are in that state. Binary install
+layouts the declaration does not name (npm prefixes, nvm, volta, mise) need the user's `read`
+entries too.
 
 ## Core adapter patterns
 

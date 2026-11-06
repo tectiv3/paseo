@@ -145,8 +145,9 @@ export function connectTerminalWorker(input: {
 }
 
 /**
- * Asks a worker what its environment said about its sandbox at spawn. A protocol-5 worker does
- * not know the request and never answers, so the caller treats a timeout as "off".
+ * Asks a worker what its environment said about its sandbox at spawn. Resolves null when the
+ * worker does not answer in time, closes, or reports an error, which the caller treats as "not
+ * shown to be sandboxed".
  */
 export function queryTerminalWorkerSandbox(
   connection: TerminalWorkerConnection,

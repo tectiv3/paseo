@@ -578,8 +578,12 @@ function toPiBuiltinMcpServers(
   return piServers;
 }
 
-export function resolvePiAgentDir(env: Record<string, string> | undefined): string {
-  const configured = env?.PI_CODING_AGENT_DIR?.trim() || process.env.PI_CODING_AGENT_DIR?.trim();
+// `fallbackEnv` is the environment Pi inherits when `env` leaves the variable unset.
+export function resolvePiAgentDir(
+  env: Record<string, string | undefined> | undefined,
+  fallbackEnv: Record<string, string | undefined> = process.env,
+): string {
+  const configured = env?.PI_CODING_AGENT_DIR?.trim() || fallbackEnv.PI_CODING_AGENT_DIR?.trim();
   if (!configured) {
     return join(homedir(), ".pi", "agent");
   }
