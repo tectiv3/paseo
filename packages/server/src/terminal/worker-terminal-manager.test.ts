@@ -69,6 +69,7 @@ import { SANDBOX_ENV, SANDBOX_HASH_ENV, type SandboxState } from "../sandbox/san
 import {
   NoTerminalWorkerAvailableError,
   TerminalWorkerIncompatibleError,
+  TerminalWorkerSandboxError,
 } from "./terminal-worker-pool.js";
 import { connectTerminalWorker } from "./terminal-worker-client.js";
 import { launchTerminalWorker, TerminalWorkerLaunchError } from "./terminal-worker-launch.js";
@@ -1767,6 +1768,70 @@ describe("sandbox adoption", () => {
 
       expect(manager.getTerminal(old.terminalId)).toBeUndefined();
       await expect.poll(() => isProcessAlive(old.workerPid), { timeout: 10000 }).toBe(false);
+    },
+  );
+
+  it.skipIf(isPlatform("win32"))(
+    "a sandboxed daemon closes a worker from a newer Paseo instead of leaving it running",
+    async () => {
+      const paseoHome = createTemporaryHome();
+      const newer = await launchDetachedWorkerWithSandbox(paseoHome, sandboxed, 7);
+
+      manager = await startRealWorkerManager({ paseoHome, sandbox: sandboxed });
+
+      expect(manager.getUnavailableError?.() ?? null).toBeNull();
+      await expect.poll(() => isProcessAlive(newer.workerPid), { timeout: 10000 }).toBe(false);
+    },
+  );
+
+  it.skipIf(isPlatform("win32"))(
+    "a daemon whose environment says seatbelt applies the policy without an injected state",
+    async () => {
+      const paseoHome = createTemporaryHome();
+      const outside = await launchDetachedWorkerWithSandbox(paseoHome, { mode: "off", hash: null });
+      const saved = process.env[SANDBOX_ENV];
+      process.env[SANDBOX_ENV] = "seatbelt";
+      try {
+        manager = await startRealWorkerManager({ paseoHome });
+      } finally {
+        if (saved === undefined) delete process.env[SANDBOX_ENV];
+        else process.env[SANDBOX_ENV] = saved;
+      }
+
+      await expect.poll(() => isProcessAlive(outside.workerPid), { timeout: 10000 }).toBe(false);
+    },
+  );
+
+  it.skipIf(isPlatform("win32"))(
+    "refuses terminals when an unsandboxed worker cannot be confirmed closed",
+    async () => {
+      const paseoHome = createTemporaryHome();
+      const outside = await launchDetachedWorkerWithSandbox(paseoHome, { mode: "off", hash: null });
+      // With the process table unreadable the cleanup signals nothing, so the worker survives.
+      const realPs = (process.env.PATH ?? "")
+        .split(delimiter)
+        .map((dir) => join(dir, "ps"))
+        .find((candidate) => existsSync(candidate));
+      if (!realPs) throw new Error("ps not found on PATH");
+      const shimDir = createTemporaryHome();
+      writeFileSync(
+        join(shimDir, "ps"),
+        `#!/bin/sh\nif [ "$1" = "-A" ]; then echo "process table unavailable" >&2; exit 1; fi\nexec ${realPs} "$@"\n`,
+        { mode: 0o755 },
+      );
+      const originalPath = process.env.PATH;
+      process.env.PATH = `${shimDir}${delimiter}${originalPath ?? ""}`;
+      try {
+        manager = await startRealWorkerManager({ paseoHome, sandbox: sandboxed });
+      } finally {
+        process.env.PATH = originalPath;
+      }
+
+      expect(manager.getUnavailableError?.()).toBeInstanceOf(TerminalWorkerSandboxError);
+      await expect(
+        manager.createTerminal({ workspaceId: "ws-sandbox", cwd: outside.cwd }),
+      ).rejects.toBeInstanceOf(TerminalWorkerSandboxError);
+      expect(isProcessAlive(outside.workerPid)).toBe(true);
     },
   );
 

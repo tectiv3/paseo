@@ -41,6 +41,7 @@ import {
   createTerminalWorkerPool,
   NoTerminalWorkerAvailableError,
   TerminalWorkerIncompatibleError,
+  TerminalWorkerSandboxError,
   type TerminalWorkerPoolMember,
 } from "./terminal-worker-pool.js";
 import { pruneTerminalWorkerRuntimes } from "./terminal-worker-runtime.js";
@@ -1032,22 +1033,13 @@ export async function startWorkerTerminalManager(
   const log = (message: string, fields?: Record<string, unknown>) => logger.info(fields, message);
   const live: LiveWorkerRecord[] = [];
   const toReap: string[] = [];
-  const readWorkerSandbox = async (record: TerminalWorkerRecord): Promise<SandboxState | null> => {
-    try {
-      const connection = await connectTerminalWorker({
-        socketPath: record.socketPath,
-        secret: record.secret,
-      });
-      try {
-        return await queryTerminalWorkerSandbox(connection);
-      } finally {
-        connection.disconnect();
-      }
-    } catch (error) {
-      logger.warn({ pid: record.pid, err: error }, "Cannot query terminal worker sandbox state");
-      return null;
-    }
-  };
+  const guard = createSandboxGuard({
+    sandbox: options.sandbox,
+    paseoHome: options.paseoHome,
+    inspector,
+    logger,
+    log,
+  });
   for (const file of await listTerminalWorkerRecords(options.paseoHome)) {
     if ("error" in file) {
       logger.warn({ recordPath: file.path, err: file.error }, "Unreadable terminal worker record");
@@ -1073,6 +1065,7 @@ export async function startWorkerTerminalManager(
         { recordPath: file.path, pid: record.pid, reason: worker.reason },
         "Cannot identify terminal worker; leaving its record",
       );
+      guard.noteUnidentified();
     } else {
       // Its programs lost their PTY with the worker and cannot be adopted.
       toReap.push(file.path);
@@ -1114,15 +1107,7 @@ export async function startWorkerTerminalManager(
     });
   }
 
-  await closeWorkersOutsideSandbox({
-    live,
-    sandbox: options.sandbox ?? readSandboxState(),
-    readWorkerSandbox,
-    paseoHome: options.paseoHome,
-    inspector,
-    logger,
-    log,
-  });
+  await guard.closeUnprovable(live);
 
   const closeAll = async () => {
     const result = await reapTerminalWorkers({ paseoHome: options.paseoHome, inspector, log });
@@ -1244,20 +1229,21 @@ export async function startWorkerTerminalManager(
     ...live.filter((entry) => entry.fit === "current"),
     ...live.filter((entry) => entry.fit === "previous"),
   ];
-  for (const entry of adoptable) {
-    let connection: TerminalWorkerConnection;
-    try {
-      connection = await connectTerminalWorker({
-        socketPath: entry.record.socketPath,
-        secret: entry.record.secret,
-      });
-    } catch (error) {
-      logger.warn(
-        { pid: entry.record.pid, err: error },
-        "Cannot reach terminal worker; leaving it running",
-      );
-      continue;
-    }
+  const verified = await guard.connectAll(adoptable);
+
+  if (guard.unconfirmed()) {
+    for (const { connection } of verified) connection.disconnect();
+    logger.error(SANDBOX_UNCONFIRMED_MESSAGE);
+    await prune();
+    return createTerminalWorkerPool({
+      current: null,
+      draining: [],
+      incompatible: new TerminalWorkerSandboxError(SANDBOX_UNCONFIRMED_MESSAGE),
+      closeAll,
+    });
+  }
+
+  for (const { entry, connection } of verified) {
     const member = await createMember(entry.record, connection);
     if (entry.fit === "current" && !current) {
       logger.info({ pid: entry.record.pid }, "Adopting running terminal worker");
@@ -1329,54 +1315,141 @@ export async function startWorkerTerminalManager(
   });
 }
 
-// A worker outside the sandbox that a sandboxed daemon adopted would be an escape: agents reach
-// terminals through `send_terminal_keys`. Anything that cannot prove it started inside the
-// sandbox is closed rather than drained, and removed from `live`. An unsandboxed daemon adopts
-// any worker.
-async function closeWorkersOutsideSandbox(input: {
-  live: LiveWorkerRecord[];
-  sandbox: SandboxState;
-  readWorkerSandbox: (record: TerminalWorkerRecord) => Promise<SandboxState | null>;
+const SANDBOX_UNCONFIRMED_MESSAGE =
+  "A terminal worker outside the sandbox could not be confirmed closed, so terminals are unavailable. Run `paseo daemon stop` and start again.";
+
+interface VerifiedWorker {
+  entry: LiveWorkerRecord;
+  connection: TerminalWorkerConnection;
+}
+
+interface SandboxGuard {
+  /** True once a worker that is not shown to be sandboxed could not be confirmed gone. */
+  unconfirmed(): boolean;
+  /** A worker that could not be identified may be outside the sandbox. */
+  noteUnidentified(): void;
+  closeUnprovable(live: LiveWorkerRecord[]): Promise<void>;
+  /** Connects to each worker in turn; those that fail verification are left out. */
+  connectAll(entries: LiveWorkerRecord[]): Promise<VerifiedWorker[]>;
+  closeOutside(entries: LiveWorkerRecord[], reason: string): Promise<void>;
+  connectVerified(entry: LiveWorkerRecord): Promise<TerminalWorkerConnection | null>;
+}
+
+// A worker outside the sandbox is reachable by agents through its record and socket, adopted or
+// not, so under the sandbox every worker that cannot be shown to be sandboxed must end up
+// confirmed gone. When that cannot be confirmed the service refuses terminals rather than
+// serving beside a worker it cannot account for. An unsandboxed daemon adopts any worker.
+function createSandboxGuard(input: {
+  sandbox: SandboxState | undefined;
   paseoHome: string;
   inspector: TerminalWorkerProcessInspector;
   logger: Logger;
   log: (message: string, fields?: Record<string, unknown>) => void;
-}): Promise<void> {
-  const { live, sandbox, logger } = input;
-  if (sandbox.mode !== "seatbelt") return;
-  const outside: LiveWorkerRecord[] = [];
-  for (const entry of live) {
-    if (entry.fit !== "current" && entry.fit !== "previous") continue;
-    const state = entry.fit === "current" ? await input.readWorkerSandbox(entry.record) : null;
+}): SandboxGuard {
+  const { logger } = input;
+  const sandbox = input.sandbox ?? readSandboxState();
+  const sandboxed = sandbox.mode === "seatbelt";
+  let unconfirmed = false;
+
+  const closeOutside = async (entries: LiveWorkerRecord[], reason: string) => {
+    if (entries.length === 0) return;
+    for (const entry of entries) {
+      logger.warn(
+        {
+          pid: entry.record.pid,
+          protocolVersion: entry.record.protocolVersion,
+          terminals: entry.record.terminals.length,
+        },
+        `Closing a terminal worker that is not shown to be sandboxed (${reason}); its terminals close`,
+      );
+    }
+    await reapTerminalWorkers({
+      paseoHome: input.paseoHome,
+      recordPaths: entries.map((entry) => entry.path),
+      inspector: input.inspector,
+      log: input.log,
+    }).catch((error: unknown) => {
+      unconfirmed = true;
+      logger.warn({ err: error }, "Closing an unsandboxed terminal worker was not confirmed");
+    });
+  };
+
+  // Connects to a worker and, under the sandbox, proves it started inside it. A worker that
+  // fails any check is not adopted; under the sandbox it is also closed.
+  const connectVerified = async (
+    entry: LiveWorkerRecord,
+  ): Promise<TerminalWorkerConnection | null> => {
+    let connection: TerminalWorkerConnection;
+    try {
+      connection = await connectTerminalWorker({
+        socketPath: entry.record.socketPath,
+        secret: entry.record.secret,
+      });
+    } catch (error) {
+      logger.warn(
+        { pid: entry.record.pid, err: error },
+        sandboxed
+          ? "Cannot reach terminal worker to verify its sandbox"
+          : "Cannot reach terminal worker; leaving it running",
+      );
+      if (sandboxed) await closeOutside([entry], "unreachable");
+      return null;
+    }
+    // The socket path comes from a record agents can edit: it must lead to the recorded process.
+    if (connection.workerPid !== entry.record.pid) {
+      logger.warn(
+        { recordPid: entry.record.pid, socketPid: connection.workerPid },
+        "Terminal worker socket answered with a different pid; not adopting it",
+      );
+      connection.disconnect();
+      if (sandboxed) await closeOutside([entry], "socket does not match record");
+      return null;
+    }
+    if (!sandboxed) return connection;
+    // Asked on the connection that is adopted, so what was checked is what gets used.
+    const state = await queryTerminalWorkerSandbox(connection);
     if (state?.mode !== "seatbelt") {
-      outside.push(entry);
-    } else if (state.hash !== sandbox.hash) {
+      connection.disconnect();
+      await closeOutside([entry], state ? "reports off" : "did not report");
+      return null;
+    }
+    if (state.hash !== sandbox.hash) {
       logger.warn(
         { pid: entry.record.pid, workerHash: state.hash, daemonHash: sandbox.hash },
         "Terminal worker runs under a different sandbox profile than this daemon",
       );
     }
-  }
-  if (outside.length === 0) return;
-  for (const entry of outside) {
-    logger.warn(
-      {
-        pid: entry.record.pid,
-        protocolVersion: entry.record.protocolVersion,
-        terminals: entry.record.terminals.length,
-      },
-      "Closing a terminal worker that is not sandboxed; its terminals close",
-    );
-  }
-  await reapTerminalWorkers({
-    paseoHome: input.paseoHome,
-    recordPaths: outside.map((entry) => entry.path),
-    inspector: input.inspector,
-    log: input.log,
-  }).catch((error: unknown) => {
-    logger.warn({ err: error }, "Closing an unsandboxed terminal worker was not confirmed");
-  });
-  for (const entry of outside) live.splice(live.indexOf(entry), 1);
+    return connection;
+  };
+
+  // A newer worker cannot be queried and a protocol-5 one does not know the request. Removes
+  // what it closes from `live`.
+  const closeUnprovable = async (live: LiveWorkerRecord[]) => {
+    if (!sandboxed) return;
+    const unprovable = live.filter((entry) => entry.fit === "newer" || entry.fit === "previous");
+    await closeOutside(unprovable, "protocol cannot report sandbox state");
+    for (const entry of unprovable) live.splice(live.indexOf(entry), 1);
+  };
+
+  const connectAll = async (entries: LiveWorkerRecord[]) => {
+    const verified: VerifiedWorker[] = [];
+    for (const entry of entries) {
+      const connection = await connectVerified(entry);
+      if (connection) verified.push({ entry, connection });
+    }
+    return verified;
+  };
+
+  return {
+    connectAll,
+    unconfirmed: () => unconfirmed,
+    noteUnidentified: () => {
+      if (sandboxed) unconfirmed = true;
+    },
+    closeUnprovable,
+    closeOutside,
+    connectVerified,
+  };
 }
 
 // Every worker that may still run in this home, one per record: a worker and its cleanup record
