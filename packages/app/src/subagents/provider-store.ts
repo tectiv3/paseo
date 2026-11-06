@@ -185,23 +185,34 @@ function settleTimeline(
 }
 
 /**
- * The update feed carries descriptors without the control facts only the list path knows, so an
- * omitted field means "unknown", not "cleared". An explicit value — including `capabilities: []`
- * — replaces what we already showed.
+ * The update feed and control replies carry only the control facts the daemon has stored; the list
+ * read adds capabilities it never writes back. An omitted field therefore means "unknown", not
+ * "cleared", and an explicit value — including `capabilities: []` — replaces what we showed. No
+ * wire field is nullable, so an omitted value always arrives as `undefined`: `??` and
+ * `!== undefined` read the same here, and an explicit `null` needs no branch.
+ *
+ * Two cases carry nothing: a row that is no longer running, whose buttons would act on a finished
+ * run, and a row whose `controlId` changed, whose stored capabilities describe a different run.
+ * Nothing on the wire clears `controlId`; only `replaceList` drops it.
+ *
+ * COMPAT(providerSubagentControls): added in v0.15.2, remove after 2027-05-15 once the daemon
+ * writes list-read capabilities back to its store. It already persists capabilities from control
+ * replies (`controlProviderSubagent` in agent-manager.ts) and carries them through provider upserts
+ * (`stickyField` in provider-subagents/store.ts); only the list read answers with capabilities it
+ * never stores.
  */
 function carryControlFields(
   incoming: ProviderSubagentDescriptorPayload,
   previous: ProviderSubagentDescriptorPayload | undefined,
 ): ProviderSubagentDescriptorPayload {
   if (!previous) return incoming;
-  const capabilities =
-    incoming.capabilities === undefined ? previous.capabilities : incoming.capabilities;
-  const controlId = incoming.controlId === undefined ? previous.controlId : incoming.controlId;
-  if (capabilities === incoming.capabilities && controlId === incoming.controlId) return incoming;
+  if (incoming.status !== "running") return incoming;
+  if (incoming.controlId !== undefined && incoming.controlId !== previous.controlId)
+    return incoming;
   return {
     ...incoming,
-    ...(capabilities === undefined ? {} : { capabilities }),
-    ...(controlId === undefined ? {} : { controlId }),
+    capabilities: incoming.capabilities ?? previous.capabilities,
+    controlId: incoming.controlId ?? previous.controlId,
   };
 }
 
@@ -341,11 +352,13 @@ export const useProviderSubagentStore = create<ProviderSubagentState>((set) => (
       // The provider may have removed the row while the request was in flight; a reply about a
       // row that no longer exists must not resurrect it.
       if (!current) return state;
-      return mergeDescriptor(state, serverId, {
-        ...current,
-        ...(input.status ? { status: input.status } : {}),
-        ...(input.capabilities ? { capabilities: input.capabilities } : {}),
-      });
+      const status = input.status ?? current.status;
+      // carryControlFields keeps an explicit capability list on a settled row, so the reply must
+      // not inherit the one stored before the action: a stop reply that omits capabilities has to
+      // clear them instead of leaving buttons that would act on a finished run.
+      const capabilities =
+        status === "running" ? (input.capabilities ?? current.capabilities) : input.capabilities;
+      return mergeDescriptor(state, serverId, { ...current, status, capabilities });
     });
   },
   replaceTimeline(serverId, payload) {

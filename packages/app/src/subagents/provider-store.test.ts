@@ -14,6 +14,25 @@ const SERVER_ID = "server-1";
 const PARENT_ID = "parent-1";
 const SUBAGENT_ID = "child-1";
 
+function descriptor(
+  overrides: Partial<ProviderSubagentDescriptorPayload> = {},
+): ProviderSubagentDescriptorPayload {
+  return {
+    id: SUBAGENT_ID,
+    parentAgentId: PARENT_ID,
+    provider: "pi",
+    title: "worker",
+    description: null,
+    status: "running",
+    createdAt: "2026-07-12T10:00:00.000Z",
+    updatedAt: "2026-07-12T10:00:00.000Z",
+    toolCallId: null,
+    controlId: "run-1",
+    capabilities: ["stop", "background"],
+    ...overrides,
+  };
+}
+
 afterEach(() => {
   useProviderSubagentStore.setState({
     descriptors: new Map(),
@@ -779,24 +798,6 @@ describe("projected child history", () => {
 });
 
 describe("resyncing after the update feed resubscribes", () => {
-  function child(
-    id: string,
-    parentAgentId: string,
-    status: ProviderSubagentDescriptorPayload["status"],
-  ): ProviderSubagentDescriptorPayload {
-    return {
-      id,
-      parentAgentId,
-      provider: "claude",
-      title: "Explore",
-      description: null,
-      status,
-      createdAt: "2026-10-07T10:00:00.000Z",
-      updatedAt: "2026-10-07T10:00:00.000Z",
-      toolCallId: id,
-    };
-  }
-
   function fakeDaemon(lists: Record<string, ProviderSubagentDescriptorPayload[]>) {
     const requested: string[] = [];
     return {
@@ -822,14 +823,14 @@ describe("resyncing after the update feed resubscribes", () => {
       .descriptors.get(providerSubagentKey(SERVER_ID, parentAgentId, subagentId))?.status;
 
   test("catches up on children that finished or started while updates were not delivered", async () => {
-    const daemon = fakeDaemon({ [PARENT_ID]: [child("child-1", PARENT_ID, "running")] });
+    const daemon = fakeDaemon({ [PARENT_ID]: [descriptor({ id: "child-1", status: "running" })] });
     await refreshProviderSubagents(daemon.client, SERVER_ID, PARENT_ID);
     expect(status(PARENT_ID, "child-1")).toBe("running");
 
     // The connection dropped: the daemon finished child-1 and ran child-2 without telling us.
     daemon.lists[PARENT_ID] = [
-      child("child-1", PARENT_ID, "completed"),
-      child("child-2", PARENT_ID, "completed"),
+      descriptor({ id: "child-1", status: "completed" }),
+      descriptor({ id: "child-2", status: "completed" }),
     ];
     await resyncProviderSubagents(daemon.client, SERVER_ID);
 
@@ -849,11 +850,11 @@ describe("resyncing after the update feed resubscribes", () => {
     ).rejects.toBeInstanceOf(DaemonConnectionError);
     useProviderSubagentStore.getState().applyUpdate(SERVER_ID, {
       kind: "upsert",
-      subagent: child("child-1", PARENT_ID, "running"),
+      subagent: descriptor({ id: "child-1", status: "running" }),
     });
 
     // The connection dropped again: the daemon finished child-1 without telling us.
-    daemon.lists[PARENT_ID] = [child("child-1", PARENT_ID, "completed")];
+    daemon.lists[PARENT_ID] = [descriptor({ id: "child-1", status: "completed" })];
     await resyncProviderSubagents(daemon.client, SERVER_ID);
 
     expect(status(PARENT_ID, "child-1")).toBe("completed");
@@ -871,26 +872,7 @@ describe("resyncing after the update feed resubscribes", () => {
   });
 });
 
-describe("control facts an upsert does not repeat", () => {
-  function row(
-    overrides: Partial<ProviderSubagentDescriptorPayload> = {},
-  ): ProviderSubagentDescriptorPayload {
-    return {
-      id: SUBAGENT_ID,
-      parentAgentId: PARENT_ID,
-      provider: "pi",
-      title: "worker",
-      description: null,
-      status: "running",
-      createdAt: "2026-07-12T10:00:00.000Z",
-      updatedAt: "2026-07-12T10:00:00.000Z",
-      toolCallId: null,
-      controlId: "run-1",
-      capabilities: ["stop", "background"],
-      ...overrides,
-    };
-  }
-
+describe("control facts a merge does not repeat", () => {
   function stored(): ProviderSubagentDescriptorPayload | undefined {
     return useProviderSubagentStore
       .getState()
@@ -907,14 +889,14 @@ describe("control facts an upsert does not repeat", () => {
     );
   }
 
-  test("keeps the previous capabilities and controlId when an upsert omits them", () => {
+  test("keeps the capabilities and controlId a running upsert omits", () => {
     const store = useProviderSubagentStore.getState();
-    store.replaceList(SERVER_ID, PARENT_ID, [row()]);
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
 
+    // The daemon's list read supplies capabilities it never stores, so its upserts omit them.
     store.applyUpdate(SERVER_ID, {
       kind: "upsert",
-      subagent: row({
-        status: "running",
+      subagent: descriptor({
         updatedAt: "2026-07-12T10:00:05.000Z",
         controlId: undefined,
         capabilities: undefined,
@@ -923,12 +905,16 @@ describe("control facts an upsert does not repeat", () => {
 
     expect(stored()?.controlId).toBe("run-1");
     expect(stored()?.capabilities).toEqual(["stop", "background"]);
+    expect(controls()).toEqual({ id: "run-1", actions: ["stop", "background"] });
+  });
 
-    // Per field: a new controlId without capabilities must not drop the capabilities.
+  test("drops the capabilities when the run identity changes", () => {
+    const store = useProviderSubagentStore.getState();
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
+
     store.applyUpdate(SERVER_ID, {
       kind: "upsert",
-      subagent: row({
-        status: "running",
+      subagent: descriptor({
         updatedAt: "2026-07-12T10:00:06.000Z",
         controlId: "run-2",
         capabilities: undefined,
@@ -936,18 +922,18 @@ describe("control facts an upsert does not repeat", () => {
     });
 
     expect(stored()?.controlId).toBe("run-2");
-    expect(stored()?.capabilities).toEqual(["stop", "background"]);
+    expect(stored()?.capabilities).toBeUndefined();
+    expect(controls()).toBeNull();
   });
 
-  test("keeps the controls available after a list load and a later settle event", () => {
+  test("drops the capabilities once the row is no longer running", () => {
     const store = useProviderSubagentStore.getState();
-    store.replaceList(SERVER_ID, PARENT_ID, [row()]);
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
     expect(controls()).toEqual({ id: "run-1", actions: ["stop", "background"] });
 
-    // The daemon persists no capabilities, so the settle upsert arrives without them.
     store.applyUpdate(SERVER_ID, {
       kind: "upsert",
-      subagent: row({
+      subagent: descriptor({
         status: "completed",
         updatedAt: "2026-07-12T10:00:09.000Z",
         controlId: undefined,
@@ -956,12 +942,59 @@ describe("control facts an upsert does not repeat", () => {
     });
 
     expect(stored()?.status).toBe("completed");
-    expect(controls()).toEqual({ id: "run-1", actions: ["stop", "background"] });
+    expect(controls()).toBeNull();
+  });
+
+  test("passes the first upsert of an unknown row straight through", () => {
+    useProviderSubagentStore.getState().applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: descriptor({
+        updatedAt: "2026-07-12T10:00:03.000Z",
+        controlId: "run-9",
+        capabilities: ["background"],
+      }),
+    });
+
+    expect(controls()).toEqual({ id: "run-9", actions: ["background"] });
+  });
+
+  test("replaces the capabilities with a new explicit list", () => {
+    const store = useProviderSubagentStore.getState();
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
+
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: descriptor({
+        updatedAt: "2026-07-12T10:00:07.000Z",
+        controlId: undefined,
+        capabilities: ["background"],
+      }),
+    });
+
+    expect(stored()?.controlId).toBe("run-1");
+    expect(controls()).toEqual({ id: "run-1", actions: ["background"] });
+  });
+
+  test("honours an explicit empty capability list on a running upsert", () => {
+    const store = useProviderSubagentStore.getState();
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
+
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: descriptor({
+        updatedAt: "2026-07-12T10:00:08.000Z",
+        controlId: undefined,
+        capabilities: [],
+      }),
+    });
+
+    expect(stored()?.capabilities).toEqual([]);
+    expect(controls()).toBeNull();
   });
 
   test("honours an explicit empty capability list from a control reply", () => {
     const store = useProviderSubagentStore.getState();
-    store.replaceList(SERVER_ID, PARENT_ID, [row()]);
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
 
     store.applyControlResult(SERVER_ID, {
       parentAgentId: PARENT_ID,
@@ -974,13 +1007,30 @@ describe("control facts an upsert does not repeat", () => {
     expect(controls()).toBeNull();
   });
 
+  test("drops the capabilities from a control reply that settles the row without them", () => {
+    const store = useProviderSubagentStore.getState();
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
+    expect(controls()).not.toBeNull();
+
+    // The daemon could not read the run back after the action, so the reply carries no
+    // capabilities and the row is settled: the stored buttons must not survive either.
+    store.applyControlResult(SERVER_ID, {
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+      status: "canceled",
+    });
+
+    expect(stored()?.status).toBe("canceled");
+    expect(controls()).toBeNull();
+  });
+
   test("replaceList still resets a row that no longer advertises capabilities", () => {
     const store = useProviderSubagentStore.getState();
-    store.replaceList(SERVER_ID, PARENT_ID, [row()]);
+    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
     expect(controls()).not.toBeNull();
 
     store.replaceList(SERVER_ID, PARENT_ID, [
-      row({
+      descriptor({
         status: "completed",
         updatedAt: "2026-07-12T10:00:09.000Z",
         controlId: undefined,
