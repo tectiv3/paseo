@@ -44,6 +44,8 @@ const Details = z
     runId: z.string().optional(),
     asyncId: z.string().optional(),
     asyncDir: z.string().trim().min(1).optional(),
+    /** The transcript a background child writes; it may not exist yet when the spawn answers. */
+    asyncSessionFile: z.string().trim().min(1).optional(),
     results: z.array(Row),
     completions: z.array(Completion).optional(),
   })
@@ -219,6 +221,14 @@ export const piSubagents: PiExtension = {
         asyncRuns.set(details.asyncDir, call.callId);
       }
     };
+    // A background spawn returns before the child has any result, so its transcript is the only
+    // source of live stats; the follower tolerates a file that is not there yet.
+    const followAsyncTranscript = (details: z.infer<typeof Details>, call: PiExtensionToolCall) => {
+      const file = details.asyncSessionFile;
+      if (!file || call.status === "failed" || readSessions.has(file)) return [];
+      readSessions.add(file);
+      return [{ id: call.callId, file }];
+    };
     const collectRows = (
       owner: string,
       rows: z.infer<typeof Row>[],
@@ -310,6 +320,7 @@ export const piSubagents: PiExtension = {
         rememberAsyncRun(details.data, call);
         return {
           detail,
+          childSessions: followAsyncTranscript(details.data, call),
           subagents: [
             {
               ...base,

@@ -172,6 +172,31 @@ describe("pi-subagents adapter", () => {
     expect(unaddressable?.[0]).not.toHaveProperty("controlId");
   });
 
+  test("follows the background child's transcript from the spawn answer", () => {
+    const host = createPiExtensionHost();
+    const spawn = (callId: string) =>
+      host.mapToolCall({
+        callId,
+        toolName: "subagent",
+        args: { agent: "scout", task: "Inspect", async: true },
+        status: "completed",
+        result: {
+          details: {
+            mode: "single",
+            asyncId: "run-1",
+            asyncDir: "/tmp/x.async",
+            asyncSessionFile: "/tmp/x.async/transcript.jsonl",
+            results: [],
+          },
+        },
+      });
+    expect(spawn("call-1")?.childSessions).toEqual([
+      { id: "call-1", file: "/tmp/x.async/transcript.jsonl" },
+    ]);
+    // The same transcript is never followed under a second row.
+    expect(spawn("call-2")?.childSessions ?? []).toEqual([]);
+  });
+
   test("settles an async run and reads its transcript from the completion notice on replay", async () => {
     const dir = await mkdtemp(join(tmpdir(), "paseo-pi-async-"));
     const file = join(dir, "child.jsonl");
