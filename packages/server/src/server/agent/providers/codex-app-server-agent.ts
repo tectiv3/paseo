@@ -1,4 +1,5 @@
 import { validateProviderOptions } from "../provider-options.js";
+import { resolveCodexHomeDir } from "./codex/home-dir.js";
 import {
   getAgentStreamEventTurnId,
   type AgentPermissionAction,
@@ -47,7 +48,6 @@ import type { ChildProcess, ChildProcessWithoutNullStreams } from "node:child_pr
 import { randomUUID } from "node:crypto";
 import { Dirent } from "node:fs";
 import fs from "node:fs/promises";
-import os from "node:os";
 import path from "node:path";
 import { isDeepStrictEqual } from "node:util";
 import { z } from "zod";
@@ -644,10 +644,6 @@ async function checkCodexLaunchAvailable(launch: ResolvedProviderLaunch) {
     command: "codex",
     resolvePath: findDefaultCodexBinary,
   });
-}
-
-export function resolveCodexHomeDir(env: NodeJS.ProcessEnv): string {
-  return env.CODEX_HOME ?? path.join(os.homedir(), ".codex");
 }
 
 function decodeEscapedChar(next: string): string {

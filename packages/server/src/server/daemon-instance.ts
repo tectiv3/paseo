@@ -11,6 +11,8 @@ import {
 } from "./pid-lock.js";
 import { daemonLaunchEnvironment } from "./config-environment.js";
 import { readPersistedConfig } from "./persisted-config.js";
+import { stripSandboxEnv } from "../sandbox/sandbox-config.js";
+import { SandboxConfigError } from "../sandbox/sandbox-config.js";
 import { reapTerminalWorkers } from "../terminal/terminal-worker-reaper.js";
 import treeKill from "tree-kill";
 const killTree = (pid: number, signal: string): Promise<void> =>
@@ -30,6 +32,18 @@ export { resolvePaseoHome } from "./paseo-home.js";
 export { ensurePrivateDirectory } from "./private-files.js";
 export { daemonLaunchEnvironment } from "./config-environment.js";
 export { readLocalCredentialForTarget } from "./local-credential.js";
+export {
+  describeSandboxStatus,
+  SANDBOX_RESTART_HINT,
+  type SandboxStatus,
+} from "../sandbox/sandbox-status.js";
+export {
+  disabledSandboxConfig,
+  readSandboxConfig,
+  sandboxConfigPath,
+  SandboxConfigError,
+  type SandboxConfig,
+} from "../sandbox/sandbox-config.js";
 export {
   TerminalCleanupNotConfirmedError,
   retryUnconfirmedTerminalCleanup,
@@ -246,6 +260,31 @@ async function closeLeftoverTerminals(
   await reapTerminalWorkers({ paseoHome: home, gracefulMs: options.forced ? 0 : undefined });
 }
 
+// The sandbox module is loaded only when sandbox.json asks for it. A failure is never turned
+// into an unsandboxed start.
+async function resolveSandboxLaunch(input: {
+  home: string;
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  sandbox?: { command: string; args: string[]; env: NodeJS.ProcessEnv } | null;
+}): Promise<{ command: string; args: string[]; env: NodeJS.ProcessEnv } | null> {
+  if (input.sandbox !== undefined) return input.sandbox;
+  try {
+    const { prepareSandboxLaunch } = await import("../sandbox/launch.js");
+    return await prepareSandboxLaunch({
+      paseoHome: input.home,
+      command: input.command,
+      args: input.args,
+      env: input.env,
+    });
+  } catch (error) {
+    if (error instanceof SandboxConfigError)
+      throw new DaemonInstanceError(error.code, error.message);
+    throw error;
+  }
+}
+
 export async function startDaemonInstance(input: {
   home: string;
   command: string;
@@ -256,12 +295,19 @@ export async function startDaemonInstance(input: {
   foreground?: boolean;
   timeoutMs?: number;
   signal?: AbortSignal;
+  /** Overrides what `sandbox.json` decides; tests only. null starts unsandboxed. */
+  sandbox?: { command: string; args: string[]; env: NodeJS.ProcessEnv } | null;
   onAcquired?: (instance: PidLockInfo) => void;
   onReady?: (instance: PidLockInfo & { listen: string }) => void;
 }): Promise<{ instance: PidLockInfo; spawned: boolean; exitCode?: number }> {
   input.signal?.throwIfAborted();
   const existing = await readDaemonInstance(input.home);
   if (existing) return { instance: existing, spawned: false };
+  const launch = (await resolveSandboxLaunch(input)) ?? {
+    command: input.command,
+    args: input.args,
+    env: stripSandboxEnv(input.env),
+  };
   const {
     foreground = false,
     timeoutMs = 600_000,
@@ -269,8 +315,8 @@ export async function startDaemonInstance(input: {
     onAcquired = () => {},
     onReady = () => {},
   } = input;
-  const child = spawn(input.command, input.args, {
-    env: daemonLaunchEnvironment(input),
+  const child = spawn(launch.command, launch.args, {
+    env: daemonLaunchEnvironment({ ...input, env: launch.env }),
     detached: !foreground,
     stdio: foreground ? "inherit" : "ignore",
     windowsHide: true,

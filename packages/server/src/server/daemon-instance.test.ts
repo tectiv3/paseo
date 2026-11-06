@@ -1,11 +1,11 @@
 import { spawn, type ChildProcess } from "node:child_process";
 import { existsSync } from "node:fs";
-import { mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
+import { mkdir, mkdtemp, readFile, rm, writeFile } from "node:fs/promises";
 import { tmpdir, uptime } from "node:os";
 import { join } from "node:path";
 import { afterEach, beforeEach, describe, expect, test, vi } from "vitest";
 
-import { readDaemonInstance, stopDaemonInstance } from "./daemon-instance.js";
+import { readDaemonInstance, startDaemonInstance, stopDaemonInstance } from "./daemon-instance.js";
 import { acquirePidLock, getPidLockInfo, isLocked, type PidLockInfo } from "./pid-lock.js";
 
 // A process cannot have started before the machine booted, so a lock stamped
@@ -131,5 +131,68 @@ describe.runIf(process.platform === "linux")("daemon instance identity on Linux"
 
     expect(await readDaemonInstance(paseoHome)).toBeNull();
     expect(await isLocked(paseoHome)).toMatchObject({ locked: false });
+  });
+});
+
+describe("startDaemonInstance sandbox hookup", () => {
+  let home: string;
+  beforeEach(async () => {
+    home = await mkdtemp(join(tmpdir(), "paseo-start-sandbox-"));
+  });
+  afterEach(async () => {
+    await rm(home, { recursive: true, force: true });
+  });
+
+  test("spawns the sandbox launch instead of the plain command", async () => {
+    const marker = join(home, "marker");
+    await expect(
+      startDaemonInstance({
+        home,
+        command: "/bin/sh",
+        args: ["-c", "exit 9"],
+        env: { PATH: process.env.PATH, PASEO_SANDBOX: "forged" },
+        mode: "managed",
+        timeoutMs: 5_000,
+        sandbox: {
+          command: "/bin/sh",
+          args: ["-c", `printf '%s' "$PASEO_SANDBOX" > ${marker}; exit 3`],
+          env: { PATH: process.env.PATH, PASEO_SANDBOX: "seatbelt" },
+        },
+      }),
+    ).rejects.toMatchObject({
+      code: "DAEMON_START_FAILED",
+      message: expect.stringContaining("exit 3"),
+    });
+    expect(await readFile(marker, "utf8")).toBe("seatbelt");
+  });
+
+  test("strips inherited sandbox claims when the sandbox is off", async () => {
+    const marker = join(home, "marker");
+    await expect(
+      startDaemonInstance({
+        home,
+        command: "/bin/sh",
+        args: ["-c", `printf '%s' "$PASEO_SANDBOX" > ${marker}; exit 3`],
+        env: { PATH: process.env.PATH, PASEO_SANDBOX: "seatbelt", XDG_CONFIG_HOME: home },
+        mode: "managed",
+        timeoutMs: 5_000,
+      }),
+    ).rejects.toMatchObject({ code: "DAEMON_START_FAILED" });
+    expect(await readFile(marker, "utf8")).toBe("");
+  });
+
+  test("does not start when sandbox.json cannot be parsed", async () => {
+    await mkdir(join(home, "paseo"), { recursive: true });
+    await writeFile(join(home, "paseo", "sandbox.json"), "{ nope");
+    await expect(
+      startDaemonInstance({
+        home,
+        command: "/bin/sh",
+        args: ["-c", "exit 0"],
+        env: { PATH: process.env.PATH, XDG_CONFIG_HOME: home },
+        mode: "managed",
+        timeoutMs: 5_000,
+      }),
+    ).rejects.toMatchObject({ code: "SANDBOX_CONFIG_INVALID" });
   });
 });

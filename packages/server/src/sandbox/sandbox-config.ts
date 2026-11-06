@@ -3,6 +3,7 @@ import { readFile } from "node:fs/promises";
 import { homedir } from "node:os";
 import { isAbsolute, join, resolve } from "node:path";
 import { z } from "zod";
+export { SANDBOX_ENV, SANDBOX_HASH_ENV } from "./sandbox-state.js";
 
 // Bump when the generated profile's shape changes, so running instances are told to restart.
 export const SANDBOX_PROFILE_FORMAT_VERSION = 1;
@@ -33,7 +34,11 @@ export type SandboxConfig = z.infer<typeof SandboxConfigSchema>;
 
 export class SandboxConfigError extends Error {
   constructor(
-    readonly code: "SANDBOX_CONFIG_INVALID" | "SANDBOX_CONFIG_UNSAFE",
+    readonly code:
+      | "SANDBOX_CONFIG_INVALID"
+      | "SANDBOX_CONFIG_UNSAFE"
+      | "SANDBOX_UNAVAILABLE"
+      | "SANDBOX_PROFILE_INVALID",
     message: string,
   ) {
     super(message);
@@ -106,4 +111,13 @@ export function sandboxConfigHash(config: SandboxConfig, home: string): string {
     deny: config.deny.map((entry) => expandHome(entry, home)).sort(),
   };
   return createHash("sha256").update(JSON.stringify(normalized)).digest("hex").slice(0, 16);
+}
+
+/** Inherited claims are never trusted: only the launcher sets them. */
+export function stripSandboxEnv(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+  const clean = { ...env };
+  for (const key of Object.keys(clean)) {
+    if (key.startsWith("PASEO_SANDBOX")) delete clean[key];
+  }
+  return clean;
 }

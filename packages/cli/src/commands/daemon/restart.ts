@@ -3,6 +3,8 @@ import {
   readDaemonInstance,
   isSameDaemonInstance,
   DaemonInstanceError,
+  describeSandboxStatus,
+  SANDBOX_RESTART_HINT,
   retryUnconfirmedTerminalCleanup,
   TerminalCleanupNotConfirmedError,
 } from "@getpaseo/server/daemon-control";
@@ -101,6 +103,7 @@ export async function runRestartCommand(options: CommandOptions, _command: Comma
         if (status.pid !== workerPid) {
           await checkSupervisor();
           await confirmTerminalsClosed(status);
+          const sandboxNote = await sandboxRestartNote(instance);
           return {
             type: "single" as const,
             data: {
@@ -110,12 +113,13 @@ export async function runRestartCommand(options: CommandOptions, _command: Comma
               previousWorkerPid: workerPid,
               workerPid: status.pid,
               acknowledged,
+              ...sandboxData(sandboxNote),
             },
             schema: {
               idField: "action" as const,
               columns: [],
               renderHuman: () =>
-                `Restarted worker ${workerPid} → ${status.pid} at ${describeDaemonTarget(target)}. Supervisor launch retained.`,
+                `Restarted worker ${workerPid} → ${status.pid} at ${describeDaemonTarget(target)}. Supervisor launch retained.${sandboxWarning(sandboxNote)}`,
             },
           };
         }
@@ -148,4 +152,19 @@ function isReconnectFailure(error: unknown): boolean {
       "DAEMON_NOT_READY",
     ].includes(String(error.code)),
   );
+}
+
+async function sandboxRestartNote(
+  instance: Awaited<ReturnType<typeof readDaemonInstance>>,
+): Promise<string | undefined> {
+  if (!instance) return undefined;
+  return (await describeSandboxStatus(instance)).restartRequired ? SANDBOX_RESTART_HINT : undefined;
+}
+
+function sandboxData(note: string | undefined): { sandboxNote?: string } {
+  return note ? { sandboxNote: note } : {};
+}
+
+function sandboxWarning(note: string | undefined): string {
+  return note ? `\nWarning: ${note}` : "";
 }

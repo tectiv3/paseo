@@ -6,6 +6,7 @@ import { join } from "node:path";
 import { uptime } from "node:os";
 import { getHostName } from "./host-name.js";
 import { z } from "zod";
+import { readSandboxState } from "../sandbox/sandbox-state.js";
 
 export const pidLockInfoSchema = z.object({
   pid: z.number().int().positive(),
@@ -17,6 +18,9 @@ export const pidLockInfoSchema = z.object({
   desktopManaged: z.boolean().optional(),
   heartbeat: z.literal(true).optional(),
   bootId: z.string().optional(),
+  // What the supervisor's environment claimed at start. Agents can write this file, so it is
+  // advisory: status and the restart warning use it, no policy does.
+  sandbox: z.object({ mode: z.enum(["seatbelt", "off"]), hash: z.string().nullable() }).optional(),
 });
 
 export interface PidLockInfo extends z.infer<typeof pidLockInfoSchema> {}
@@ -257,6 +261,7 @@ export async function acquirePidLock(
     listen,
     heartbeat: true,
     ...(bootId ? { bootId } : {}),
+    sandbox: readSandboxState(),
     ...(process.env.PASEO_DESKTOP_MANAGED === "1" ? { desktopManaged: true } : {}),
   };
 

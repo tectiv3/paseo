@@ -1,10 +1,10 @@
 import { homedir } from "node:os";
 import { isAbsolute, join } from "node:path";
 import { claudeConfigDir } from "../server/agent/providers/claude/project-dir.js";
-import { resolveCodexHomeDir } from "../server/agent/providers/codex-app-server-agent.js";
+import { resolveCodexHomeDir } from "../server/agent/providers/codex/home-dir.js";
 import { resolveOmpDiagnosticPaths } from "../server/agent/providers/omp/provider-config.js";
 import { openCodeConfigDirectory } from "../server/agent/providers/opencode/v2/bridge-provisioning.js";
-import { resolvePiAgentDir } from "../server/agent/providers/pi/agent.js";
+import { resolvePiAgentDir } from "../server/agent/providers/pi/agent-dir.js";
 
 // What a built-in provider needs under $HOME. Where a provider resolves its own state directory
 // (Claude, Codex, OpenCode config, Pi, OMP) the declaration calls that resolver, so the sandbox

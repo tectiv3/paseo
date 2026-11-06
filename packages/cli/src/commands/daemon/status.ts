@@ -5,6 +5,8 @@ import {
   daemonLogPath,
   isSameDaemonInstance,
   DaemonInstanceError,
+  describeSandboxStatus,
+  SANDBOX_RESTART_HINT,
 } from "@getpaseo/server/daemon-control";
 import { readPersistedConfig, resolveConfigFromPersisted } from "@getpaseo/server/configuration";
 import { connectToDaemon, buildDaemonConnectionCommandError } from "../../utils/client.js";
@@ -29,7 +31,18 @@ export async function runStatusCommand(options: CommandOptions, _command: Comman
     target.kind === "endpoint" || instance?.listen
       ? await probeDaemonStatus(target, instance, local)
       : { connectedDaemon: "not_probed" };
-  const data: Record<string, unknown> = { ...local, ...observed };
+  const sandbox = target.kind === "instance" ? await describeSandboxStatus(instance) : null;
+  const data: Record<string, unknown> = {
+    ...local,
+    ...observed,
+    ...(sandbox
+      ? {
+          sandbox: sandbox.running,
+          sandboxConfigured: sandbox.configured,
+          ...(sandbox.restartRequired ? { sandboxNote: SANDBOX_RESTART_HINT } : {}),
+        }
+      : {}),
+  };
   return {
     type: "single" as const,
     data,

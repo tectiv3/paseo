@@ -1,6 +1,10 @@
 import { addLocalDaemonOptions } from "../../utils/command-options.js";
 import { Command } from "commander";
-import { daemonLogPath } from "@getpaseo/server/daemon-control";
+import {
+  daemonLogPath,
+  describeSandboxStatus,
+  SANDBOX_RESTART_HINT,
+} from "@getpaseo/server/daemon-control";
 import { launchLocalDaemon, parseTimeoutMs, rejectRemovedLaunchFlags } from "./local-daemon.js";
 import { withOutput, type CommandOptions } from "../../output/index.js";
 
@@ -15,7 +19,10 @@ export async function runStart(options: CommandOptions, _command: Command) {
   if (options.daemonTarget.kind !== "instance") throw new Error("Start requires a local home");
   const home = options.daemonTarget.home;
   const result = await launchLocalDaemon({ home, timeoutMs: parseTimeoutMs(options.timeout) });
+  const sandbox = result.spawned ? null : await describeSandboxStatus(result.instance);
+  const sandboxNote = sandbox?.restartRequired ? SANDBOX_RESTART_HINT : undefined;
   const data = {
+    ...(sandboxNote ? { sandboxNote } : {}),
     action: result.spawned ? "started" : "already_running",
     home,
     pid: result.instance.pid,
@@ -29,7 +36,7 @@ export async function runStart(options: CommandOptions, _command: Command) {
       idField: "pid" as const,
       columns: [],
       renderHuman: () =>
-        `${result.spawned ? "Started" : "Already running"}: PID ${data.pid}${data.listen ? `, listening on ${data.listen}` : ", not ready"}\nLogs: ${data.logPath}`,
+        `${result.spawned ? "Started" : "Already running"}: PID ${data.pid}${data.listen ? `, listening on ${data.listen}` : ", not ready"}\nLogs: ${data.logPath}${sandboxNote ? `\nWarning: ${sandboxNote}` : ""}`,
     },
   };
 }
