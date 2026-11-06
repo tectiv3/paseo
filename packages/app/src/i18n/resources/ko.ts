@@ -2854,6 +2854,21 @@ export const ko: TranslationResources = {
           hint: "1시간 동안 활동이 없으면 메모리를 확보합니다.",
           info: "대화를 유지하면서 에이전트 프로세스를 중지합니다. 메시지를 보내면 다시 이어집니다.\n\n진행 중인 작업, 대기 중인 알림, 프로바이더 안전 검사가 있으면 정리하지 않습니다.",
         },
+        sandbox: {
+          title: "샌드박스",
+          info: "데몬과 데몬이 시작하는 모든 것은 macOS Seatbelt 샌드박스에서 실행됩니다. 홈 폴더 읽기와 모든 쓰기는 아래 폴더로 제한됩니다.\n\n정책은 에이전트가 쓸 수 없는 파일에 있으므로 Paseo 밖의 터미널에서만 변경할 수 있습니다.",
+          on: "켜짐 (Seatbelt, 프로필 {{hash}})",
+          off: "꺼짐",
+          restartRequired:
+            "sandbox.json이 실행 중인 샌드박스와 다릅니다. 적용하려면 데몬을 중지한 뒤 다시 시작하세요.",
+          configError: "sandbox.json을 읽을 수 없습니다: {{error}}",
+          write: "읽기 및 쓰기",
+          read: "읽기 전용",
+          deny: "거부됨",
+          none: "없음",
+          editHint:
+            "`paseo daemon sandbox edit`으로 {{file}}을(를) 편집한 다음 `paseo daemon stop`과 `paseo daemon start`를 실행하세요.",
+        },
       },
       workspaces: {
         unavailable: "워크스페이스를 관리하려면 이 호스트에 연결하세요",

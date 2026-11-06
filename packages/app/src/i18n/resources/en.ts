@@ -2971,6 +2971,21 @@ export const en = {
           hint: "Free up memory after an hour of inactivity.",
           info: "Stops the agent's process while keeping its conversation. Send a message to resume.\n\nActive work, pending notifications, and provider safety checks prevent cleanup.",
         },
+        sandbox: {
+          title: "Sandbox",
+          info: "The daemon and everything it starts run under a macOS Seatbelt sandbox. Reads under your home folder and all writes are limited to the folders below.\n\nThe policy lives in a file agents cannot write, so it can only be changed from a terminal outside Paseo.",
+          on: "On (Seatbelt, profile {{hash}})",
+          off: "Off",
+          restartRequired:
+            "sandbox.json differs from the running sandbox. Stop and start the daemon to apply it.",
+          configError: "Cannot read sandbox.json: {{error}}",
+          write: "Read and write",
+          read: "Read only",
+          deny: "Denied",
+          none: "None",
+          editHint:
+            "Edit {{file}} with `paseo daemon sandbox edit`, then run `paseo daemon stop` and `paseo daemon start`.",
+        },
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",

@@ -2877,6 +2877,21 @@ export const ar: TranslationResources = {
           hint: "تحرير الذاكرة بعد ساعة من الخمول.",
           info: "يوقف عملية الوكيل مع الاحتفاظ بمحادثته. أرسل رسالة لاستئنافها.\n\nيمنع العمل النشط والإشعارات المعلّقة وفحوصات أمان المزوّد عملية التنظيف.",
         },
+        sandbox: {
+          title: "وضع الحماية",
+          info: "يعمل البرنامج الخلفي وكل ما يشغّله داخل بيئة حماية Seatbelt في macOS. تقتصر القراءة داخل المجلد الرئيسي وجميع عمليات الكتابة على المجلدات أدناه.\n\nالسياسة موجودة في ملف لا يستطيع الوكلاء الكتابة فيه، لذا لا يمكن تغييرها إلا من طرفية خارج Paseo.",
+          on: "مفعّل (Seatbelt، الملف {{hash}})",
+          off: "متوقف",
+          restartRequired:
+            "يختلف sandbox.json عن بيئة الحماية الجارية. أوقف البرنامج الخلفي ثم شغّله لتطبيق التغيير.",
+          configError: "تعذّرت قراءة sandbox.json: {{error}}",
+          write: "قراءة وكتابة",
+          read: "قراءة فقط",
+          deny: "مرفوض",
+          none: "لا شيء",
+          editHint:
+            "عدّل {{file}} باستخدام `paseo daemon sandbox edit` ثم شغّل `paseo daemon stop` و`paseo daemon start`.",
+        },
       },
       workspaces: {
         unavailable: "Connect to this host to manage workspaces",
