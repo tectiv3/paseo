@@ -185,6 +185,27 @@ function settleTimeline(
 }
 
 /**
+ * The update feed carries descriptors without the control facts only the list path knows, so an
+ * omitted field means "unknown", not "cleared". An explicit value — including `capabilities: []`
+ * — replaces what we already showed.
+ */
+function carryControlFields(
+  incoming: ProviderSubagentDescriptorPayload,
+  previous: ProviderSubagentDescriptorPayload | undefined,
+): ProviderSubagentDescriptorPayload {
+  if (!previous) return incoming;
+  const capabilities =
+    incoming.capabilities === undefined ? previous.capabilities : incoming.capabilities;
+  const controlId = incoming.controlId === undefined ? previous.controlId : incoming.controlId;
+  if (capabilities === incoming.capabilities && controlId === incoming.controlId) return incoming;
+  return {
+    ...incoming,
+    ...(capabilities === undefined ? {} : { capabilities }),
+    ...(controlId === undefined ? {} : { controlId }),
+  };
+}
+
+/**
  * Store one descriptor and keep the child timeline in step with a status change. Both the update
  * feed and a control reply land here, so a row reaches the same state whichever arrives first.
  */
@@ -197,7 +218,7 @@ function mergeDescriptor(
   const descriptors = new Map(state.descriptors);
   const hiddenFromTrack = new Set(state.hiddenFromTrack);
   const previous = descriptors.get(key);
-  descriptors.set(key, subagent);
+  descriptors.set(key, carryControlFields(subagent, previous));
   if (subagent.status === "running") {
     hiddenFromTrack.delete(key);
   }

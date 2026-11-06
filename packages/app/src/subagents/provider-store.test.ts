@@ -8,6 +8,7 @@ import {
   resyncProviderSubagents,
   useProviderSubagentStore,
 } from "./provider-store";
+import { selectProviderSubagentsForParent } from "./select";
 
 const SERVER_ID = "server-1";
 const PARENT_ID = "parent-1";
@@ -867,5 +868,128 @@ describe("resyncing after the update feed resubscribes", () => {
     await resyncProviderSubagents(daemon.client, SERVER_ID);
 
     expect(daemon.requested).toEqual([PARENT_ID]);
+  });
+});
+
+describe("control facts an upsert does not repeat", () => {
+  function row(
+    overrides: Partial<ProviderSubagentDescriptorPayload> = {},
+  ): ProviderSubagentDescriptorPayload {
+    return {
+      id: SUBAGENT_ID,
+      parentAgentId: PARENT_ID,
+      provider: "pi",
+      title: "worker",
+      description: null,
+      status: "running",
+      createdAt: "2026-07-12T10:00:00.000Z",
+      updatedAt: "2026-07-12T10:00:00.000Z",
+      toolCallId: null,
+      controlId: "run-1",
+      capabilities: ["stop", "background"],
+      ...overrides,
+    };
+  }
+
+  function stored(): ProviderSubagentDescriptorPayload | undefined {
+    return useProviderSubagentStore
+      .getState()
+      .descriptors.get(providerSubagentKey(SERVER_ID, PARENT_ID, SUBAGENT_ID));
+  }
+
+  function controls() {
+    return (
+      selectProviderSubagentsForParent(
+        useProviderSubagentStore.getState(),
+        { serverId: SERVER_ID, parentAgentId: PARENT_ID },
+        true,
+      )[0]?.controls ?? null
+    );
+  }
+
+  test("keeps the previous capabilities and controlId when an upsert omits them", () => {
+    const store = useProviderSubagentStore.getState();
+    store.replaceList(SERVER_ID, PARENT_ID, [row()]);
+
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: row({
+        status: "running",
+        updatedAt: "2026-07-12T10:00:05.000Z",
+        controlId: undefined,
+        capabilities: undefined,
+      }),
+    });
+
+    expect(stored()?.controlId).toBe("run-1");
+    expect(stored()?.capabilities).toEqual(["stop", "background"]);
+
+    // Per field: a new controlId without capabilities must not drop the capabilities.
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: row({
+        status: "running",
+        updatedAt: "2026-07-12T10:00:06.000Z",
+        controlId: "run-2",
+        capabilities: undefined,
+      }),
+    });
+
+    expect(stored()?.controlId).toBe("run-2");
+    expect(stored()?.capabilities).toEqual(["stop", "background"]);
+  });
+
+  test("keeps the controls available after a list load and a later settle event", () => {
+    const store = useProviderSubagentStore.getState();
+    store.replaceList(SERVER_ID, PARENT_ID, [row()]);
+    expect(controls()).toEqual({ id: "run-1", actions: ["stop", "background"] });
+
+    // The daemon persists no capabilities, so the settle upsert arrives without them.
+    store.applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: row({
+        status: "completed",
+        updatedAt: "2026-07-12T10:00:09.000Z",
+        controlId: undefined,
+        capabilities: undefined,
+      }),
+    });
+
+    expect(stored()?.status).toBe("completed");
+    expect(controls()).toEqual({ id: "run-1", actions: ["stop", "background"] });
+  });
+
+  test("honours an explicit empty capability list from a control reply", () => {
+    const store = useProviderSubagentStore.getState();
+    store.replaceList(SERVER_ID, PARENT_ID, [row()]);
+
+    store.applyControlResult(SERVER_ID, {
+      parentAgentId: PARENT_ID,
+      subagentId: SUBAGENT_ID,
+      status: "canceled",
+      capabilities: [],
+    });
+
+    expect(stored()?.capabilities).toEqual([]);
+    expect(controls()).toBeNull();
+  });
+
+  test("replaceList still resets a row that no longer advertises capabilities", () => {
+    const store = useProviderSubagentStore.getState();
+    store.replaceList(SERVER_ID, PARENT_ID, [row()]);
+    expect(controls()).not.toBeNull();
+
+    store.replaceList(SERVER_ID, PARENT_ID, [
+      row({
+        status: "completed",
+        updatedAt: "2026-07-12T10:00:09.000Z",
+        controlId: undefined,
+        capabilities: undefined,
+      }),
+    ]);
+
+    expect(stored()?.controlId).toBeUndefined();
+    expect(stored()?.capabilities).toBeUndefined();
+    expect(controls()).toBeNull();
   });
 });
