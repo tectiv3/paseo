@@ -26,6 +26,8 @@ import {
   getCachedCheckoutShortstat,
   getCheckoutSnapshotFacts,
   getCurrentBranch,
+  getRootCommit,
+  RootCommitReadError,
   getCheckoutDiff,
   getCheckoutShortstat,
   getPullRequestStatus,
@@ -47,7 +49,12 @@ import {
   isDescendantPath,
   warmCheckoutShortstatInBackground,
 } from "./checkout-git.js";
-import { startGitCommandMetrics, stopGitCommandMetrics } from "./run-git-command.js";
+import {
+  runGitCommand,
+  startGitCommandMetrics,
+  stopGitCommandMetrics,
+  type RunGitCommand,
+} from "./run-git-command.js";
 import { createForgeResolver } from "../services/forge-resolver.js";
 import { GitHubCommandError, GitHubCliMissingError } from "../services/github-service.js";
 import type { CurrentPullRequestStatus, ForgeService } from "../services/forge-service.js";
@@ -4194,5 +4201,97 @@ describe("discardChanges", () => {
     } finally {
       rmSync(tempDir, { recursive: true, force: true });
     }
+  });
+});
+
+describe("getRootCommit", () => {
+  const identity = {
+    GIT_AUTHOR_NAME: "t",
+    GIT_AUTHOR_EMAIL: "t@example.com",
+    GIT_COMMITTER_NAME: "t",
+    GIT_COMMITTER_EMAIL: "t@example.com",
+  };
+  const git = (cwd: string, ...args: string[]) =>
+    execFileSync("git", args, {
+      cwd,
+      encoding: "utf8",
+      env: { ...process.env, ...identity },
+    }).trim();
+  const dirs: string[] = [];
+  const makeDir = () => {
+    const dir = realpathSync(mkdtempSync(join(tmpdir(), "root-commit-")));
+    dirs.push(dir);
+    return dir;
+  };
+  const makeRepo = () => {
+    const dir = makeDir();
+    git(dir, "init", "-b", "main");
+    writeFileSync(join(dir, "a.txt"), "a");
+    git(dir, "add", ".");
+    git(dir, "commit", "-m", "root");
+    return dir;
+  };
+  afterEach(() => {
+    for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+  });
+
+  it("returns the root commit and is identical in a clone", async () => {
+    const repo = makeRepo();
+    const root = git(repo, "rev-list", "--max-parents=0", "HEAD");
+    const clone = join(makeDir(), "clone");
+    git(repo, "clone", repo, clone);
+    expect(await getRootCommit(repo)).toBe(root);
+    expect(await getRootCommit(clone)).toBe(root);
+  });
+
+  it("keeps mainline's root after an unrelated history is merged in", async () => {
+    const repo = makeRepo();
+    const mainRoot = git(repo, "rev-parse", "HEAD");
+    git(repo, "checkout", "--orphan", "other");
+    git(repo, "rm", "-rf", "--cached", ".");
+    writeFileSync(join(repo, "b.txt"), "b");
+    git(repo, "add", "b.txt");
+    git(repo, "commit", "-m", "second root");
+    git(repo, "checkout", "-f", "main");
+    git(repo, "merge", "--no-ff", "--allow-unrelated-histories", "-m", "merge", "other");
+    expect(git(repo, "rev-list", "--max-parents=0", "HEAD").split("\n")).toHaveLength(2);
+
+    const preMerge = join(makeDir(), "pre-merge");
+    git(repo, "worktree", "add", "--detach", preMerge, mainRoot);
+    try {
+      expect(await getRootCommit(repo)).toBe(mainRoot);
+      expect(await getRootCommit(preMerge)).toBe(mainRoot);
+    } finally {
+      git(repo, "worktree", "remove", "--force", preMerge);
+    }
+  });
+
+  it("throws RootCommitReadError when git fails mid-read", async () => {
+    const repo = makeRepo();
+    const failingRevList: RunGitCommand = (args, options) =>
+      args[0] === "rev-list"
+        ? Promise.reject(new Error("simulated git failure"))
+        : runGitCommand(args, options);
+    await expect(getRootCommit(repo, { runGitCommand: failingRevList })).rejects.toBeInstanceOf(
+      RootCommitReadError,
+    );
+    expect(await getRootCommit(repo)).toBe(git(repo, "rev-parse", "HEAD"));
+  });
+
+  it("returns null for a shallow clone", async () => {
+    const repo = makeRepo();
+    writeFileSync(join(repo, "c.txt"), "c");
+    git(repo, "add", ".");
+    git(repo, "commit", "-m", "second");
+    const clone = join(makeDir(), "shallow");
+    git(repo, "clone", "--depth", "1", `file://${repo}`, clone);
+    expect(await getRootCommit(clone)).toBeNull();
+  });
+
+  it("returns null for a repo without commits and for a non-git directory", async () => {
+    const empty = makeDir();
+    git(empty, "init", "-b", "main");
+    expect(await getRootCommit(empty)).toBeNull();
+    expect(await getRootCommit(makeDir())).toBeNull();
   });
 });

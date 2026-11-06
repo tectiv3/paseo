@@ -1,0 +1,25 @@
+{
+  "planPath": "docs/superpowers/plans/2026-11-06-root-commit-project-key.md",
+  "tasks": [
+    { "id": 1, "subject": "Task 1: getRootCommit in checkout-git.ts", "status": "pending" },
+    {
+      "id": 2,
+      "subject": "Task 2: Root key in deriveProjectKey plus deriveProjectKeyForCheckout",
+      "status": "pending",
+      "blockedBy": [1]
+    },
+    {
+      "id": 3,
+      "subject": "Task 3: Use the helper at the live call sites",
+      "status": "pending",
+      "blockedBy": [2]
+    },
+    {
+      "id": 4,
+      "subject": "Task 4: Docs and real-data check",
+      "status": "pending",
+      "blockedBy": [3]
+    }
+  ],
+  "lastUpdated": "2026-11-06"
+}
