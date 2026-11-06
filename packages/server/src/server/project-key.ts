@@ -4,7 +4,7 @@ import type { ProjectCheckoutLitePayload } from "@getpaseo/protocol/messages";
 import { getRootCommit } from "../utils/checkout-git.js";
 import { getRealpathAwareRelativePath, normalizePathForIdentity } from "../utils/path.js";
 
-/** Persisted opaque key used to join the same remote across hosts. */
+/** Persisted opaque key used to join the same repository across hosts. */
 export function deriveProjectKey(input: {
   rootPath: string;
   remoteUrl: string | null;
