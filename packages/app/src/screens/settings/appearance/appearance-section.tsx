@@ -1,3 +1,4 @@
+import { Buffer } from "buffer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
@@ -40,6 +41,13 @@ import {
   type UserMessageBubbleOpacity,
 } from "@/styles/theme";
 import { isNative } from "@/constants/platform";
+import { useFilePicker } from "@/hooks/use-file-picker";
+import { resolveRasterImageMimeType } from "@/attachments/file-types";
+import {
+  clearChatBackground,
+  setChatBackground,
+  useChatBackground,
+} from "@/agent-stream/use-chat-background";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
 
@@ -299,6 +307,56 @@ function UserMessageBubbleRow({ value, onChange }: UserMessageBubbleRowProps) {
   );
 }
 
+function ChatBackgroundRow() {
+  const { t } = useTranslation();
+  const [error, setError] = useState<string | null>(null);
+  const background = useChatBackground();
+  const { pickFiles } = useFilePicker();
+
+  const choose = useCallback(async () => {
+    try {
+      const file = (await pickFiles())?.[0];
+      if (!file) return;
+      const bytes = await file.readBytes();
+      await setChatBackground({
+        mimeType:
+          resolveRasterImageMimeType({ mimeType: file.mimeType, path: file.fileName }) ?? "",
+        base64: Buffer.from(bytes).toString("base64"),
+        byteLength: bytes.byteLength,
+      });
+      setError(null);
+    } catch (caught) {
+      setError(caught instanceof Error ? caught.message : String(caught));
+    }
+  }, [pickFiles]);
+
+  const handleChoose = useCallback(() => {
+    void choose();
+  }, [choose]);
+  const handleClear = useCallback(() => {
+    void clearChatBackground();
+    setError(null);
+  }, []);
+
+  return (
+    <SettingsRow
+      label={t("settings.appearance.theme.chatBackground")}
+      hint={error ?? t("settings.appearance.theme.chatBackgroundHint")}
+    >
+      <View style={styles.chatBackgroundActions}>
+        <Button variant="secondary" size="sm" onPress={handleChoose}>
+          {t("settings.appearance.theme.chatBackgroundChoose")}
+        </Button>
+        {background ? (
+          <Button variant="ghost" size="sm" onPress={handleClear}>
+            {t("settings.appearance.theme.chatBackgroundRemove")}
+          </Button>
+        ) : null}
+      </View>
+    </SettingsRow>
+  );
+}
+
 // ---------------------------------------------------------------------------
 // Syntax highlight theme picker (commits immediately)
 // ---------------------------------------------------------------------------
@@ -525,6 +583,7 @@ export function AppearanceSection() {
             value={settings.userMessageBubbleOpacity}
             onChange={handleUserMessageBubbleOpacityChange}
           />
+          <ChatBackgroundRow />
         </SettingsCard>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.fonts.title")}>
@@ -606,6 +665,11 @@ export function AppearanceSection() {
 }
 
 const styles = StyleSheet.create((theme) => ({
+  chatBackgroundActions: {
+    flexDirection: "row",
+    alignItems: "center",
+    gap: theme.spacing[2],
+  },
   preview: {
     marginTop: theme.spacing[4],
   },

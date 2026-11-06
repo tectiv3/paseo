@@ -2568,6 +2568,11 @@ export const ja: TranslationResources = {
         messageBubbleSolid: "不透明",
         messageBubbleSubtle: "控えめ",
         messageBubbleGhost: "ごく薄い",
+        chatBackground: "チャットの背景",
+        chatBackgroundHint:
+          "このデバイスで会話の背後に表示する画像（PNG、JPEG、WebP、512 KB まで）",
+        chatBackgroundChoose: "画像を選択",
+        chatBackgroundRemove: "削除",
       },
       detailLevel: {
         title: "詳細レベル",

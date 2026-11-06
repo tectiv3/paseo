@@ -2559,6 +2559,10 @@ export const ko: TranslationResources = {
         messageBubbleSolid: "불투명",
         messageBubbleSubtle: "은은하게",
         messageBubbleGhost: "아주 옅게",
+        chatBackground: "채팅 배경",
+        chatBackgroundHint: "이 기기에서 대화 뒤에 표시할 이미지(PNG, JPEG, WebP, 최대 512KB)",
+        chatBackgroundChoose: "이미지 선택",
+        chatBackgroundRemove: "제거",
       },
       detailLevel: {
         title: "세부 수준",

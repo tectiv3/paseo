@@ -2602,6 +2602,11 @@ export const fr: TranslationResources = {
         messageBubbleSolid: "Opaque",
         messageBubbleSubtle: "Subtil",
         messageBubbleGhost: "Transparent",
+        chatBackground: "Arrière-plan du chat",
+        chatBackgroundHint:
+          "Image derrière la conversation sur cet appareil (PNG, JPEG ou WebP, 512 Ko max)",
+        chatBackgroundChoose: "Choisir une image",
+        chatBackgroundRemove: "Retirer",
       },
       detailLevel: {
         title: "Niveau de détail",

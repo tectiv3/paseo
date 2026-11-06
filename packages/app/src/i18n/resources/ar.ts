@@ -2581,6 +2581,11 @@ export const ar: TranslationResources = {
         messageBubbleSolid: "معتم",
         messageBubbleSubtle: "خفيف",
         messageBubbleGhost: "شفاف",
+        chatBackground: "خلفية المحادثة",
+        chatBackgroundHint:
+          "صورة خلف المحادثة على هذا الجهاز (PNG أو JPEG أو WebP، حتى 512 كيلوبايت)",
+        chatBackgroundChoose: "اختيار صورة",
+        chatBackgroundRemove: "إزالة",
       },
       detailLevel: {
         title: "مستوى التفاصيل",

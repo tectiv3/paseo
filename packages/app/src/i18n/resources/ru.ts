@@ -2589,6 +2589,11 @@ export const ru: TranslationResources = {
         messageBubbleSolid: "Плотный",
         messageBubbleSubtle: "Лёгкий",
         messageBubbleGhost: "Прозрачный",
+        chatBackground: "Фон чата",
+        chatBackgroundHint:
+          "Изображение за беседой на этом устройстве (PNG, JPEG или WebP, до 512 КБ)",
+        chatBackgroundChoose: "Выбрать изображение",
+        chatBackgroundRemove: "Убрать",
       },
       detailLevel: {
         title: "Уровень детализации",

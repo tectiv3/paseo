@@ -2518,6 +2518,10 @@ export const zhCN: TranslationResources = {
         messageBubbleSolid: "实心",
         messageBubbleSubtle: "浅淡",
         messageBubbleGhost: "透明",
+        chatBackground: "聊天背景",
+        chatBackgroundHint: "此设备上对话背后的图片（PNG、JPEG 或 WebP，最大 512 KB）",
+        chatBackgroundChoose: "选择图片",
+        chatBackgroundRemove: "移除",
       },
       detailLevel: {
         title: "详细程度",

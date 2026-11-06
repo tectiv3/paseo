@@ -1,96 +1,69 @@
-import { useEffect, useState } from "react";
-import type { AppearanceBackgroundImage } from "@getpaseo/protocol/messages";
-import { useHostRuntimeClient, useHostRuntimeIsConnected } from "@/runtime/host-runtime";
+import AsyncStorage from "@react-native-async-storage/async-storage";
+import { useSyncExternalStore } from "react";
 
 export interface ChatBackground {
   /** `data:` URI, the only source form RN `Image` takes on native, web, and Electron alike. */
   source: string;
-  revision: number;
 }
 
-interface CachedBackground {
-  revision: number;
-  background: ChatBackground | null;
+export const MAX_CHAT_BACKGROUND_BYTES = 512 * 1024;
+const ALLOWED_MIME_TYPES = new Set(["image/png", "image/jpeg", "image/webp"]);
+
+// Kept out of the app-settings blob: that blob is rewritten whole on every settings change, and the
+// image is up to 512 KB.
+const STORAGE_KEY = "@paseo:chat-background";
+
+let current: ChatBackground | null = null;
+let hydration: Promise<void> | null = null;
+const listeners = new Set<() => void>();
+
+function publish(next: ChatBackground | null): void {
+  current = next;
+  for (const listener of listeners) listener();
 }
 
-// The daemon's revision is the only thing that changes a stored background, so the built data URI
-// is remembered per host by revision: a reconnect that reports the same revision hands back the
-// same object, and the mounted `Image` keeps its source instead of decoding the bytes again.
-const cachedByServerId = new Map<string, CachedBackground>();
-
-function toChatBackground(input: {
-  serverId: string;
-  image: AppearanceBackgroundImage | null;
-  revision: number;
-}): ChatBackground | null {
-  const cached = cachedByServerId.get(input.serverId);
-  if (cached?.revision === input.revision) return cached.background;
-
-  const background = input.image
-    ? {
-        source: `data:${input.image.mimeType};base64,${input.image.data}`,
-        revision: input.revision,
-      }
-    : null;
-  cachedByServerId.set(input.serverId, { revision: input.revision, background });
-  return background;
+async function readStored(): Promise<void> {
+  try {
+    const source = await AsyncStorage.getItem(STORAGE_KEY);
+    // A set that landed while the read was in flight wins over the stored value.
+    if (source && current === null) publish({ source });
+  } catch {
+    // Storage failure reads as "no background".
+  }
 }
 
-interface BackgroundEntry {
-  serverId: string;
-  background: ChatBackground | null;
+function hydrate(): void {
+  hydration ??= readStored();
 }
 
-/**
- * Reads the host's chat background for the current connection. A failure of any kind reads as "no
- * background": appearance is never allowed to block or delay the timeline.
- */
-export function useChatBackground(serverId: string): ChatBackground | null {
-  const client = useHostRuntimeClient(serverId);
-  const isConnected = useHostRuntimeIsConnected(serverId);
-  const [entry, setEntry] = useState<BackgroundEntry | null>(null);
+function subscribe(listener: () => void): () => void {
+  hydrate();
+  listeners.add(listener);
+  return () => listeners.delete(listener);
+}
 
-  useEffect(() => {
-    if (!client || !isConnected) return;
+export function useChatBackground(): ChatBackground | null {
+  return useSyncExternalStore(
+    subscribe,
+    () => current,
+    () => null,
+  );
+}
 
-    let cancelled = false;
-    // A failed refetch keeps the image already on screen; only a host with nothing known yet
-    // settles on "no background".
-    const settleAsUnavailable = () => {
-      if (cancelled) return;
-      setEntry((current) =>
-        current?.serverId === serverId ? current : { serverId, background: null },
-      );
-    };
+export async function setChatBackground(input: {
+  mimeType: string;
+  base64: string;
+  byteLength: number;
+}): Promise<void> {
+  if (!ALLOWED_MIME_TYPES.has(input.mimeType)) throw new Error("Use a PNG, JPEG or WebP image");
+  if (input.byteLength > MAX_CHAT_BACKGROUND_BYTES)
+    throw new Error("Image must be 512 KB or smaller");
+  const source = `data:${input.mimeType};base64,${input.base64}`;
+  await AsyncStorage.setItem(STORAGE_KEY, source);
+  publish({ source });
+}
 
-    void (async () => {
-      try {
-        const payload = await client.getAppearanceBackground();
-        if (cancelled) return;
-        if (payload.error) {
-          settleAsUnavailable();
-          return;
-        }
-        setEntry({
-          serverId,
-          background: toChatBackground({
-            serverId,
-            image: payload.image,
-            revision: payload.revision,
-          }),
-        });
-      } catch {
-        settleAsUnavailable();
-      }
-    })();
-
-    return () => {
-      cancelled = true;
-    };
-    // `isConnected` going false and true again is the reconnect: the effect re-runs and asks for
-    // the background once for that connection.
-  }, [client, isConnected, serverId]);
-
-  // A host switch must not paint the previous host's image while the new fetch is in flight.
-  return entry?.serverId === serverId ? entry.background : null;
+export async function clearChatBackground(): Promise<void> {
+  await AsyncStorage.removeItem(STORAGE_KEY);
+  publish(null);
 }

@@ -12,7 +12,7 @@ Object.assign(globalThis, { IS_REACT_ACT_ENVIRONMENT: true });
 // 8x8 solid #ff0000. Flat and lossless, so the scrim's composite is arithmetic rather than a
 // guess about photo content.
 const RED_IMAGE = `data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAgAAAAICAIAAABLbSncAAAACXBIWXMAAAPoAAAD6AG1e1JrAAAAEklEQVR4nGP4z8CAFWEXHbQSACj/P8Fu7N9hAAAAAElFTkSuQmCC`;
-const BACKDROP: ChatBackground = { source: RED_IMAGE, revision: 1 };
+const BACKDROP: ChatBackground = { source: RED_IMAGE };
 
 const WIDTH = 200;
 const HEIGHT = 120;

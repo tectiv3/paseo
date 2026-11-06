@@ -2583,6 +2583,11 @@ export const ptBR: TranslationResources = {
         messageBubbleSolid: "Sólido",
         messageBubbleSubtle: "Sutil",
         messageBubbleGhost: "Transparente",
+        chatBackground: "Plano de fundo do chat",
+        chatBackgroundHint:
+          "Imagem atrás da conversa neste dispositivo (PNG, JPEG ou WebP, até 512 KB)",
+        chatBackgroundChoose: "Escolher imagem",
+        chatBackgroundRemove: "Remover",
       },
       detailLevel: {
         title: "Nível de detalhe",

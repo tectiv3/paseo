@@ -2672,6 +2672,11 @@ export const en = {
         messageBubbleSolid: "Solid",
         messageBubbleSubtle: "Subtle",
         messageBubbleGhost: "Ghost",
+        chatBackground: "Chat background",
+        chatBackgroundHint:
+          "Image behind the conversation on this device (PNG, JPEG or WebP, up to 512 KB)",
+        chatBackgroundChoose: "Choose image",
+        chatBackgroundRemove: "Remove",
       },
       detailLevel: {
         title: "Detail level",

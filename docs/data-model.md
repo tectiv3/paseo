@@ -45,9 +45,6 @@ Store APIs own persistence atomicity and should not make services coordinate raw
 ```
 $PASEO_HOME/
 ├── config.json                          # Daemon configuration
-├── appearance/
-│   ├── chat-background.bin              # Host-scoped chat background image bytes
-│   └── chat-background.json             # Its revision + MIME sidecar; mimeType null means cleared
 ├── server-id                            # Stable daemon identifier (plain text, "srv_<base64url>")
 ├── daemon-keypair.json                  # E2EE keypair for relay (mode 0600)
 ├── paseo.pid                            # Daemon PID lock file
