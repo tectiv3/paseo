@@ -26,6 +26,8 @@ import { toAgentPayload } from "./agent-projections.js";
 import { projectTimelineRows } from "./timeline-projection.js";
 import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { startAgentRun } from "./agent-prompt.js";
+import type { ProviderSubagentControlEntry } from "./provider-subagents/control.js";
+import type { ProviderSubagentDescriptor } from "./provider-subagents/store.js";
 import { StaleProviderSessionError } from "./stale-provider-session-error.js";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
 import type { StoredAgentRecord } from "./agent-storage.js";
@@ -4975,6 +4977,54 @@ test("reloadAgentSession terminalizes running provider children when preserving 
   expect(manager.listProviderSubagents(snapshot.id)).toEqual([
     expect.objectContaining({ id: "running-child", status: "canceled" }),
   ]);
+});
+
+test("a running provider child with a control id gets the provider's capabilities pushed after its first upsert", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-provider-child-capabilities-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let activeSession: ControllableProviderChildSession | null = null;
+  class ControllableProviderChildSession extends TestAgentSession {
+    controls: ProviderSubagentControlEntry[] = [];
+
+    async listProviderSubagentControls(): Promise<ProviderSubagentControlEntry[]> {
+      return this.controls;
+    }
+  }
+  class ProviderChildClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      activeSession = new ControllableProviderChildSession(config);
+      return activeSession;
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new ProviderChildClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000120",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const pushed: ProviderSubagentDescriptor[] = [];
+  manager.subscribe((event) => {
+    if (event.type === "provider_subagent" && event.event.type === "upsert") {
+      pushed.push(event.event.subagent);
+    }
+  });
+  activeSession!.controls = [{ id: "run-1", status: "running", capabilities: ["stop"] }];
+
+  activeSession!.pushEvent({
+    type: "provider_subagent",
+    provider: "codex",
+    event: { type: "upsert", id: "call-1", controlId: "run-1", status: "running" },
+  });
+
+  await vi.waitFor(() =>
+    expect(manager.listProviderSubagents(snapshot.id)).toEqual([
+      expect.objectContaining({ id: "call-1", capabilities: ["stop"] }),
+    ]),
+  );
+  expect(pushed.at(-1)).toEqual(expect.objectContaining({ id: "call-1", capabilities: ["stop"] }));
 });
 
 test("hydrateTimelineFromProvider restores and broadcasts provider children from session history", async () => {

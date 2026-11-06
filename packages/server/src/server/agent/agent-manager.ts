@@ -5561,6 +5561,47 @@ export class AgentManager {
   }
 
   private dispatch(event: AgentManagerEvent): void {
+    this.dispatchToSubscribers(event);
+    if (event.type === "provider_subagent" && event.event.type === "upsert") {
+      this.offerProviderSubagentCapabilities(event.event.subagent);
+    }
+  }
+
+  /**
+   * A provider reports a run's controls only when asked, so a row first seen through the update
+   * feed carries a control id and no capabilities, and clients draw no buttons until a list read
+   * they have no reason to make. Ask once when such a running row appears and push the answer as
+   * a follow-up upsert. A row the provider does not (yet) list stays unanswered rather than
+   * pinned to an empty list, which would be sticky.
+   */
+  private offerProviderSubagentCapabilities(subagent: ProviderSubagentDescriptor): void {
+    const { controlId, parentAgentId } = subagent;
+    if (subagent.status !== "running" || !controlId || subagent.capabilities !== null) return;
+    void (async () => {
+      try {
+        const entry = (await this.listProviderSubagentControls(parentAgentId)).find(
+          (row) => row.id === controlId,
+        );
+        const current = this.providerSubagents.get(parentAgentId, subagent.id);
+        if (!entry || current?.status !== "running" || current.controlId !== controlId) return;
+        this.dispatch({
+          type: "provider_subagent",
+          event: this.providerSubagents.apply(parentAgentId, subagent.provider, {
+            type: "upsert",
+            id: subagent.id,
+            capabilities: entry.capabilities,
+          }),
+        });
+      } catch (error) {
+        this.logger.debug(
+          { err: error, agentId: parentAgentId, subagentId: subagent.id },
+          "Provider subagent capability read failed",
+        );
+      }
+    })();
+  }
+
+  private dispatchToSubscribers(event: AgentManagerEvent): void {
     for (const subscriber of this.subscribers) {
       if (
         subscriber.agentId &&
