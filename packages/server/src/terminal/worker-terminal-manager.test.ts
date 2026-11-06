@@ -12,7 +12,7 @@ import type { SessionOutboundMessage } from "../server/messages.js";
 import { createConnection } from "node:net";
 import { attachFramedSocket } from "./terminal-worker-frames.js";
 import xterm from "@xterm/headless";
-import { afterEach, expect, it } from "vitest";
+import { afterEach, describe, expect, it } from "vitest";
 import { isPlatform } from "../test-utils/platform.js";
 import { EventEmitter } from "node:events";
 import {
@@ -65,6 +65,7 @@ import {
   type TerminalWorkerRecord,
 } from "./terminal-worker-record.js";
 import { TERMINAL_WORKER_PROTOCOL_OVERRIDE_ENV } from "./terminal-worker-protocol.js";
+import { SANDBOX_ENV, SANDBOX_HASH_ENV, type SandboxState } from "../sandbox/sandbox-state.js";
 import {
   NoTerminalWorkerAvailableError,
   TerminalWorkerIncompatibleError,
@@ -187,6 +188,7 @@ async function startRealWorkerManager(
     getTerminalActivityUrl?: () => string | null;
     requestTimeoutMs?: number;
     paseoHome?: string;
+    sandbox?: SandboxState;
   } = {},
 ): Promise<DaemonTerminalManager> {
   const { paseoHome = createTemporaryHome(), ...rest } = options;
@@ -1646,19 +1648,19 @@ it.each([1, 4])(
     expect(manager.getTerminal(old.terminalId)).toBeUndefined();
     const workers = await workerRecords(paseoHome);
     expect(workers).toHaveLength(1);
-    expect(workers[0]!.protocolVersion).toBe(5);
+    expect(workers[0]!.protocolVersion).toBe(6);
   },
 );
 
 it("leaves a worker from a newer Paseo running, reports it incompatible, and closes it on a kill stop", async () => {
   const paseoHome = createTemporaryHome();
-  const newer = await leaveWorkerWithTerminal(paseoHome, 6);
+  const newer = await leaveWorkerWithTerminal(paseoHome, 7);
 
   manager = await startRealWorkerManager({ paseoHome });
 
   const unavailable = manager.getUnavailableError?.();
   expect(unavailable).toBeInstanceOf(TerminalWorkerIncompatibleError);
-  expect(unavailable?.message).toContain("worker protocol 6");
+  expect(unavailable?.message).toContain("worker protocol 7");
   await expect(manager.getTerminals(newer.cwd)).rejects.toBeInstanceOf(
     TerminalWorkerIncompatibleError,
   );
@@ -1708,6 +1710,94 @@ async function launchDetachedWorkerWithTerminal(
   await worker.detach();
   return { terminalId: session.id, workerPid: launched.record.pid, cwd };
 }
+
+// Launches a worker whose environment claims `sandbox`, the way a sandboxed daemon tree would.
+async function launchDetachedWorkerWithSandbox(
+  paseoHome: string,
+  sandbox: SandboxState,
+  protocolVersion?: number,
+): Promise<{ terminalId: string; workerPid: number; cwd: string }> {
+  const saved = {
+    mode: process.env[SANDBOX_ENV],
+    hash: process.env[SANDBOX_HASH_ENV],
+  };
+  if (sandbox.mode === "seatbelt") {
+    process.env[SANDBOX_ENV] = "seatbelt";
+    process.env[SANDBOX_HASH_ENV] = sandbox.hash ?? "";
+  } else {
+    delete process.env[SANDBOX_ENV];
+    delete process.env[SANDBOX_HASH_ENV];
+  }
+  try {
+    return await launchDetachedWorkerWithTerminal(paseoHome, protocolVersion);
+  } finally {
+    for (const [name, value] of [
+      [SANDBOX_ENV, saved.mode],
+      [SANDBOX_HASH_ENV, saved.hash],
+    ] as const) {
+      if (value === undefined) delete process.env[name];
+      else process.env[name] = value;
+    }
+  }
+}
+
+describe("sandbox adoption", () => {
+  const sandboxed: SandboxState = { mode: "seatbelt", hash: "hash-a" };
+
+  it.skipIf(isPlatform("win32"))(
+    "a sandboxed daemon closes a worker that started outside the sandbox",
+    async () => {
+      const paseoHome = createTemporaryHome();
+      const outside = await launchDetachedWorkerWithSandbox(paseoHome, { mode: "off", hash: null });
+
+      manager = await startRealWorkerManager({ paseoHome, sandbox: sandboxed });
+
+      expect(manager.getTerminal(outside.terminalId)).toBeUndefined();
+      await expect.poll(() => isProcessAlive(outside.workerPid), { timeout: 10000 }).toBe(false);
+    },
+  );
+
+  it.skipIf(isPlatform("win32"))(
+    "a sandboxed daemon closes a protocol 5 worker instead of draining it",
+    async () => {
+      const paseoHome = createTemporaryHome();
+      const old = await launchDetachedWorkerWithSandbox(paseoHome, sandboxed, 5);
+
+      manager = await startRealWorkerManager({ paseoHome, sandbox: sandboxed });
+
+      expect(manager.getTerminal(old.terminalId)).toBeUndefined();
+      await expect.poll(() => isProcessAlive(old.workerPid), { timeout: 10000 }).toBe(false);
+    },
+  );
+
+  it.skipIf(isPlatform("win32"))("a sandboxed daemon adopts a sandboxed worker", async () => {
+    const paseoHome = createTemporaryHome();
+    const inside = await launchDetachedWorkerWithSandbox(paseoHome, sandboxed);
+
+    manager = await startRealWorkerManager({ paseoHome, sandbox: sandboxed });
+
+    expect(manager.getTerminal(inside.terminalId)).toBeDefined();
+    expect(isProcessAlive(inside.workerPid)).toBe(true);
+  });
+
+  it.skipIf(isPlatform("win32"))("an unsandboxed daemon adopts a sandboxed worker", async () => {
+    const paseoHome = createTemporaryHome();
+    const inside = await launchDetachedWorkerWithSandbox(paseoHome, sandboxed);
+
+    manager = await startRealWorkerManager({ paseoHome, sandbox: { mode: "off", hash: null } });
+
+    expect(manager.getTerminal(inside.terminalId)).toBeDefined();
+  });
+
+  it.skipIf(isPlatform("win32"))("an unsandboxed daemon adopts an unsandboxed worker", async () => {
+    const paseoHome = createTemporaryHome();
+    const outside = await launchDetachedWorkerWithSandbox(paseoHome, { mode: "off", hash: null });
+
+    manager = await startRealWorkerManager({ paseoHome, sandbox: { mode: "off", hash: null } });
+
+    expect(manager.getTerminal(outside.terminalId)).toBeDefined();
+  });
+});
 
 // Worker pids alive in a home, from every record, closing ones included.
 async function liveWorkerPids(paseoHome: string): Promise<number[]> {

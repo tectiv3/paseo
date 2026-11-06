@@ -1,3 +1,4 @@
+import type { SandboxState } from "../sandbox/sandbox-state.js";
 import type { TerminalExitInfo, ServerMessage, ClientMessage } from "./terminal.js";
 import type { TerminalReplayEvent, TerminalReplayOptions } from "./terminal-replay.js";
 export interface WorkerTerminalState {
@@ -43,7 +44,7 @@ export interface WorkerCreateTerminalOptions {
 // `shutdown`. A daemon drives a worker of its own version, drains one a version older (no new
 // terminals; it exits after its last terminal), shuts down anything older, and leaves a newer
 // worker running untouched. See docs/terminal-worker.md.
-export const TERMINAL_WORKER_PROTOCOL_VERSION = 5;
+export const TERMINAL_WORKER_PROTOCOL_VERSION = 6;
 
 // Test-only: the protocol version a worker reports, so tests can stand up older and newer
 // workers from one build.
@@ -141,6 +142,11 @@ export type TerminalWorkerRequest =
       requestId: string;
     }
   | {
+      // Protocol 6. What the worker's own environment said about its sandbox when it started.
+      type: "getSandboxState";
+      requestId: string;
+    }
+  | {
       // Kill every terminal (waiting for each program to exit) and exit.
       type: "shutdown";
       requestId: string;
@@ -204,6 +210,8 @@ export type TerminalWorkerEvent =
     };
 
 export type TerminalWorkerToParentMessage = TerminalWorkerResponse | TerminalWorkerEvent;
+
+export type TerminalWorkerSandboxResult = SandboxState;
 
 export type TerminalWorkerListResult = WorkerListedTerminal[];
 
