@@ -1,6 +1,6 @@
 # Seatbelt daemon sandbox — design
 
-Status: revised after two plan-critic passes. Scope chosen: core sandbox with minimal protection. Not implemented. macOS only.
+Status: revised after two plan-critic passes. Scope chosen: core sandbox with minimal protection. PRs 1-3 implemented on branch `seatbelt-sandbox-impl`; PR 4 is not. macOS only.
 
 ## Goal
 
@@ -97,7 +97,7 @@ While sandboxed, the launcher ignores `config.json` `log.file.path` and uses `$P
 
 ## Built-in allowlist
 
-Each provider manifest declares its state dirs, with env overrides from the launcher's environment, and its binary install dirs. The sandbox module collects them, so there is no second hardcoded list.
+Each built-in provider is declared in `packages/server/src/sandbox/provider-sandbox-paths.ts`: its state dirs, with env overrides from the launcher's environment, and its binary install dirs. The declaration calls the provider's own path resolver where one exists. It is not in the protocol package's provider manifest, which clients share. Cursor, kimi, kiro and trae are not declared yet.
 
 | Access                   | Paths                                                                                                                                                                                                                                                                                                                                                                                                                      |
 | ------------------------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
@@ -153,12 +153,12 @@ Paths:
 
 ## Terminal workers
 
-The terminal worker outlives the daemon and gets adopted (`docs/terminal-worker.md`). Agents reach terminals through the `send_terminal_keys` and `capture_terminal` MCP tools. So an unsandboxed worker adopted by a sandboxed daemon would be an escape.
+The terminal worker outlives the daemon and gets adopted (`docs/terminal-worker.md`). Agents reach terminals through the `send_terminal_keys` and `capture_terminal` MCP tools, and can read a worker's record and socket secret in `$PASEO_HOME`. So an unsandboxed worker is an escape whether or not the daemon adopts it.
 
-- Bump `TERMINAL_WORKER_PROTOCOL_VERSION` to 6. A new, non-frozen request reports the worker's sandbox state, `seatbelt` or `off`, read from its own environment at spawn.
-- A sandboxed daemon closes any live worker that reports `off` or speaks protocol ≤5, rather than draining it.
+- `TERMINAL_WORKER_PROTOCOL_VERSION` is 6. A new, non-frozen `getSandboxState` request reports the worker's sandbox state, `seatbelt` or `off`, read from its own environment at spawn. The sandboxed daemon asks on the connection it adopts and checks that `helloAck.pid` matches the record.
+- A sandboxed daemon closes every worker not shown to be sandboxed: `off`, protocol 5 or older, a newer Paseo, unreachable, or a pid mismatch. If it cannot confirm such a worker gone, or cannot identify a worker, it refuses terminal requests with `TerminalWorkerSandboxError`.
 - An unsandboxed daemon adopts any worker, as today.
-- Adoption depends only on sandboxed vs off. A hash difference between two sandboxed sides logs a warning.
+- A hash difference between two sandboxed sides logs a warning.
 - Docs: enabling the sandbox closes existing terminals.
 
 ## Daemon behavior when sandboxed
@@ -187,7 +187,7 @@ Read `PASEO_SANDBOX` once at bootstrap into a typed value passed to the provider
 
 ## Desktop fix: browser upload
 
-`resolveWorkspaceFilePaths` (`packages/desktop/src/features/browser-automation/service.ts:1457-1470`) checks containment by path text. It must realpath both the workspace root and the file, then reject a file that resolves outside the root. That closes symlink exfiltration of `~/.ssh/...` through the unsandboxed app, and the fix holds with or without the sandbox.
+`resolveWorkspaceFilePaths` (`packages/desktop/src/features/browser-automation/service.ts`) realpaths the workspace root and each file and rejects a file that resolves outside the root. Chromium reads an uploaded file when the page asks, so a checked path could be swapped for a symlink to `~/.ssh/...` afterwards. `upload-staging.ts` therefore opens the file with `O_NOFOLLOW`, requires a regular file with one link, re-resolves the path to confirm it still leads to the opened inode inside the root, and copies it to a private temp directory. The page receives the copy. The fix holds with or without the sandbox.
 
 ## Delivery
 
