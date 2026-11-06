@@ -40,8 +40,12 @@ interface FakeTheme {
   contentMaxWidth: number | undefined;
   colors: {
     foreground: string;
+    surface1: string;
+    surface2: string;
     surface3: string;
     userMessageSurface?: string;
+    markdownSurface1?: string;
+    markdownSurface2?: string;
     syntax: Record<string, string>;
   };
 }
@@ -63,7 +67,7 @@ function makeFakeTheme(surface3 = "#e4e4e7"): FakeTheme {
     },
     lineHeight: { diff: 22 },
     contentMaxWidth: 820,
-    colors: { foreground: "#fff", surface3, syntax: {} },
+    colors: { foreground: "#fff", surface1: "#18181b", surface2: "#27272a", surface3, syntax: {} },
   };
 }
 
@@ -223,6 +227,16 @@ describe("applyAppearance", () => {
       const authored = REGISTERED_THEMES[key as keyof typeof REGISTERED_THEMES];
       const patched = (updater as unknown as ThemeUpdater)(makeFakeTheme(authored.colors.surface3));
       expect(patched.colors.userMessageSurface).toBe(surfaceScrim(authored.colors.surface3, 0.35));
+    }
+  });
+
+  it("derives the Markdown surfaces from surface1 and surface2 at the same alpha", () => {
+    applyAppearance(makeInput({ userMessageBubbleAlpha: 0.35 }));
+
+    for (const [, updater] of updateTheme.mock.calls) {
+      const patched = (updater as unknown as ThemeUpdater)(makeFakeTheme());
+      expect(patched.colors.markdownSurface1).toBe(surfaceScrim("#18181b", 0.35));
+      expect(patched.colors.markdownSurface2).toBe(surfaceScrim("#27272a", 0.35));
     }
   });
 

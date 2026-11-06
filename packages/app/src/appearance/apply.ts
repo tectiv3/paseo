@@ -19,7 +19,7 @@ export interface AppearanceInput {
   contentFontSize: number; // already clamped
   codeFontSize: number; // already clamped
   contentMaxWidth: number | undefined; // already clamped, default resolved; undefined = no cap
-  userMessageBubbleAlpha: number; // resolved from `userMessageBubbleOpacity`
+  userMessageBubbleAlpha: number; // resolved from `userMessageBubbleOpacity`; also drives the Markdown surfaces
   syntaxTheme: SyntaxThemeId;
 }
 
@@ -83,9 +83,11 @@ export function applyAppearance(input: AppearanceInput): void {
         input.codeFontSize,
       );
       const lineHeight = { ...t.lineHeight, diff: diffLineHeight };
-      // `surface3` is never patched, so deriving the bubble fill from it every time keeps
+      // `surface1`..`surface3` are never patched, so deriving the translucent fills from it every time keeps
       // repeated applies stable — never compose the alpha onto an already-composed color.
       const userMessageSurface = surfaceScrim(t.colors.surface3, input.userMessageBubbleAlpha);
+      const markdownSurface1 = surfaceScrim(t.colors.surface1, input.userMessageBubbleAlpha);
+      const markdownSurface2 = surfaceScrim(t.colors.surface2, input.userMessageBubbleAlpha);
       if (t.colorScheme === "light") {
         return {
           ...t,
@@ -97,6 +99,8 @@ export function applyAppearance(input: AppearanceInput): void {
             ...t.colors,
             syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
             userMessageSurface,
+            markdownSurface1,
+            markdownSurface2,
           },
         };
       }
@@ -110,6 +114,8 @@ export function applyAppearance(input: AppearanceInput): void {
           ...t.colors,
           syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
           userMessageSurface,
+          markdownSurface1,
+          markdownSurface2,
         },
       };
     });

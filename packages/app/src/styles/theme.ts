@@ -231,9 +231,10 @@ const darkStatusDotColors = {
 const CHAT_BACKGROUND_SCRIM_ALPHA = 0.9;
 
 /**
- * The user's own message bubble is the one fill the reader controls, so its translucency is a
- * preference rather than a fixed token: `surface3` itself stays opaque for the shared fills
- * (segments, status pills, secondary buttons) and the bubble gets a derived color instead.
+ * The fills the reader controls are the user's message bubble and the Markdown blockquote, inline
+ * code and code block fills. Their translucency is a preference rather than a fixed token:
+ * `surface1`..`surface3` stay opaque for the shared fills (segments, status pills, secondary
+ * buttons, cards) and these surfaces get derived colors instead.
  */
 export const USER_MESSAGE_BUBBLE_OPACITY_LEVELS = ["solid", "subtle", "ghost"] as const;
 export type UserMessageBubbleOpacity = (typeof USER_MESSAGE_BUBBLE_OPACITY_LEVELS)[number];
@@ -311,6 +312,14 @@ export function buildLightSemanticColors(tint: LightThemeConfig) {
     chatBackgroundScrim: surfaceScrim(tint.surface0, CHAT_BACKGROUND_SCRIM_ALPHA),
     userMessageSurface: surfaceScrim(
       tint.surface3,
+      USER_MESSAGE_SURFACE_ALPHAS[DEFAULT_USER_MESSAGE_BUBBLE_OPACITY],
+    ),
+    markdownSurface1: surfaceScrim(
+      tint.surface1,
+      USER_MESSAGE_SURFACE_ALPHAS[DEFAULT_USER_MESSAGE_BUBBLE_OPACITY],
+    ),
+    markdownSurface2: surfaceScrim(
+      tint.surface2,
       USER_MESSAGE_SURFACE_ALPHAS[DEFAULT_USER_MESSAGE_BUBBLE_OPACITY],
     ),
     interactionHighlight: "rgba(0, 0, 0, 0.06)",
@@ -447,6 +456,14 @@ export function buildDarkSemanticColors(tint: DarkThemeConfig) {
     chatBackgroundScrim: surfaceScrim(tint.surface0, CHAT_BACKGROUND_SCRIM_ALPHA),
     userMessageSurface: surfaceScrim(
       tint.surface3,
+      USER_MESSAGE_SURFACE_ALPHAS[DEFAULT_USER_MESSAGE_BUBBLE_OPACITY],
+    ),
+    markdownSurface1: surfaceScrim(
+      tint.surface1,
+      USER_MESSAGE_SURFACE_ALPHAS[DEFAULT_USER_MESSAGE_BUBBLE_OPACITY],
+    ),
+    markdownSurface2: surfaceScrim(
+      tint.surface2,
       USER_MESSAGE_SURFACE_ALPHAS[DEFAULT_USER_MESSAGE_BUBBLE_OPACITY],
     ),
     interactionHighlight: "rgba(255, 255, 255, 0.08)",

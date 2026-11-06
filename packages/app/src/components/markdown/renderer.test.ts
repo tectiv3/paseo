@@ -667,7 +667,7 @@ describe("shared Markdown theme colours", () => {
     expect(style.table).toMatchObject({
       color: theme.colors.foreground,
       headerTextColor: theme.colors.foreground,
-      headerBackgroundColor: theme.colors.surface2,
+      headerBackgroundColor: theme.colors.markdownSurface2,
       rowEvenBackgroundColor: theme.colors.surface0,
       rowOddBackgroundColor: theme.colors.surface1,
       borderColor: theme.colors.border,
@@ -696,19 +696,28 @@ it.each([
     const { markdownStyle: style } = createMarkdownStyles(theme, { blockGap: 16 });
     expect(style.blockquote).toMatchObject({
       color: `${theme.colors.foreground}cc`,
-      backgroundColor: theme.colors.surface1,
+      backgroundColor: theme.colors.markdownSurface1,
       borderColor: theme.colors.surface2,
       admonitions: {
-        note: { color: theme.colors.accentBright, backgroundColor: theme.colors.surface2 },
-        tip: { color: theme.colors.statusSuccess, backgroundColor: theme.colors.surface2 },
-        important: { color: theme.colors.statusMerged, backgroundColor: theme.colors.surface2 },
-        warning: { color: theme.colors.statusWarning, backgroundColor: theme.colors.surface2 },
-        caution: { color: theme.colors.statusDanger, backgroundColor: theme.colors.surface2 },
+        note: { color: theme.colors.accentBright, backgroundColor: theme.colors.markdownSurface2 },
+        tip: { color: theme.colors.statusSuccess, backgroundColor: theme.colors.markdownSurface2 },
+        important: {
+          color: theme.colors.statusMerged,
+          backgroundColor: theme.colors.markdownSurface2,
+        },
+        warning: {
+          color: theme.colors.statusWarning,
+          backgroundColor: theme.colors.markdownSurface2,
+        },
+        caution: {
+          color: theme.colors.statusDanger,
+          backgroundColor: theme.colors.markdownSurface2,
+        },
       },
     });
     expect(style.code).toMatchObject({
       color: theme.colors.foreground,
-      backgroundColor: theme.colors.surface2,
+      backgroundColor: theme.colors.markdownSurface2,
       borderColor: "transparent",
     });
     expect(style.link?.color).toBe(theme.colors.accentBright);

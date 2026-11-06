@@ -30,6 +30,8 @@ const testTheme = {
     surfaceSidebar: lightTheme.colors.surfaceSidebar,
     chatBackgroundScrim: lightTheme.colors.chatBackgroundScrim,
     userMessageSurface: lightTheme.colors.userMessageSurface,
+    markdownSurface1: lightTheme.colors.markdownSurface1,
+    markdownSurface2: lightTheme.colors.markdownSurface2,
     border: "#e4e4e7",
     borderAccent: "#a1a1aa",
     palette: {
