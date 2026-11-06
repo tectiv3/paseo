@@ -2,7 +2,8 @@ import { execFileSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
-import { describe, expect, test } from "vitest";
+import { afterEach, describe, expect, test } from "vitest";
+import { runGitCommand, type RunGitCommand } from "../utils/run-git-command.js";
 import {
   deriveProjectGroupingDisplayName,
   deriveProjectKey,
@@ -50,6 +51,93 @@ describe("deriveProjectKeyForCheckout", () => {
     } finally {
       rmSync(tempRoot, { recursive: true, force: true });
     }
+  });
+
+  describe("without a readable root commit", () => {
+    const remoteUrl = "git@github.com:me/repo.git";
+    const dirs: string[] = [];
+    const makeDir = () => {
+      const dir = realpathSync(mkdtempSync(path.join(tmpdir(), "project-key-fallback-")));
+      dirs.push(dir);
+      return dir;
+    };
+    const makeRepo = () => {
+      const dir = makeDir();
+      git(dir, "init", "-b", "main");
+      writeFileSync(path.join(dir, "f"), "x");
+      git(dir, "add", ".");
+      git(dir, "commit", "-m", "root");
+      return dir;
+    };
+    const failingRevList: RunGitCommand = (args, options) =>
+      args[0] === "rev-list"
+        ? Promise.reject(new Error("simulated git failure"))
+        : runGitCommand(args, options);
+    afterEach(() => {
+      for (const dir of dirs.splice(0)) rmSync(dir, { recursive: true, force: true });
+    });
+
+    test("a commit-less repo keys by its remote", async () => {
+      const dir = makeDir();
+      git(dir, "init", "-b", "main");
+      expect(
+        await deriveProjectKeyForCheckout({
+          rootPath: dir,
+          checkout: { remoteUrl, worktreeRoot: dir, mainRepoRoot: null },
+          serverId: "srv",
+        }),
+      ).toBe("remote:github.com/me/repo");
+    });
+
+    test("a commit-less repo without a remote keys by host and path", async () => {
+      const dir = makeDir();
+      git(dir, "init", "-b", "main");
+      const key = await deriveProjectKeyForCheckout({
+        rootPath: dir,
+        checkout: { remoteUrl: null, worktreeRoot: dir, mainRepoRoot: null },
+        serverId: "srv",
+      });
+      expect(key).toBe(
+        deriveProjectKey({
+          rootPath: dir,
+          remoteUrl: null,
+          worktreeRoot: dir,
+          mainRepoRoot: null,
+          serverId: "srv",
+        }),
+      );
+      expect(key.startsWith("host:srv:")).toBe(true);
+    });
+
+    test("a shallow clone keys by its remote", async () => {
+      const repo = makeRepo();
+      writeFileSync(path.join(repo, "g"), "y");
+      git(repo, "add", ".");
+      git(repo, "commit", "-m", "second");
+      const clone = path.join(makeDir(), "shallow");
+      git(repo, "clone", "--depth", "1", `file://${repo}`, clone);
+      expect(
+        await deriveProjectKeyForCheckout({
+          rootPath: clone,
+          checkout: { remoteUrl, worktreeRoot: clone, mainRepoRoot: null },
+          serverId: "srv",
+        }),
+      ).toBe("remote:github.com/me/repo");
+    });
+
+    test("a failed read keeps the persisted key, else falls back to the remote", async () => {
+      const repo = makeRepo();
+      const input = {
+        rootPath: repo,
+        checkout: { remoteUrl, worktreeRoot: repo, mainRepoRoot: null },
+        serverId: "srv",
+        context: { runGitCommand: failingRevList },
+      };
+      expect(await deriveProjectKeyForCheckout({ ...input, persistedKey: "root:persisted" })).toBe(
+        "root:persisted",
+      );
+      expect(await deriveProjectKeyForCheckout(input)).toBe("remote:github.com/me/repo");
+    });
   });
 
   test("keeps the remote key for a directory that is not a repository", async () => {

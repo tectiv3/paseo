@@ -29,12 +29,17 @@ The `#subdir:<path>` suffix for projects rooted in a subdirectory of a repo stay
 
 ### Root commit selection
 
-- Read with `git rev-list --max-parents=0 HEAD`. With several roots (merged histories), take the
-  lexicographically smallest, so every clone picks the same one.
+- Read with `git rev-list --first-parent --max-parents=0 HEAD`. The first-parent chain is linear,
+  so it has one root, and merging an unrelated history into mainline later does not change it.
 - Shallow repos (`git rev-parse --is-shallow-repository`) skip it: the visible "root" is the graft
   boundary and differs per clone.
+- `getRootCommit` returns null only for definite outcomes: not a git repository, unborn HEAD, or a
+  shallow clone. Those fall through to the remote or host-local key. Any other git failure throws
+  `RootCommitReadError`, and `deriveProjectKeyForCheckout` then keeps the persisted key (or, for a
+  new project, the remote-derived key), so a transient failure never regroups a project.
 - The root commit never changes for a given repository, so cache it per git common dir in the
-  daemon process. This keeps large repos from paying the history walk on every reconciliation.
+  daemon process. Concurrent reads share one in-flight promise; null results and failures are not
+  cached. This keeps large repos from paying the history walk on every reconciliation.
 - Gather it with the other git facts in `checkout-git.ts` (around line 1870) as `rootCommit`, and pass
   it to every `deriveProjectKey` caller: `workspace-reconciliation-service.ts`,
   `workspace-provisioning-service.ts` (four call sites), the bootstrap paths, and the test fixture.
@@ -48,6 +53,9 @@ The `#subdir:<path>` suffix for projects rooted in a subdirectory of a repo stay
 - A fork or mirror with an unchanged root commit groups with its upstream. This is the intended
   meaning of "same project" and is far narrower than name matching.
 - A copied repo (`cp -r`) shares the root commit and groups with the original.
+- Hosts on different daemon versions do not group until both are upgraded: old daemons still emit
+  `remote:` keys.
+- Shallow clones stay on the `remote:` key and do not group with a full clone elsewhere.
 - A repo first inspected while HEAD is on an orphan branch (such as `gh-pages`) caches that branch's
   root until the daemon restarts. Rare; the cache is what keeps large repos from re-walking history.
 - The legacy first-materialization bootstrap (`workspace-registry-bootstrap-legacy.ts`, a tagged
@@ -58,8 +66,8 @@ The `#subdir:<path>` suffix for projects rooted in a subdirectory of a repo stay
 ## Tests
 
 - `project-key` tests: root key wins over remote; falls back to the remote key when shallow or
-  rootless; subdir suffix preserved; smallest root chosen.
-- `checkout-git` tests against a real temp repo: root commit read, multiple roots, shallow clone,
-  empty repo.
+  rootless; subdir suffix preserved; a failed read keeps the persisted key.
+- `checkout-git` tests against a real temp repo: root commit read, merged unrelated history
+  (same root regardless of HEAD), failed read throws, shallow clone, empty repo.
 - Run only the changed files; `npm run typecheck` and `npm run lint` after changes, rebuilding
   `build:server` first if declarations are stale.

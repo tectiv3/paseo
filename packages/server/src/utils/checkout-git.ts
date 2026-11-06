@@ -1405,24 +1405,57 @@ export async function getOriginRemoteUrl(
   }
 }
 
+/** Git failed while reading a root commit, so "no root commit" cannot be concluded. */
+export class RootCommitReadError extends Error {
+  constructor(
+    public readonly cwd: string,
+    options: { cause: unknown },
+  ) {
+    super(`Failed to read the root commit of ${cwd}`, options);
+    this.name = "RootCommitReadError";
+  }
+}
+
 // A root commit never changes for a repository, so cache by common dir to keep large repos from
-// re-walking history on every reconciliation. Only successes are cached.
-const rootCommitCache = new Map<string, string>();
+// re-walking history on every reconciliation. The in-flight promise is cached so concurrent reads
+// share one walk; null results and failures are evicted so only definite roots persist.
+const rootCommitCache = new Map<string, Promise<string | null>>();
 
 /**
- * The repo's smallest root commit, identical in every clone, mirror and bare copy. Null for
- * shallow clones (the visible "root" is a per-clone graft boundary), repos without commits, and
- * non-git directories.
+ * The root of HEAD's first-parent chain, identical in every clone, mirror and bare copy. The
+ * first-parent chain is linear, so there is one root, and merging an unrelated history into it
+ * later does not change it. Null for non-git directories, unborn HEADs and shallow clones (the
+ * visible "root" is a per-clone graft boundary). Throws RootCommitReadError when git fails after
+ * the repository is known to exist, so a transient failure never reads as "no root commit".
  */
 export async function getRootCommit(
   cwd: string,
   context?: CheckoutContext,
 ): Promise<string | null> {
+  const commonDir = await resolveGitCommonDir(cwd, context);
+  if (!commonDir) return null;
+
+  const cached = rootCommitCache.get(commonDir);
+  if (cached) return cached;
+
+  const pending = readRootCommit(cwd, context);
+  rootCommitCache.set(commonDir, pending);
+  pending.then(
+    (root) => (root === null ? rootCommitCache.delete(commonDir) : undefined),
+    () => rootCommitCache.delete(commonDir),
+  );
+  return pending;
+}
+
+async function readRootCommit(cwd: string, context?: CheckoutContext): Promise<string | null> {
+  const run = getRunGitCommand(context);
   try {
-    const run = getRunGitCommand(context);
-    const commonDir = await resolveGitCommonDir(cwd, context);
-    const cached = commonDir ? rootCommitCache.get(commonDir) : undefined;
-    if (cached) return cached;
+    const head = await run(["rev-parse", "--verify", "--quiet", "HEAD"], {
+      cwd,
+      envOverlay: READ_ONLY_GIT_ENV,
+      acceptExitCodes: [0, 1],
+    });
+    if (head.exitCode !== 0) return null;
 
     const shallow = await run(["rev-parse", "--is-shallow-repository"], {
       cwd,
@@ -1430,20 +1463,15 @@ export async function getRootCommit(
     });
     if (shallow.stdout.trim() === "true") return null;
 
-    const { stdout } = await run(["rev-list", "--max-parents=0", "HEAD"], {
+    const { stdout } = await run(["rev-list", "--first-parent", "--max-parents=0", "HEAD"], {
       cwd,
       envOverlay: READ_ONLY_GIT_ENV,
     });
-    const root =
-      stdout
-        .split("\n")
-        .map((line) => line.trim())
-        .filter((line) => line.length > 0)
-        .sort()[0] ?? null;
-    if (root && commonDir) rootCommitCache.set(commonDir, root);
+    const root = stdout.trim();
+    if (!root) throw new Error("rev-list returned no root commit");
     return root;
-  } catch {
-    return null;
+  } catch (error) {
+    throw new RootCommitReadError(cwd, { cause: error });
   }
 }
 

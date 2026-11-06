@@ -1,7 +1,7 @@
 import { resolve, win32 } from "node:path";
 import { isGitHubHost, parseGitRemoteLocation } from "@getpaseo/protocol/git-remote";
 import type { ProjectCheckoutLitePayload } from "@getpaseo/protocol/messages";
-import { getRootCommit } from "../utils/checkout-git.js";
+import { type CheckoutContext, getRootCommit, RootCommitReadError } from "../utils/checkout-git.js";
 import { getRealpathAwareRelativePath, normalizePathForIdentity } from "../utils/path.js";
 
 /** Persisted opaque key used to join the same repository across hosts. */
@@ -39,20 +39,34 @@ export function deriveProjectKey(input: {
   return input.serverId ? `host:${input.serverId}:${localPath}` : localPath;
 }
 
-/** The single entry point for live key derivation: reads the root commit, then derives. */
+/**
+ * The single entry point for live key derivation: reads the root commit, then derives. When git
+ * fails mid-read, keeps the persisted key so a transient failure does not regroup the project.
+ */
 export async function deriveProjectKeyForCheckout(input: {
   rootPath: string;
   checkout: Pick<ProjectCheckoutLitePayload, "remoteUrl" | "worktreeRoot" | "mainRepoRoot">;
   serverId?: string;
+  persistedKey?: string | null;
+  context?: CheckoutContext;
 }): Promise<string> {
-  return deriveProjectKey({
-    rootPath: input.rootPath,
-    remoteUrl: input.checkout.remoteUrl,
-    worktreeRoot: input.checkout.worktreeRoot,
-    mainRepoRoot: input.checkout.mainRepoRoot,
-    rootCommit: await getRootCommit(input.rootPath),
-    serverId: input.serverId,
-  });
+  const derive = (rootCommit: string | null) =>
+    deriveProjectKey({
+      rootPath: input.rootPath,
+      remoteUrl: input.checkout.remoteUrl,
+      worktreeRoot: input.checkout.worktreeRoot,
+      mainRepoRoot: input.checkout.mainRepoRoot,
+      rootCommit,
+      serverId: input.serverId,
+    });
+  let rootCommit: string | null;
+  try {
+    rootCommit = await getRootCommit(input.rootPath, input.context);
+  } catch (error) {
+    if (!(error instanceof RootCommitReadError)) throw error;
+    return input.persistedKey ?? derive(null);
+  }
+  return derive(rootCommit);
 }
 
 export function deriveProjectGroupingDisplayName(input: {

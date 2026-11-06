@@ -150,13 +150,14 @@ function initGitRepoInDir(dir: string): void {
   execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore" });
 }
 
-function createTempGitRepo(prefix: string): string {
+function createTempGitRepo(prefix: string, options: { withCommit?: boolean } = {}): string {
   const raw = mkdtempSync(path.join(tmpdir(), prefix));
   const dir = realpathSync(raw);
   execFileSync("git", ["init", "-b", "main"], { cwd: dir, stdio: "ignore" });
   execFileSync("git", ["config", "user.email", "test@test.com"], { cwd: dir, stdio: "ignore" });
   execFileSync("git", ["config", "user.name", "Test"], { cwd: dir, stdio: "ignore" });
   execFileSync("git", ["config", "commit.gpgsign", "false"], { cwd: dir, stdio: "ignore" });
+  if (options.withCommit === false) return dir;
   writeFileSync(path.join(dir, "README.md"), "# Test\n");
   execFileSync("git", ["add", "."], { cwd: dir, stdio: "ignore" });
   execFileSync("git", ["commit", "-m", "init"], { cwd: dir, stdio: "ignore" });
@@ -1224,7 +1225,7 @@ describe("WorkspaceReconciliationService", () => {
   });
 
   test("keeps legacy duplicate projects and workspace membership intact", async () => {
-    const repoDir = createTempGitRepo("reconcile-duplicate-project-");
+    const repoDir = createTempGitRepo("reconcile-duplicate-project-", { withCommit: false });
     tempDirs.push(repoDir);
     const canonicalWorktreeDir = path.join(repoDir, ".paseo", "worktrees", "focused-bat");
     const duplicateWorktreeDir = path.join(repoDir, ".paseo", "worktrees", "gigantic-blowfish");
@@ -1319,7 +1320,7 @@ describe("WorkspaceReconciliationService", () => {
       rootPath: repoDir,
       displayName: "blank-dot-page/editor",
       customName: null,
-      projectKey: rootCommitProjectKey(repoDir),
+      projectKey: "remote:github.com/blank-dot-page/editor",
       archivedAt: null,
     });
     expect(projects.get(repoDir)).toMatchObject({
@@ -1327,7 +1328,7 @@ describe("WorkspaceReconciliationService", () => {
       rootPath: repoDir,
       displayName: "editor",
       customName: "Editor",
-      projectKey: rootCommitProjectKey(repoDir),
+      projectKey: "remote:github.com/blank-dot-page/editor",
       archivedAt: null,
     });
     expect(workspaces.get("focused-bat")).toMatchObject({
@@ -1341,7 +1342,7 @@ describe("WorkspaceReconciliationService", () => {
   });
 
   test("backfills a missing project key while keeping the project display name stable", async () => {
-    const dir = createTempGitRepo("reconcile-remote-");
+    const dir = createTempGitRepo("reconcile-remote-", { withCommit: false });
     tempDirs.push(dir);
 
     const { projects, workspaces, projectRegistry, workspaceRegistry } = createTestRegistries();
@@ -1393,14 +1394,14 @@ describe("WorkspaceReconciliationService", () => {
     const result = await service.runOnce();
 
     expect(result.changesApplied.find((c) => c.kind === "project_updated")).toMatchObject({
-      fields: { projectKey: rootCommitProjectKey(dir) },
+      fields: { projectKey: "remote:github.com/new-owner/new-repo" },
     });
     expect(projects.get("p1")!.displayName).toBe("old-owner/old-repo");
-    expect(projects.get("p1")!.projectKey).toBe(rootCommitProjectKey(dir));
+    expect(projects.get("p1")!.projectKey).toBe("remote:github.com/new-owner/new-repo");
   });
 
   test("refreshes an empty project's persisted key when its Git remote changes", async () => {
-    const dir = createTempGitRepo("reconcile-empty-remote-change-");
+    const dir = createTempGitRepo("reconcile-empty-remote-change-", { withCommit: false });
     tempDirs.push(dir);
     const { projects, projectRegistry, workspaceRegistry } = createTestRegistries();
 
@@ -1436,14 +1437,14 @@ describe("WorkspaceReconciliationService", () => {
     expect(result.changesApplied).toEqual([
       expect.objectContaining({
         kind: "project_updated",
-        fields: { projectKey: rootCommitProjectKey(dir) },
+        fields: { projectKey: "remote:github.com/new-owner/new-repo" },
       }),
     ]);
-    expect(projects.get("p1")?.projectKey).toBe(rootCommitProjectKey(dir));
+    expect(projects.get("p1")?.projectKey).toBe("remote:github.com/new-owner/new-repo");
   });
 
   test("refreshes a persisted project key when a Git remote disappears", async () => {
-    const dir = createTempGitRepo("reconcile-removed-remote-");
+    const dir = createTempGitRepo("reconcile-removed-remote-", { withCommit: false });
     tempDirs.push(dir);
     const { projects, workspaces, projectRegistry, workspaceRegistry } = createTestRegistries();
 
@@ -1488,6 +1489,49 @@ describe("WorkspaceReconciliationService", () => {
 
     await service.runOnce();
 
+    expect(projects.get("p1")?.projectKey).toBe(canonicalLocalProjectKey(dir));
+  });
+
+  test("migrates a persisted remote key to the root-commit key", async () => {
+    const dir = createTempGitRepo("reconcile-root-commit-migration-");
+    tempDirs.push(dir);
+    const { projects, projectRegistry, workspaceRegistry } = createTestRegistries();
+
+    projects.set(
+      "p1",
+      createPersistedProjectRecord({
+        projectId: "p1",
+        projectKey: "remote:github.com/acme/repo",
+        rootPath: dir,
+        kind: "git",
+        displayName: "acme/repo",
+        createdAt: timestamp,
+        updatedAt: timestamp,
+      }),
+    );
+
+    const service = new WorkspaceReconciliationService({
+      projectRegistry,
+      workspaceRegistry,
+      logger: createTestLogger(),
+      workspaceGitService: createWorkspaceGitServiceStub({
+        [dir]: {
+          projectKind: "git",
+          projectDisplayName: "acme/repo",
+          workspaceDisplayName: "main",
+          gitRemote: "git@github.com:acme/repo.git",
+        },
+      }),
+    });
+
+    const result = await service.runOnce();
+
+    expect(result.changesApplied).toEqual([
+      expect.objectContaining({
+        kind: "project_updated",
+        fields: { projectKey: rootCommitProjectKey(dir) },
+      }),
+    ]);
     expect(projects.get("p1")?.projectKey).toBe(rootCommitProjectKey(dir));
   });
 

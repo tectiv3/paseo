@@ -435,6 +435,7 @@ export function createWorkspaceProvisioningService(deps: {
         rootPath: project.rootPath,
         checkout: projectCheckout,
         serverId,
+        persistedKey: project.projectKey,
       });
       if (project.archivedAt || project.kind !== kind || project.projectKey !== projectKey) {
         await projectRegistry.upsert({
@@ -483,6 +484,7 @@ export function createWorkspaceProvisioningService(deps: {
       rootPath: project.rootPath,
       checkout: projectCheckout,
       serverId,
+      persistedKey: project.projectKey,
     });
     if (project.kind === kind && project.projectKey === projectKey) return project;
     const refreshed = {

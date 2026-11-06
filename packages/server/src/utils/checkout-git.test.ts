@@ -27,6 +27,7 @@ import {
   getCheckoutSnapshotFacts,
   getCurrentBranch,
   getRootCommit,
+  RootCommitReadError,
   getCheckoutDiff,
   getCheckoutShortstat,
   getPullRequestStatus,
@@ -48,7 +49,12 @@ import {
   isDescendantPath,
   warmCheckoutShortstatInBackground,
 } from "./checkout-git.js";
-import { startGitCommandMetrics, stopGitCommandMetrics } from "./run-git-command.js";
+import {
+  runGitCommand,
+  startGitCommandMetrics,
+  stopGitCommandMetrics,
+  type RunGitCommand,
+} from "./run-git-command.js";
 import { createForgeResolver } from "../services/forge-resolver.js";
 import { GitHubCommandError, GitHubCliMissingError } from "../services/github-service.js";
 import type { CurrentPullRequestStatus, ForgeService } from "../services/forge-service.js";
@@ -4238,17 +4244,38 @@ describe("getRootCommit", () => {
     expect(await getRootCommit(clone)).toBe(root);
   });
 
-  it("returns the smallest root when history has several", async () => {
+  it("keeps mainline's root after an unrelated history is merged in", async () => {
     const repo = makeRepo();
+    const mainRoot = git(repo, "rev-parse", "HEAD");
     git(repo, "checkout", "--orphan", "other");
+    git(repo, "rm", "-rf", "--cached", ".");
     writeFileSync(join(repo, "b.txt"), "b");
     git(repo, "add", "b.txt");
     git(repo, "commit", "-m", "second root");
-    git(repo, "checkout", "main");
+    git(repo, "checkout", "-f", "main");
     git(repo, "merge", "--no-ff", "--allow-unrelated-histories", "-m", "merge", "other");
-    const roots = git(repo, "rev-list", "--max-parents=0", "HEAD").split("\n").sort();
-    expect(roots).toHaveLength(2);
-    expect(await getRootCommit(repo)).toBe(roots[0]);
+    expect(git(repo, "rev-list", "--max-parents=0", "HEAD").split("\n")).toHaveLength(2);
+
+    const preMerge = join(makeDir(), "pre-merge");
+    git(repo, "worktree", "add", "--detach", preMerge, mainRoot);
+    try {
+      expect(await getRootCommit(repo)).toBe(mainRoot);
+      expect(await getRootCommit(preMerge)).toBe(mainRoot);
+    } finally {
+      git(repo, "worktree", "remove", "--force", preMerge);
+    }
+  });
+
+  it("throws RootCommitReadError when git fails mid-read", async () => {
+    const repo = makeRepo();
+    const failingRevList: RunGitCommand = (args, options) =>
+      args[0] === "rev-list"
+        ? Promise.reject(new Error("simulated git failure"))
+        : runGitCommand(args, options);
+    await expect(getRootCommit(repo, { runGitCommand: failingRevList })).rejects.toBeInstanceOf(
+      RootCommitReadError,
+    );
+    expect(await getRootCommit(repo)).toBe(git(repo, "rev-parse", "HEAD"));
   });
 
   it("returns null for a shallow clone", async () => {

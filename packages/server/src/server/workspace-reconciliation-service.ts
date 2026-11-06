@@ -404,6 +404,7 @@ export class WorkspaceReconciliationService {
       rootPath: project.rootPath,
       checkout: currentGit,
       serverId: this.serverId,
+      persistedKey: project.projectKey,
     });
 
     if (project.kind !== mappedKind) {
