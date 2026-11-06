@@ -24,7 +24,7 @@ function fixture(config: unknown | null) {
   return {
     home: root,
     paseoHome: join(root, ".paseo"),
-    command: "/usr/bin/node",
+    command: process.execPath,
     args: ["daemon.js"],
     env: { PATH: "/usr/bin:/bin", XDG_CONFIG_HOME: join(root, ".config") } as NodeJS.ProcessEnv,
   };
@@ -100,12 +100,13 @@ describe("prepareSandboxLaunch", () => {
       expect(launch).not.toBeNull();
       expect(launch!.command).toBe("/usr/bin/sandbox-exec");
       expect(launch!.args.slice(0, 1)).toEqual(["-p"]);
-      expect(launch!.args.slice(2)).toEqual(["/usr/bin/node", "daemon.js"]);
+      expect(launch!.args.slice(2)).toEqual([process.execPath, "daemon.js"]);
       expect(launch!.args[1]).toContain("(deny file-write*)");
       expect(launch!.env.PASEO_SANDBOX).toBe("seatbelt");
       expect(launch!.env.PASEO_SANDBOX_HASH).toBe(launch!.hash);
       expect(launch!.env.PASEO_SANDBOX_HASH).not.toBe("forged");
       expect(launch!.env.PASEO_SANDBOX_X).toBeUndefined();
+      expect(launch!.env.PASEO_PS_HELPER).toMatch(/native\/paseo-ps$/);
     },
   );
 

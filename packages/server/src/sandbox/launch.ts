@@ -1,7 +1,8 @@
 import { execFile } from "node:child_process";
-import { access, constants, realpath } from "node:fs/promises";
+import { access, constants, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
   readSandboxConfig,
@@ -10,6 +11,7 @@ import {
   stripSandboxEnv,
 } from "./sandbox-config.js";
 import { SANDBOX_ENV, SANDBOX_HASH_ENV } from "./sandbox-state.js";
+import { PS_HELPER_ENV } from "./process-table-command.js";
 
 const execFileAsync = promisify(execFile);
 
@@ -46,6 +48,56 @@ async function findOnPath(command: string, pathValue: string | undefined): Promi
     }
   }
   return null;
+}
+
+async function exists(path: string): Promise<boolean> {
+  return stat(path).then(
+    () => true,
+    () => false,
+  );
+}
+
+// The server package: its `native/` helpers sit beside `src/` and `dist/`.
+async function serverPackageRoot(): Promise<string> {
+  for (
+    let dir = dirname(fileURLToPath(import.meta.url));
+    dir !== dirname(dir);
+    dir = dirname(dir)
+  ) {
+    if (await exists(join(dir, "native"))) return dir;
+  }
+  throw new SandboxConfigError(
+    "SANDBOX_UNAVAILABLE",
+    "Cannot locate the @getpaseo/server package root.",
+  );
+}
+
+/**
+ * The stand-in for the setuid /bin/ps. Required: without it no terminal can start inside the
+ * sandbox, and a daemon that quietly lacks terminals is worse than one that refuses to start.
+ */
+async function resolvePsHelper(root: string): Promise<string> {
+  const helper = join(root, "native", "paseo-ps");
+  if (!(await exists(helper))) {
+    throw new SandboxConfigError(
+      "SANDBOX_UNAVAILABLE",
+      `${helper} is missing. Build it with: npm run build:server`,
+    );
+  }
+  return realpath(helper);
+}
+
+// Everything the daemon reads to start: its runtime, its code and its dependencies. Every
+// ancestor's node_modules is included because a workspace hoists them to the repository root.
+async function launcherReadPaths(command: string, root: string, helper: string): Promise<string[]> {
+  const reads = [helper, root];
+  const commandPath = isAbsolute(command) ? command : await findOnPath(command, process.env.PATH);
+  if (commandPath) reads.push(await realpath(commandPath).catch(() => commandPath));
+  for (let dir = root; dir !== dirname(dir); dir = dirname(dir)) {
+    const modules = join(dir, "node_modules");
+    if (await exists(modules)) reads.push(await realpath(modules));
+  }
+  return reads;
 }
 
 /**
@@ -106,7 +158,10 @@ export async function prepareSandboxLaunch(
       });
     }
   }
+  const packageRoot = await serverPackageRoot();
+  const psHelper = await resolvePsHelper(packageRoot);
   const built = await profileModule.buildSeatbeltProfile({
+    launcherReads: await launcherReadPaths(input.command, packageRoot, psHelper),
     config,
     home,
     paseoHome: input.paseoHome,
@@ -138,6 +193,7 @@ export async function prepareSandboxLaunch(
       ...stripSandboxEnv(input.env),
       [SANDBOX_ENV]: "seatbelt",
       [SANDBOX_HASH_ENV]: built.hash,
+      [PS_HELPER_ENV]: psHelper,
     },
     hash: built.hash,
     warnings: built.warnings,

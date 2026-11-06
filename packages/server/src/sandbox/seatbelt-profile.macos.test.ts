@@ -7,6 +7,8 @@ import { SandboxConfigSchema } from "./sandbox-config.js";
 import { createSandboxFilesystem } from "./sandbox-filesystem.js";
 import { buildSeatbeltProfile } from "./seatbelt-profile.js";
 
+const PS_HELPER = join(import.meta.dirname, "../../native/paseo-ps");
+
 // Real /usr/bin/sandbox-exec against a throwaway $HOME. The fixture lives under the real home
 // rather than /tmp because the profile re-allows writes under /private/var/folders.
 const canRun =
@@ -58,6 +60,7 @@ describe.skipIf(!canRun)("seatbelt profile under sandbox-exec", () => {
       paseoHome: join(home, ".paseo"),
       configFile: join(home, ".config/paseo/sandbox.json"),
       providers: [],
+      launcherReads: [PS_HELPER],
       providerBinaries: [
         {
           command: "tool",
@@ -115,5 +118,21 @@ describe.skipIf(!canRun)("seatbelt profile under sandbox-exec", () => {
 
   it("does not let a denied file be hard-linked into a write root", () => {
     expect(run(`ln ${home}/.ssh/id_rsa ${home}/code/project/stolen`).status).not.toBe(0);
+  });
+
+  it("answers the daemon's two ps queries from inside the sandbox with ps's identity strings", () => {
+    const mine = run(`${PS_HELPER} -ww -p ${process.pid} -o lstart= -o command=`);
+    const reference = spawnSync("/bin/ps", ["-ww", "-p", String(process.pid), "-o", "lstart="], {
+      encoding: "utf8",
+      env: { ...process.env, LC_ALL: "C" },
+    });
+    expect(mine.status).toBe(0);
+    expect(mine.stdout.slice(0, 24)).toBe(reference.stdout.trim().slice(0, 24));
+    expect(mine.stdout).toContain("node");
+
+    const table = run(`${PS_HELPER} -A -ww -o pid= -o ppid= -o lstart=`);
+    expect(table.status).toBe(0);
+    expect(table.stdout).toMatch(new RegExp(`^\\s*${process.pid}\\s+\\d+\\s+\\w{3} \\w{3} `, "m"));
+    expect(run(`${PS_HELPER} -ww -p 999999 -o lstart= -o command=`).status).toBe(1);
   });
 });

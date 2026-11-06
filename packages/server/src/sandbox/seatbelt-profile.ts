@@ -29,6 +29,8 @@ export interface SeatbeltProfileInput {
   configFile: string;
   providers: ProviderSandboxPaths[];
   providerBinaries: ResolvedProviderBinary[];
+  /** What the daemon itself needs to start: its runtime, code and helpers. Read-only. */
+  launcherReads?: string[];
   fs: SandboxFilesystem;
 }
 
@@ -113,6 +115,9 @@ export async function buildSeatbeltProfile(input: SeatbeltProfileInput): Promise
 
   const readWrite = await resolveReadWrite(input);
   const readEntries = await resolveEntries(config.read);
+  const launcherReads = await Promise.all(
+    (input.launcherReads ?? []).map((path) => fs.resolve(path)),
+  );
   const denyEntries = await resolveEntries(config.deny);
   const configFile = await fs.resolve(input.configFile);
   const alwaysRead = await Promise.all(ALWAYS_READ.map((name) => fs.resolve(`${home}/${name}`)));
@@ -128,7 +133,7 @@ export async function buildSeatbeltProfile(input: SeatbeltProfileInput): Promise
   // Directory listing for pickers: $HOME and the ancestors of every allowed path, entry names
   // only.
   const listed = new Set<string>([homeReal]);
-  for (const allowed of [...readWrite.roots, ...readEntries, configFile]) {
+  for (const allowed of [...readWrite.roots, ...readEntries, ...launcherReads, configFile]) {
     for (
       let dir = dirname(allowed);
       isInside(dir, homeReal) && !listed.has(dir);
@@ -162,6 +167,7 @@ export async function buildSeatbeltProfile(input: SeatbeltProfileInput): Promise
       rule(`(allow file-read* (subpath ${q(await fs.resolve(dir))}))`);
     }
   }
+  for (const path of launcherReads) rule(`(allow file-read* ${await target(path)})`);
   for (const entry of readEntries) rule(`(allow file-read* ${await target(entry)})`);
 
   for (const path of SYSTEM_READ_WRITE) rule(`(allow file-write* (subpath ${q(path)}))`);

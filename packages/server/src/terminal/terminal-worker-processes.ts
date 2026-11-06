@@ -1,4 +1,5 @@
 import { readFile } from "node:fs/promises";
+import { processTableCommand } from "../sandbox/process-table-command.js";
 import { z } from "zod";
 import { execCommand } from "../utils/spawn.js";
 import {
@@ -99,7 +100,7 @@ async function listPosixProcesses(
   const columns = withSession
     ? ["-o", "pid=", "-o", "ppid=", "-o", "sid=", "-o", "lstart="]
     : ["-o", "pid=", "-o", "ppid=", "-o", "lstart="];
-  const { stdout } = await commandRunner.exec("ps", ["-A", "-ww", ...columns]);
+  const { stdout } = await commandRunner.exec(processTableCommand(), ["-A", "-ww", ...columns]);
   const entries: ProcessTableEntry[] = [];
   const leadingInts = withSession ? 3 : 2;
   for (const line of stdout.split("\n")) {
