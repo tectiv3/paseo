@@ -163,6 +163,14 @@ function createTempGitRepo(prefix: string): string {
   return dir;
 }
 
+function rootCommitProjectKey(dir: string): string {
+  const sha = execFileSync("git", ["rev-list", "--max-parents=0", "HEAD"], {
+    cwd: dir,
+    encoding: "utf8",
+  }).trim();
+  return `root:${sha}`;
+}
+
 const timestamp = "2025-01-01T00:00:00.000Z";
 
 describe("WorkspaceReconciliationService", () => {
@@ -1311,7 +1319,7 @@ describe("WorkspaceReconciliationService", () => {
       rootPath: repoDir,
       displayName: "blank-dot-page/editor",
       customName: null,
-      projectKey: "remote:github.com/blank-dot-page/editor",
+      projectKey: rootCommitProjectKey(repoDir),
       archivedAt: null,
     });
     expect(projects.get(repoDir)).toMatchObject({
@@ -1319,7 +1327,7 @@ describe("WorkspaceReconciliationService", () => {
       rootPath: repoDir,
       displayName: "editor",
       customName: "Editor",
-      projectKey: "remote:github.com/blank-dot-page/editor",
+      projectKey: rootCommitProjectKey(repoDir),
       archivedAt: null,
     });
     expect(workspaces.get("focused-bat")).toMatchObject({
@@ -1385,10 +1393,10 @@ describe("WorkspaceReconciliationService", () => {
     const result = await service.runOnce();
 
     expect(result.changesApplied.find((c) => c.kind === "project_updated")).toMatchObject({
-      fields: { projectKey: "remote:github.com/new-owner/new-repo" },
+      fields: { projectKey: rootCommitProjectKey(dir) },
     });
     expect(projects.get("p1")!.displayName).toBe("old-owner/old-repo");
-    expect(projects.get("p1")!.projectKey).toBe("remote:github.com/new-owner/new-repo");
+    expect(projects.get("p1")!.projectKey).toBe(rootCommitProjectKey(dir));
   });
 
   test("refreshes an empty project's persisted key when its Git remote changes", async () => {
@@ -1428,10 +1436,10 @@ describe("WorkspaceReconciliationService", () => {
     expect(result.changesApplied).toEqual([
       expect.objectContaining({
         kind: "project_updated",
-        fields: { projectKey: "remote:github.com/new-owner/new-repo" },
+        fields: { projectKey: rootCommitProjectKey(dir) },
       }),
     ]);
-    expect(projects.get("p1")?.projectKey).toBe("remote:github.com/new-owner/new-repo");
+    expect(projects.get("p1")?.projectKey).toBe(rootCommitProjectKey(dir));
   });
 
   test("refreshes a persisted project key when a Git remote disappears", async () => {
@@ -1480,7 +1488,7 @@ describe("WorkspaceReconciliationService", () => {
 
     await service.runOnce();
 
-    expect(projects.get("p1")?.projectKey).toBe(canonicalLocalProjectKey(dir));
+    expect(projects.get("p1")?.projectKey).toBe(rootCommitProjectKey(dir));
   });
 
   test("keeps custom and default names stable when the remote changes", async () => {
