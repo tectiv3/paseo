@@ -1,4 +1,5 @@
-import { isAbsolute, relative, resolve as resolvePath } from "node:path";
+import { realpathSync } from "node:fs";
+import { dirname, isAbsolute, relative, resolve as resolvePath } from "node:path";
 
 import type {
   BrowserAutomationCommand,
@@ -1451,17 +1452,33 @@ async function executeUpload(
 }
 
 function resolveUploadWorkspaceRoot(cwd: string | undefined): string | null {
-  return cwd ? resolvePath(cwd) : null;
+  return cwd ? resolveRealPath(resolvePath(cwd)) : null;
 }
 
+// Containment is checked on real paths: a symlink inside the workspace must not
+// let an agent upload files (e.g. ~/.ssh) from outside it.
 function resolveWorkspaceFilePaths(filePaths: string[], workspaceRoot: string): string[] | null {
   const resolvedPaths = filePaths.map((filePath) =>
-    isAbsolute(filePath) ? resolvePath(filePath) : resolvePath(workspaceRoot, filePath),
+    resolveRealPath(
+      isAbsolute(filePath) ? resolvePath(filePath) : resolvePath(workspaceRoot, filePath),
+    ),
   );
   if (resolvedPaths.some((filePath) => !isPathInsideDirectory(filePath, workspaceRoot))) {
     return null;
   }
   return resolvedPaths;
+}
+
+function resolveRealPath(absolutePath: string): string {
+  try {
+    return realpathSync(absolutePath);
+  } catch {
+    const parent = dirname(absolutePath);
+    if (parent === absolutePath) {
+      return absolutePath;
+    }
+    return resolvePath(resolveRealPath(parent), relative(parent, absolutePath));
+  }
 }
 
 function isPathInsideDirectory(filePath: string, directory: string): boolean {

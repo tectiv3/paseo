@@ -1,4 +1,6 @@
-import { resolve as resolvePath } from "node:path";
+import { mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join, resolve as resolvePath } from "node:path";
 
 import { describe, expect, test, vi } from "vitest";
 import type {
@@ -1934,6 +1936,47 @@ describe("executeAutomationCommand", () => {
       },
       { command: "DOM.describeNode", params: { objectId: "object-1" } },
     ]);
+  });
+
+  test("upload denies a symlink that leaves the workspace and accepts a symlinked workspace root", async () => {
+    const base = realpathSync(mkdtempSync(join(tmpdir(), "paseo-upload-")));
+    const workspaceRoot = join(base, "project");
+    const outside = join(base, "outside");
+    mkdirSync(workspaceRoot);
+    mkdirSync(outside);
+    writeFileSync(join(outside, "secret.txt"), "x");
+    writeFileSync(join(workspaceRoot, "ok.txt"), "x");
+    symlinkSync(outside, join(workspaceRoot, "link"));
+    const aliasRoot = join(base, "alias");
+    symlinkSync(workspaceRoot, aliasRoot);
+    const nodes = [{ role: "textbox", tagName: "input", name: "Upload", ref: "@e1" }];
+
+    const denied = new BrowserAutomationHarness();
+    denied.tab.snapshotNodes = nodes;
+    await denied.snapshot();
+    const deniedResult = await denied.execute(
+      {
+        command: "upload",
+        args: { browserId: BROWSER_A, ref: "@e1", filePaths: ["link/secret.txt"] },
+      },
+      { cwd: workspaceRoot },
+    );
+    expect(deniedResult).toMatchObject({ ok: false, error: { code: "browser_unsupported" } });
+
+    const allowed = new BrowserAutomationHarness();
+    allowed.tab.snapshotNodes = nodes;
+    await allowed.snapshot();
+    const allowedResult = await allowed.execute(
+      {
+        command: "upload",
+        args: { browserId: BROWSER_A, ref: "@e1", filePaths: ["ok.txt"] },
+      },
+      { cwd: aliasRoot },
+    );
+    expect(allowedResult).toMatchObject({
+      ok: true,
+      result: { filePaths: [join(workspaceRoot, "ok.txt")] },
+    });
   });
 
   test("upload reports missing cwd before setting files on the file input", async () => {
