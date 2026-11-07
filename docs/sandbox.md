@@ -32,7 +32,7 @@ One file for every Paseo home on the machine. It sits outside `$PASEO_HOME` so a
 | `deny`          | `[]`    | Deny read and write. Emitted after every allow, so it always wins.                                             |
 | `allowKeychain` | `true`  | File access to `~/Library/Keychains` and `/Library/Keychains`. Mach access stays open.                         |
 
-Paths must be absolute or start with `~/`. A shell prints `operation not permitted` for rc files not in `read`; add `~/.zshrc`, `~/.zshenv`, `~/.config/fish` and the like.
+Paths must be absolute or start with `~/`. Only the entry's own realpath is granted, so a symlink inside an allowed directory that points elsewhere (home-manager `~/.config/*` files are the common case) needs its target allowed separately. A shell prints `operation not permitted` for rc files not in `read`; add `~/.zshrc`, `~/.zshenv`, `~/.config/fish` and the like.
 
 ## Rules that are not obvious from the code
 

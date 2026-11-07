@@ -23,6 +23,7 @@ export async function runStart(options: CommandOptions, _command: Command) {
   const sandboxNote = sandbox?.restartRequired ? SANDBOX_RESTART_HINT : undefined;
   const data = {
     ...(sandboxNote ? { sandboxNote } : {}),
+    ...(result.warnings.length ? { sandboxWarnings: result.warnings } : {}),
     action: result.spawned ? "started" : "already_running",
     home,
     pid: result.instance.pid,
@@ -36,7 +37,12 @@ export async function runStart(options: CommandOptions, _command: Command) {
       idField: "pid" as const,
       columns: [],
       renderHuman: () =>
-        `${result.spawned ? "Started" : "Already running"}: PID ${data.pid}${data.listen ? `, listening on ${data.listen}` : ", not ready"}\nLogs: ${data.logPath}${sandboxNote ? `\nWarning: ${sandboxNote}` : ""}`,
+        [
+          `${result.spawned ? "Started" : "Already running"}: PID ${data.pid}${data.listen ? `, listening on ${data.listen}` : ", not ready"}`,
+          `Logs: ${data.logPath}`,
+          ...(sandboxNote ? [`Warning: ${sandboxNote}`] : []),
+          ...result.warnings.map((warning) => `Warning: ${warning}`),
+        ].join("\n"),
     },
   };
 }
@@ -54,7 +60,11 @@ export function daemonRunCommand(): Command {
         process.exitCode = result.exitCode ?? 0;
         return {
           type: "single" as const,
-          data: { pid: result.instance.pid, action: result.spawned ? "exited" : "already_running" },
+          data: {
+            pid: result.instance.pid,
+            action: result.spawned ? "exited" : "already_running",
+            ...(result.warnings.length ? { sandboxWarnings: result.warnings } : {}),
+          },
           schema: { idField: "pid" as const, columns: [] },
         };
       }),

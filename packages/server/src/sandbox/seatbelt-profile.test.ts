@@ -23,6 +23,7 @@ function fakeFs(
       return path;
     },
     kind: async (path) => (files.has(path) ? "file" : "dir"),
+    symlinks: async () => [],
   };
 }
 

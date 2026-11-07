@@ -262,14 +262,22 @@ async function closeLeftoverTerminals(
 
 // The sandbox module is loaded only when sandbox.json asks for it. A failure is never turned
 // into an unsandboxed start.
+interface SandboxLaunchCommand {
+  command: string;
+  args: string[];
+  env: NodeJS.ProcessEnv;
+  /** Profile warnings that belong to the user: a grant that silently does not cover a path. */
+  warnings: string[];
+}
+
 async function resolveSandboxLaunch(input: {
   home: string;
   command: string;
   args: string[];
   env: NodeJS.ProcessEnv;
   sandbox?: { command: string; args: string[]; env: NodeJS.ProcessEnv } | null;
-}): Promise<{ command: string; args: string[]; env: NodeJS.ProcessEnv } | null> {
-  if (input.sandbox !== undefined) return input.sandbox;
+}): Promise<SandboxLaunchCommand | null> {
+  if (input.sandbox !== undefined) return input.sandbox && { ...input.sandbox, warnings: [] };
   try {
     const { prepareSandboxLaunch } = await import("../sandbox/launch.js");
     return await prepareSandboxLaunch({
@@ -299,14 +307,21 @@ export async function startDaemonInstance(input: {
   sandbox?: { command: string; args: string[]; env: NodeJS.ProcessEnv } | null;
   onAcquired?: (instance: PidLockInfo) => void;
   onReady?: (instance: PidLockInfo & { listen: string }) => void;
-}): Promise<{ instance: PidLockInfo; spawned: boolean; exitCode?: number }> {
+}): Promise<{
+  instance: PidLockInfo;
+  spawned: boolean;
+  exitCode?: number;
+  /** Empty unless this call built the profile. */
+  warnings: string[];
+}> {
   input.signal?.throwIfAborted();
   const existing = await readDaemonInstance(input.home);
-  if (existing) return { instance: existing, spawned: false };
+  if (existing) return { instance: existing, spawned: false, warnings: [] };
   const launch = (await resolveSandboxLaunch(input)) ?? {
     command: input.command,
     args: input.args,
     env: stripSandboxEnv(input.env),
+    warnings: [],
   };
   const {
     foreground = false,
@@ -379,7 +394,7 @@ export async function startDaemonInstance(input: {
     }
   }
   try {
-    return await waitUntilReady();
+    return { ...(await waitUntilReady()), warnings: launch.warnings };
   } catch (error) {
     if (!(error instanceof DaemonInstanceError && error.code === "DAEMON_NOT_READY")) {
       cancel();

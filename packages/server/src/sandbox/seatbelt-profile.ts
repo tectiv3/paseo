@@ -13,6 +13,8 @@ export interface SandboxFilesystem {
   /** Realpath of an existing path; for a missing one, its nearest existing ancestor plus the rest. */
   resolve(path: string): Promise<string>;
   kind(path: string): Promise<PathKind>;
+  /** Absolute paths of the symlinks directly inside a directory; empty when it cannot be read. */
+  symlinks(path: string): Promise<string[]>;
 }
 
 export interface ResolvedProviderBinary {
@@ -110,8 +112,8 @@ export async function buildSeatbeltProfile(input: SeatbeltProfileInput): Promise
   const homeReal = await fs.resolve(home);
   const resolveEntries = (entries: string[]) =>
     Promise.all(entries.map((entry) => fs.resolve(expandHome(entry, home))));
-  const target = async (path: string) =>
-    (await fs.kind(path)) === "file" ? `(literal ${q(path)})` : `(subpath ${q(path)})`;
+  const target = (path: string, kind: PathKind) =>
+    kind === "file" ? `(literal ${q(path)})` : `(subpath ${q(path)})`;
 
   const readWrite = await resolveReadWrite(input);
   const readEntries = await resolveEntries(config.read);
@@ -122,6 +124,23 @@ export async function buildSeatbeltProfile(input: SeatbeltProfileInput): Promise
   const configFile = await fs.resolve(input.configFile);
   const alwaysRead = await Promise.all(ALWAYS_READ.map((name) => fs.resolve(`${home}/${name}`)));
   const keychains = await fs.resolve(`${home}/Library/Keychains`);
+
+  const grantedRoots = [...readWrite.roots, ...readEntries, ...launcherReads, configFile];
+  // Seatbelt matches a grant against the directory's own realpath, so a symlink inside it that
+  // resolves elsewhere stays denied. Report it rather than granting the target: one config
+  // directory can hold links into a whole dotfiles repository. Reads are open outside $HOME, so
+  // only a write grant needs to hear about a target that is ungranted anywhere.
+  const warnDeniedSymlinks = async (dir: string, kind: PathKind, scope: "read" | "write") => {
+    if (kind !== "dir") return;
+    for (const entry of await fs.symlinks(dir)) {
+      const resolved = await fs.resolve(entry);
+      if (grantedRoots.some((root) => isInside(resolved, root))) continue;
+      if (scope === "read" && !isInside(resolved, homeReal)) continue;
+      warnings.push(
+        `${dir} contains a symlink to ${resolved}, which stays denied; add the target to read or write.`,
+      );
+    }
+  };
 
   rule("(version 1)");
   rule("(allow default)");
@@ -151,7 +170,11 @@ export async function buildSeatbeltProfile(input: SeatbeltProfileInput): Promise
       `(allow file-read* file-write* (regex #"^${escapeRegexLiteral(family)}(\\.[^/]*)?(/.*)?$"))`,
     );
   }
-  for (const path of readWrite.write) rule(`(allow file-read* file-write* ${await target(path)})`);
+  for (const path of readWrite.write) {
+    const kind = await fs.kind(path);
+    rule(`(allow file-read* file-write* ${target(path, kind)})`);
+    await warnDeniedSymlinks(path, kind, "write");
+  }
 
   rule(`(allow file-read* (literal ${q(configFile)}))`);
   for (const path of alwaysRead) rule(`(allow file-read* (literal ${q(path)}))`);
@@ -167,8 +190,14 @@ export async function buildSeatbeltProfile(input: SeatbeltProfileInput): Promise
       rule(`(allow file-read* (subpath ${q(await fs.resolve(dir))}))`);
     }
   }
-  for (const path of launcherReads) rule(`(allow file-read* ${await target(path)})`);
-  for (const entry of readEntries) rule(`(allow file-read* ${await target(entry)})`);
+  for (const path of launcherReads) {
+    rule(`(allow file-read* ${target(path, await fs.kind(path))})`);
+  }
+  for (const entry of readEntries) {
+    const kind = await fs.kind(entry);
+    rule(`(allow file-read* ${target(entry, kind)})`);
+    await warnDeniedSymlinks(entry, kind, "read");
+  }
 
   for (const path of SYSTEM_READ_WRITE) rule(`(allow file-write* (subpath ${q(path)}))`);
   for (const device of DEVICE_LITERALS) rule(`(allow file-write* (literal ${q(device)}))`);
@@ -182,7 +211,9 @@ export async function buildSeatbeltProfile(input: SeatbeltProfileInput): Promise
   }
 
   // Last, so a deny always wins.
-  for (const entry of denyEntries) rule(`(deny file-read* file-write* ${await target(entry)})`);
+  for (const entry of denyEntries) {
+    rule(`(deny file-read* file-write* ${target(entry, await fs.kind(entry))})`);
+  }
 
   return {
     profile: `${rules.join("\n")}\n`,

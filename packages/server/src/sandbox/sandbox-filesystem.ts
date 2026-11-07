@@ -1,5 +1,5 @@
-import { realpath, stat } from "node:fs/promises";
-import { dirname, relative, resolve } from "node:path";
+import { readdir, realpath, stat } from "node:fs/promises";
+import { dirname, join, relative, resolve } from "node:path";
 import type { PathKind, SandboxFilesystem } from "./seatbelt-profile.js";
 
 // A missing tail is resolved against its nearest existing ancestor, so a grant on a path that
@@ -26,6 +26,14 @@ export function createSandboxFilesystem(): SandboxFilesystem {
       } catch {
         return "missing";
       }
+    },
+    // A directory the daemon cannot list (a file, a missing path) has no links to report; the
+    // grant itself is still emitted.
+    symlinks: async (path) => {
+      const entries = await readdir(path, { withFileTypes: true }).catch(() => []);
+      return entries
+        .filter((entry) => entry.isSymbolicLink())
+        .map((entry) => join(path, entry.name));
     },
   };
 }

@@ -27,6 +27,29 @@ describe.skipIf(!canRun)("seatbelt profile under sandbox-exec", () => {
       encoding: "utf8",
     });
 
+  const buildProfile = () =>
+    buildSeatbeltProfile({
+      config: SandboxConfigSchema.parse({
+        enabled: true,
+        write: [join(home, "code")],
+        read: [join(home, "ro")],
+        deny: [join(home, "code/project/secrets")],
+      }),
+      home,
+      paseoHome: join(home, ".paseo"),
+      configFile: join(home, ".config/paseo/sandbox.json"),
+      providers: [],
+      launcherReads: [PS_HELPER],
+      providerBinaries: [
+        {
+          command: "tool",
+          realPath: join(home, "toolchain/tool.sh"),
+          installDirs: [join(home, "toolchain")],
+        },
+      ],
+      fs: createSandboxFilesystem(),
+    });
+
   beforeAll(async () => {
     home = realpathSync(mkdtempSync(join(homedir(), ".seatbelt-test-")));
     outside = realpathSync(mkdtempSync(join(homedir(), ".seatbelt-outside-")));
@@ -49,28 +72,10 @@ describe.skipIf(!canRun)("seatbelt profile under sandbox-exec", () => {
     writeFileSync(join(home, "toolchain/tool.sh"), "#!/bin/sh\necho tool-ran\n", { mode: 0o755 });
     writeFileSync(join(outside, "target.txt"), "linked");
     symlinkSync(join(outside, "target.txt"), join(home, "code/link-to-outside"));
-    const built = await buildSeatbeltProfile({
-      config: SandboxConfigSchema.parse({
-        enabled: true,
-        write: [join(home, "code")],
-        read: [join(home, "ro")],
-        deny: [join(home, "code/project/secrets")],
-      }),
-      home,
-      paseoHome: join(home, ".paseo"),
-      configFile: join(home, ".config/paseo/sandbox.json"),
-      providers: [],
-      launcherReads: [PS_HELPER],
-      providerBinaries: [
-        {
-          command: "tool",
-          realPath: join(home, "toolchain/tool.sh"),
-          installDirs: [join(home, "toolchain")],
-        },
-      ],
-      fs: createSandboxFilesystem(),
-    });
-    profile = built.profile;
+    symlinkSync(join(home, ".ssh/id_rsa"), join(home, "code/link-to-denied"));
+    symlinkSync(join(home, "code/project/file.txt"), join(home, "ro/link-to-granted"));
+    symlinkSync(join(outside, "target.txt"), join(home, "ro/link-to-outside"));
+    profile = (await buildProfile()).profile;
   });
 
   afterAll(() => {
@@ -108,6 +113,17 @@ describe.skipIf(!canRun)("seatbelt profile under sandbox-exec", () => {
 
   it("follows a symlink under $HOME that points outside it", () => {
     expect(run(`cat ${home}/code/link-to-outside`).stdout).toBe("linked");
+  });
+
+  it("warns about a granted dir's symlink to a denied home path, and only those", async () => {
+    const { warnings } = await buildProfile();
+    // link-to-granted and the read-only dir's link to a target outside $HOME are readable.
+    expect([...warnings].sort()).toEqual(
+      [
+        `${home}/code contains a symlink to ${home}/.ssh/id_rsa, which stays denied; add the target to read or write.`,
+        `${home}/code contains a symlink to ${outside}/target.txt, which stays denied; add the target to read or write.`,
+      ].sort(),
+    );
   });
 
   it("lists $HOME without reading its files", () => {
