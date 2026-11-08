@@ -104,6 +104,7 @@ import { runDesktopStartup } from "./desktop-startup.js";
 import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.js";
 import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
 import { installAppUpdateOnQuit } from "./features/auto-updater.js";
+import { APP_UPDATES_DISABLED } from "./features/app-updates-disabled.js";
 import {
   buildAgentDeepLinkRoute,
   parseAgentDeepLink,
@@ -1041,6 +1042,7 @@ const quitLifecycle = createQuitLifecycle({
       showShutdownFeedback: showDaemonShutdownDialog,
     }),
   installAppUpdateOnQuit: async (signal) => {
+    if (APP_UPDATES_DISABLED) return false;
     const settings = await getDesktopSettingsStore().get();
     return installAppUpdateOnQuit({
       currentVersion: app.getVersion(),
