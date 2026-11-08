@@ -103,9 +103,12 @@ describe("CodexAppServerAgentClient app-server arguments under the daemon sandbo
     const client = new CodexAppServerAgentClient(createTestLogger(), {
       command: { mode: "replace", argv: [shim] },
     });
-    const child = await asInternals<{
-      spawnAppServer: () => Promise<import("node:child_process").ChildProcess>;
-    }>(client).spawnAppServer();
+    const spawn = await asInternals<{
+      prepareAppServerSpawn: (options: {
+        environment: Record<string, string>;
+      }) => Promise<() => import("node:child_process").ChildProcess>;
+    }>(client).prepareAppServerSpawn({ environment: { PATH: process.env.PATH ?? "" } });
+    const child = spawn();
     await new Promise((resolve) => child.once("exit", resolve));
     return readFileSync(out, "utf8").trim().split("\n");
   }
