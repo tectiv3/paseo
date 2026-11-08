@@ -1,7 +1,7 @@
 import { execFile } from "node:child_process";
 import { access, constants, realpath, stat } from "node:fs/promises";
 import { homedir } from "node:os";
-import { delimiter, dirname, isAbsolute, join } from "node:path";
+import { delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 import {
@@ -77,7 +77,7 @@ async function serverPackageRoot(): Promise<string> {
  * sandbox, and a daemon that quietly lacks terminals is worse than one that refuses to start.
  */
 async function resolvePsHelper(root: string): Promise<string> {
-  const helper = join(root, "native", "paseo-ps");
+  const helper = unpackedAsarPath(join(root, "native", "paseo-ps"));
   if (!(await exists(helper))) {
     throw new SandboxConfigError(
       "SANDBOX_UNAVAILABLE",
@@ -85,6 +85,14 @@ async function resolvePsHelper(root: string): Promise<string> {
     );
   }
   return realpath(helper);
+}
+
+/**
+ * Electron's fs shim reports files inside app.asar as present, but they cannot be executed:
+ * spawn fails with ENOTDIR. A packaged app ships executables beside the archive instead.
+ */
+export function unpackedAsarPath(path: string): string {
+  return path.replace(`.asar${sep}`, `.asar.unpacked${sep}`);
 }
 
 // Everything the daemon reads to start: its runtime, its code and its dependencies. Every

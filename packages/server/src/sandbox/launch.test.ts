@@ -2,7 +2,7 @@ import { chmodSync, mkdirSync, mkdtempSync, realpathSync, rmSync, writeFileSync 
 import { homedir } from "node:os";
 import { join } from "node:path";
 import { afterEach, describe, expect, it } from "vitest";
-import { prepareSandboxLaunch } from "./launch.js";
+import { prepareSandboxLaunch, unpackedAsarPath } from "./launch.js";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -115,5 +115,23 @@ describe("prepareSandboxLaunch", () => {
     const a = await prepareSandboxLaunch(input);
     const b = await prepareSandboxLaunch({ ...input, env: { ...input.env, PATH: "/bin" } });
     expect(a!.hash).toBe(b!.hash);
+  });
+});
+
+describe("unpackedAsarPath", () => {
+  it("points a path inside app.asar at the unpacked copy", () => {
+    expect(
+      unpackedAsarPath(
+        "/Applications/Paseo.app/Contents/Resources/app.asar/node_modules/x/native/paseo-ps",
+      ),
+    ).toBe(
+      "/Applications/Paseo.app/Contents/Resources/app.asar.unpacked/node_modules/x/native/paseo-ps",
+    );
+  });
+
+  it("leaves a path outside an archive alone", () => {
+    expect(unpackedAsarPath("/repo/packages/server/native/paseo-ps")).toBe(
+      "/repo/packages/server/native/paseo-ps",
+    );
   });
 });
