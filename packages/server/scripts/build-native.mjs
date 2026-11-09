@@ -1,5 +1,6 @@
-// Builds the macOS process-table helper the sandboxed daemon uses in place of the setuid
-// /bin/ps (see native/macos-ps.c). Other platforms have nothing to build.
+// Builds the macOS process-table helper that stands in for the setuid /bin/ps: the daemon's
+// identity queries and, through $PASEO_HOME/bin/ps, `ps` on PATH for sandboxed processes
+// (see native/macos-ps.c). Other platforms have nothing to build.
 import { execFileSync } from "node:child_process";
 import { existsSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";

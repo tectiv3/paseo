@@ -1,9 +1,10 @@
 import { execFile } from "node:child_process";
-import { access, constants, realpath, stat } from "node:fs/promises";
+import { access, chmod, constants, realpath, stat, symlink, unlink } from "node:fs/promises";
 import { homedir } from "node:os";
 import { delimiter, dirname, isAbsolute, join, sep } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
+import { ensurePrivateDirectory, writePrivateFileAtomic } from "../server/private-files.js";
 import {
   readSandboxConfig,
   SandboxConfigError,
@@ -95,6 +96,51 @@ export function unpackedAsarPath(path: string): string {
   return path.replace(`.asar${sep}`, `.asar.unpacked${sep}`);
 }
 
+const PS_SHIM_DIRECTORY = "bin";
+
+function shellQuote(value: string): string {
+  return `'${value.replaceAll("'", `'\\''`)}'`;
+}
+
+/**
+ * `ps` is one of the setuid binaries sandbox-exec refuses to exec, so every process under the
+ * sandbox finds a stand-in first on PATH. Reconciled on each launch: an app update moves the
+ * helper, and a stale link would be worse than none. Returns the directory to prepend, or null
+ * when neither a symlink nor a wrapper could be written.
+ */
+async function installPsShim(paseoHome: string, helper: string): Promise<string | null> {
+  const directory = join(paseoHome, PS_SHIM_DIRECTORY);
+  const shim = join(directory, "ps");
+  ensurePrivateDirectory(directory);
+  const removeShim = () =>
+    unlink(shim).catch((error: NodeJS.ErrnoException) => {
+      if (error.code !== "ENOENT") throw error;
+    });
+  try {
+    await removeShim();
+    await symlink(helper, shim);
+    return directory;
+  } catch {
+    // A filesystem without symlinks still gets a wrapper, as long as the path is free again.
+  }
+  try {
+    await removeShim();
+    await writePrivateFileAtomic(shim, `#!/bin/sh\nexec ${shellQuote(helper)} "$@"\n`);
+    await chmod(shim, 0o755);
+    return directory;
+  } catch {
+    return null;
+  }
+}
+
+// Puts the shim directory first without duplicating a copy that is already on PATH.
+function prependToPath(pathValue: string | undefined, directory: string): string {
+  const entries = (pathValue ?? "")
+    .split(delimiter)
+    .filter((entry) => entry !== "" && entry !== directory);
+  return [directory, ...entries].join(delimiter);
+}
+
 // Everything the daemon reads to start: its runtime, its code and its dependencies. Every
 // ancestor's node_modules is included because a workspace hoists them to the repository root.
 async function launcherReadPaths(command: string, root: string, helper: string): Promise<string[]> {
@@ -179,6 +225,14 @@ export async function prepareSandboxLaunch(
     fs,
   });
 
+  const warnings = [...built.warnings];
+  const shimDirectory = await installPsShim(input.paseoHome, psHelper);
+  if (!shimDirectory) {
+    warnings.push(
+      `Could not install the sandbox \`ps\` shim in ${join(input.paseoHome, PS_SHIM_DIRECTORY)}; \`ps\` stays unavailable inside the sandbox.`,
+    );
+  }
+
   // A profile that fails here would otherwise fail in a background spawn with stdio ignored.
   try {
     await execFileAsync(sandboxExec, ["-p", built.profile, "/usr/bin/true"], { timeout: 10_000 });
@@ -194,16 +248,19 @@ export async function prepareSandboxLaunch(
     );
   }
 
+  const env: NodeJS.ProcessEnv = {
+    ...stripSandboxEnv(input.env),
+    [SANDBOX_ENV]: "seatbelt",
+    [SANDBOX_HASH_ENV]: built.hash,
+    [PS_HELPER_ENV]: psHelper,
+  };
+  if (shimDirectory) env.PATH = prependToPath(env.PATH, shimDirectory);
+
   return {
     command: sandboxExec,
     args: ["-p", built.profile, input.command, ...input.args],
-    env: {
-      ...stripSandboxEnv(input.env),
-      [SANDBOX_ENV]: "seatbelt",
-      [SANDBOX_HASH_ENV]: built.hash,
-      [PS_HELPER_ENV]: psHelper,
-    },
+    env,
     hash: built.hash,
-    warnings: built.warnings,
+    warnings,
   };
 }

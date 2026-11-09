@@ -17,15 +17,39 @@ const canRun =
   spawnSync("/usr/bin/sandbox-exec", ["-p", "(version 1)(allow default)", "/usr/bin/true"])
     .status === 0;
 
+// `ps aux` and `ps -ef` end in a free-form command column; everything before it is one token each.
+function commandColumnOf(output: string, pid: number): string | null {
+  for (const line of output.split("\n")) {
+    const match = line.match(
+      /^\S+\s+(\d+)\s+[\d.]+\s+[\d.]+\s+\d+\s+\d+\s+\S+\s+\S+\s+\S+\s+\S+\s?(.*)$/,
+    );
+    if (match && Number(match[1]) === pid) return match[2];
+  }
+  return null;
+}
+
 describe.skipIf(!canRun)("seatbelt profile under sandbox-exec", () => {
   let home: string;
   let outside: string;
   let profile: string;
+  let shimDirectory: string;
 
   const run = (script: string) =>
     spawnSync("/usr/bin/sandbox-exec", ["-p", profile, "/bin/sh", "-c", script], {
       encoding: "utf8",
     });
+
+  // What the launcher does for every sandboxed process: shadow /bin/ps (setuid, not executable
+  // under sandbox-exec) with the helper, first on PATH.
+  const runOnSandboxPath = (script: string) =>
+    spawnSync("/usr/bin/sandbox-exec", ["-p", profile, "/bin/sh", "-c", script], {
+      encoding: "utf8",
+      env: { ...process.env, PATH: `${shimDirectory}:${process.env.PATH ?? ""}` },
+    });
+
+  // The harness is unsandboxed, so it can read the same process table /bin/ps reads.
+  const referencePs = (args: string[]) =>
+    spawnSync("/bin/ps", args, { encoding: "utf8", env: { ...process.env, LC_ALL: "C" } });
 
   const buildProfile = () =>
     buildSeatbeltProfile({
@@ -75,6 +99,9 @@ describe.skipIf(!canRun)("seatbelt profile under sandbox-exec", () => {
     symlinkSync(join(home, ".ssh/id_rsa"), join(home, "code/link-to-denied"));
     symlinkSync(join(home, "code/project/file.txt"), join(home, "ro/link-to-granted"));
     symlinkSync(join(outside, "target.txt"), join(home, "ro/link-to-outside"));
+    shimDirectory = join(home, ".paseo/bin");
+    mkdirSync(shimDirectory, { recursive: true });
+    symlinkSync(PS_HELPER, join(shimDirectory, "ps"));
     profile = (await buildProfile()).profile;
   });
 
@@ -134,6 +161,43 @@ describe.skipIf(!canRun)("seatbelt profile under sandbox-exec", () => {
 
   it("does not let a denied file be hard-linked into a write root", () => {
     expect(run(`ln ${home}/.ssh/id_rsa ${home}/code/project/stolen`).status).not.toBe(0);
+  });
+
+  it("resolves ps on PATH to the helper, not the setuid binary", () => {
+    expect(runOnSandboxPath("command -v ps").stdout.trim()).toBe(join(shimDirectory, "ps"));
+    // The reason the shim exists: exec of the setuid binary is refused even under (allow default).
+    expect(run("/bin/ps aux").status).not.toBe(0);
+  });
+
+  it("answers ps aux like /bin/ps does outside the sandbox", () => {
+    const reference = referencePs(["aux"]);
+    const inner = runOnSandboxPath("ps aux");
+    expect(reference.status).toBe(0);
+    expect(inner.status).toBe(0);
+
+    const headerTokens = (output: string) => (output.split("\n")[0] ?? "").trim().split(/\s+/);
+    expect(headerTokens(inner.stdout)).toEqual(headerTokens(reference.stdout));
+
+    const referenceCommand = commandColumnOf(reference.stdout, process.pid);
+    expect(referenceCommand).toBeTruthy();
+    expect(commandColumnOf(inner.stdout, process.pid)).toBe(referenceCommand);
+  });
+
+  it("answers ps -p <pid> with the same pid and command columns as /bin/ps", () => {
+    const reference = referencePs(["-p", String(process.pid), "-o", "pid=", "-o", "command="]);
+    const inner = runOnSandboxPath(`ps -p ${process.pid} -o pid= -o command=`);
+    expect(reference.status).toBe(0);
+    expect(inner.status).toBe(0);
+    expect(inner.stdout).toBe(reference.stdout);
+  });
+
+  it("refuses arguments it does not implement, with the alternatives", () => {
+    const inner = runOnSandboxPath("ps -g 1");
+    expect(inner.status).toBe(2);
+    expect(inner.stdout).toBe("");
+    expect(inner.stderr).toContain("paseo-ps: unsupported arguments");
+    expect(inner.stderr).toContain("pgrep -fl");
+    expect(runOnSandboxPath("ps -p 999999").status).toBe(1);
   });
 
   it("answers the daemon's two ps queries from inside the sandbox with ps's identity strings", () => {
