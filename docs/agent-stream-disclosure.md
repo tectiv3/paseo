@@ -4,17 +4,6 @@ Expanding or collapsing something in the chat timeline (a turn's summary line, a
 a tool call's inline details, a todo card, a long user message's show more, a plan card) keeps the
 tapped trigger at the same screen y in the first painted frame. No animation.
 
-## The turn fold
-
-A finished turn folds its work into its user message's summary line. Work is the tool calls and
-reasoning before the turn's first message; that message and everything the turn does after it stay
-in the chat, so the reader can act on a question the turn raised without opening the fold. Reasoning
-alone does not fold a turn, and a turn with no message, or whose message is its first row, keeps
-every row as it is.
-
-What follows the first message is not folded by the turn; a run of calls there collects under a
-tool-call group row instead.
-
 ## The contract
 
 A disclosure component knows nothing about the list. It wraps its state change:
