@@ -313,6 +313,10 @@ class SessionEvents {
     });
   }
 
+  backgroundWork() {
+    return this.events.flatMap((event) => (event.type === "background_work" ? [event.items] : []));
+  }
+
   timelineItems() {
     return this.events
       .filter(
@@ -3565,6 +3569,122 @@ describe("PiRpcAgentClient", () => {
     await expect(session.listProviderSubagentControls?.()).rejects.toThrow(
       "Pi subagent control is unavailable",
     );
+  });
+
+  test("the embedded extension publishes bg-run jobs on start and whenever the service changes", async () => {
+    const BG_RUN_KEY = Symbol.for("pi-extensions:bg-run:control");
+    const globals = globalThis as Record<symbol, unknown>;
+    onTestFinished(() => {
+      delete globals[BG_RUN_KEY];
+    });
+    let jobs: unknown[] = [
+      { id: "bg_1", label: "build", command: "make", status: "running", capabilities: ["stop"] },
+      { id: "bg_0", label: "old", command: "true", status: "completed", capabilities: [] },
+    ];
+    const subscribers = new Set<() => void>();
+    globals[BG_RUN_KEY] = {
+      version: 1,
+      list: () => jobs,
+      stop: async (id: string) => ({ ok: true, id, status: "killed" }),
+      subscribe: (listener: () => void) => {
+        subscribers.add(listener);
+        return () => subscribers.delete(listener);
+      },
+    };
+    const pi = new FakePi();
+    const session = await createClient(pi).createSession(createConfig());
+    onTestFinished(() => session.close());
+    const listeners = await loadPaseoExtensionListeners(pi.recordedLaunches[0]!.extensionPaths[0]!);
+    const notifications: string[] = [];
+    const context = {
+      sessionManager: { getEntries: () => [] },
+      ui: { notify: (message: string) => notifications.push(message) },
+    };
+    const published = () =>
+      notifications
+        .filter((message) => message.startsWith("PASEO_BACKGROUND_WORK "))
+        .map((message) => JSON.parse(message.slice("PASEO_BACKGROUND_WORK ".length)));
+
+    await listeners.get("session_start")?.({}, context);
+    expect(published()).toEqual([
+      {
+        items: [
+          {
+            id: "bg_1",
+            label: "build",
+            command: "make",
+            status: "running",
+            capabilities: ["stop"],
+          },
+        ],
+      },
+    ]);
+
+    jobs = [];
+    for (const subscriber of subscribers) subscriber();
+    expect(published().at(-1)).toEqual({ items: [] });
+
+    await listeners.get("session_shutdown")?.({}, context);
+    expect(subscribers.size).toBe(0);
+  });
+
+  test("reports bg-run jobs as stoppable background work", async () => {
+    const { pi, session, events } = await createSession();
+
+    pi.latestSession().emitBackgroundWork([
+      {
+        id: "bg_1",
+        label: "build",
+        command: "npm run build",
+        status: "running",
+        startedAt: 1,
+        capabilities: ["stop"],
+      },
+      { id: "bg_2", label: " ", command: "", status: "running", startedAt: 2, capabilities: [] },
+      { label: "no id" },
+    ]);
+
+    expect(events.backgroundWork()).toEqual([
+      [
+        {
+          id: "bg_1",
+          kind: "shell",
+          description: "build",
+          command: "npm run build",
+          canStop: true,
+        },
+        { id: "bg_2", kind: "shell", description: null },
+      ],
+    ]);
+    // Running background work keeps an otherwise idle runtime resident.
+    await expect(session.canStopRuntime?.()).resolves.toBe(false);
+
+    pi.latestSession().emitBackgroundWork([]);
+    expect(events.backgroundWork().at(-1)).toEqual([]);
+    await expect(session.canStopRuntime?.()).resolves.toBe(true);
+  });
+
+  test("stops bg-run background work through the control bridge", async () => {
+    const { pi, session } = await createSession();
+    pi.latestSession().bgRunStopReply = { ok: true, id: "bg_1", status: "killed" };
+
+    await expect(session.stopBackgroundWork?.("bg_1")).resolves.toBeUndefined();
+    expect(pi.latestSession().bgRunStopRequests).toEqual(["bg_1"]);
+  });
+
+  test("rejects a bg-run stop the service refuses or cannot answer", async () => {
+    const { pi, session } = await createSession();
+
+    await expect(session.stopBackgroundWork?.("bg_1")).rejects.toThrow(
+      "Pi background work control is unavailable",
+    );
+
+    pi.latestSession().bgRunStopReply = {
+      ok: false,
+      id: "bg_1",
+      reason: "Job bg_1 is not running (completed)",
+    };
+    await expect(session.stopBackgroundWork?.("bg_1")).rejects.toThrow("is not running");
   });
 
   test("injects MCP servers without replacing the Pi global MCP config", async () => {

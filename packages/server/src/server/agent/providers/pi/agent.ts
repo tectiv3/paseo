@@ -106,6 +106,7 @@ import type {
   PiSessionState,
   PiThinkingLevel,
 } from "./rpc-types.js";
+import type { AgentBackgroundWorkInput } from "../../background-work/index.js";
 import { PiUsagePoller, type PiUsagePollScheduler } from "./usage-poller.js";
 import {
   mapToolDetail,
@@ -121,11 +122,13 @@ const DEFAULT_PI_THINKING_LEVEL: PiThinkingLevel = "medium";
 const PI_BINARY_COMMAND = process.env.PI_COMMAND ?? process.env.PI_ACP_PI_COMMAND ?? "pi";
 const PASEO_PI_TREE_EXTENSION_COMMAND = "paseo_tree";
 const PASEO_PI_SUBAGENT_CONTROL_EXTENSION_COMMAND = "paseo_subagent_control";
+const PASEO_PI_BG_RUN_CONTROL_EXTENSION_COMMAND = "paseo_bg_run_control";
 const PASEO_PI_CAPTURE_EXTENSION_COMMAND = "paseo_capture_entries";
 const PASEO_PI_REWIND_ENTRY_TYPE = "paseo_rewind";
 const PASEO_PI_ENTRY_CAPTURE_MARKER = "PASEO_ENTRY_CAPTURE";
 const PASEO_PI_SUBMITTED_USER_ENTRY_MARKER = "PASEO_SUBMITTED_USER_ENTRY";
 const PASEO_PI_COMMAND_RESULT_MARKER = "PASEO_COMMAND_RESULT";
+const PASEO_PI_BACKGROUND_WORK_MARKER = "PASEO_BACKGROUND_WORK";
 const DEFAULT_PI_EXTENSION_RESULT_TIMEOUT_MS = 30_000;
 /**
  * Capability refresh rides on a read path, so it gets its own budget. The extension command runs
@@ -135,6 +138,8 @@ const DEFAULT_PI_EXTENSION_RESULT_TIMEOUT_MS = 30_000;
  * list request in the daemon.
  */
 const PI_SUBAGENT_CONTROL_LIST_TIMEOUT_MS = 2_000;
+// bg_kill waits for SIGTERM, then SIGKILL after 10s, before the job settles.
+const PI_BACKGROUND_WORK_STOP_TIMEOUT_MS = 15_000;
 const DEFAULT_PI_RPC_TIMEOUT_MS = 60_000;
 const QUESTION_RESPONSE_HEADER = "Response";
 
@@ -705,6 +710,75 @@ function createPiPaseoExtensionFile({
 	  }
 	}
 
+	// The bg-run extension registers its service at load; read per call for the same reason as
+	// the subagent service.
+	function readBgRunControl() {
+	  const service = globalThis[Symbol.for("pi-extensions:bg-run:control")];
+	  if (!service || typeof service !== "object" || service.version !== 1) {
+	    return undefined;
+	  }
+	  return service;
+	}
+
+	let bgRunContext;
+	let bgRunUnsubscribe;
+	let bgRunService;
+
+	function emitBackgroundWork(items) {
+	  if (!bgRunContext) {
+	    return;
+	  }
+	  bgRunContext.ui.notify(
+	    "${PASEO_PI_BACKGROUND_WORK_MARKER} " + JSON.stringify({ items }),
+	    "info",
+	  );
+	}
+
+	function publishBackgroundWork() {
+	  const service = readBgRunControl();
+	  if (!service) {
+	    return;
+	  }
+	  try {
+	    emitBackgroundWork(
+	      service.list().filter((job) => job.status === "running"),
+	    );
+	  } catch (error) {
+	    // A broken listing must not fail the turn hook that triggered it.
+	  }
+	}
+
+	function attachBgRun(ctx) {
+	  bgRunContext = ctx;
+	  const service = readBgRunControl();
+	  if (!service || service === bgRunService) {
+	    return;
+	  }
+	  if (bgRunUnsubscribe) {
+	    bgRunUnsubscribe();
+	  }
+	  bgRunService = service;
+	  bgRunUnsubscribe =
+	    typeof service.subscribe === "function" ? service.subscribe(publishBackgroundWork) : undefined;
+	}
+
+	async function dispatchBgRunControl(payload) {
+	  const service = readBgRunControl();
+	  const id = typeof payload.id === "string" ? payload.id : "";
+	  if (!service || typeof service.stop !== "function") {
+	    return {
+	      ok: false,
+	      id,
+	      reason: "Pi background work control is unavailable: the bg-run extension is not loaded",
+	    };
+	  }
+	  try {
+	    return await service.stop(id);
+	  } catch (error) {
+	    return { ok: false, id, reason: errorMessage(error) };
+	  }
+	}
+
 	function readTextContent(content) {
 	  if (typeof content === "string") {
 	    return content;
@@ -791,6 +865,22 @@ function createPiPaseoExtensionFile({
 
 	  pi.on("session_start", async (_event, ctx) => {
 	    emitEntryCapture(ctx, "session_start");
+	    attachBgRun(ctx);
+	    publishBackgroundWork();
+	  });
+
+	  pi.on("session_shutdown", async () => {
+	    if (bgRunUnsubscribe) {
+	      bgRunUnsubscribe();
+	    }
+	    bgRunUnsubscribe = undefined;
+	    bgRunService = undefined;
+	    bgRunContext = undefined;
+	  });
+
+	  pi.on("turn_start", async (_event, ctx) => {
+	    attachBgRun(ctx);
+	    publishBackgroundWork();
 	  });
 
 	  pi.on("message_end", async (event) => {
@@ -808,6 +898,8 @@ function createPiPaseoExtensionFile({
 	  pi.on("turn_end", async (_event, ctx) => {
 	    emitSubmittedUserEntries(ctx);
 	    emitEntryCapture(ctx, "turn_end");
+	    attachBgRun(ctx);
+	    publishBackgroundWork();
 	  });
 
 	  pi.registerCommand("${PASEO_PI_CAPTURE_EXTENSION_COMMAND}", {
@@ -848,6 +940,21 @@ function createPiPaseoExtensionFile({
 	      // A dead or missing service is an answer, not a command failure: the caller reports the
 	      // reason to the user instead of waiting for a result that never comes.
 	      const result = await dispatchSubagentControl(payload);
+	      emitCommandResult(ctx, payload.requestId, { ok: true, result });
+	    },
+	  });
+
+	  pi.registerCommand("${PASEO_PI_BG_RUN_CONTROL_EXTENSION_COMMAND}", {
+	    description: "Internal Paseo background work control bridge",
+	    handler: async (args, ctx) => {
+	      let payload;
+	      try {
+	        payload = decodePayload(args.trim());
+	      } catch (error) {
+	        return;
+	      }
+	      attachBgRun(ctx);
+	      const result = await dispatchBgRunControl(payload);
 	      emitCommandResult(ctx, payload.requestId, { ok: true, result });
 	    },
 	  });
@@ -1004,6 +1111,30 @@ function toProviderSubagentControlReply(raw: unknown): ProviderSubagentControlRe
     };
   }
   return { ok: true, id: raw.id, status };
+}
+
+/** The bg-run extension is not owned by this build, so every field is checked. */
+function parsePiBackgroundWork(value: unknown): AgentBackgroundWorkInput[] {
+  if (!Array.isArray(value)) {
+    return [];
+  }
+  const items: AgentBackgroundWorkInput[] = [];
+  for (const entry of value) {
+    if (!isRecord(entry) || typeof entry.id !== "string" || entry.id.length === 0) continue;
+    const label = typeof entry.label === "string" ? entry.label.trim() : "";
+    items.push({
+      id: entry.id,
+      kind: "shell",
+      description: label.length > 0 ? label : null,
+      ...(typeof entry.command === "string" && entry.command.length > 0
+        ? { command: entry.command }
+        : {}),
+      ...(Array.isArray(entry.capabilities) && entry.capabilities.includes("stop")
+        ? { canStop: true }
+        : {}),
+    });
+  }
+  return items;
 }
 
 function isRecord(value: unknown): value is Record<string, unknown> {
@@ -1349,6 +1480,7 @@ export class PiRpcAgentSession implements AgentSession {
   private readonly currentModeId: string | null;
   private readonly logger: Logger;
   private readonly usagePoller: PiUsagePoller;
+  private backgroundWork: AgentBackgroundWorkInput[] = [];
   private closed = false;
   private runtimeDead = false;
   private readonly closeController = new AbortController();
@@ -1806,9 +1938,25 @@ export class PiRpcAgentSession implements AgentSession {
     return toProviderSubagentControlReply(await resultPromise);
   }
 
+  async stopBackgroundWork(id: string): Promise<void> {
+    const requestId = randomUUID();
+    const resultPromise = this.waitForExtensionResult(
+      requestId,
+      PI_BACKGROUND_WORK_STOP_TIMEOUT_MS,
+    );
+    const encoded = Buffer.from(JSON.stringify({ id, requestId })).toString("base64url");
+    await this.runtimeSession.prompt(`/${PASEO_PI_BG_RUN_CONTROL_EXTENSION_COMMAND} ${encoded}`);
+    const reply = await resultPromise;
+    if (!isRecord(reply) || reply.ok !== true) {
+      const reason = isRecord(reply) && typeof reply.reason === "string" ? reply.reason : undefined;
+      throw new Error(reason ?? "Pi background work control returned no answer");
+    }
+  }
+
   async canStopRuntime(): Promise<boolean> {
     if (
       this.closed ||
+      this.backgroundWork.length > 0 ||
       this.activeTurnId ||
       this.pendingExtensionUiRequests.size ||
       this.pendingExtensionResults.size ||
@@ -2247,6 +2395,20 @@ export class PiRpcAgentSession implements AgentSession {
     return true;
   }
 
+  private handleBackgroundWorkMarker(message: string): boolean {
+    const payload = parseExtensionMarkerPayload(message, PASEO_PI_BACKGROUND_WORK_MARKER);
+    if (!payload) {
+      return false;
+    }
+    this.backgroundWork = parsePiBackgroundWork(payload.items);
+    this.emit({
+      type: "background_work",
+      provider: this.provider,
+      items: this.backgroundWork,
+    });
+    return true;
+  }
+
   private handleCommandResultMarker(message: string): boolean {
     const payload = parseExtensionMarkerPayload(message, PASEO_PI_COMMAND_RESULT_MARKER);
     if (!payload) {
@@ -2277,6 +2439,7 @@ export class PiRpcAgentSession implements AgentSession {
       if (
         this.handleSubmittedUserEntryMarker(message) ||
         this.handleEntryCaptureMarker(message) ||
+        this.handleBackgroundWorkMarker(message) ||
         this.handleCommandResultMarker(message)
       ) {
         return;

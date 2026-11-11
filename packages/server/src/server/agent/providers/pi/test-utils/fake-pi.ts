@@ -149,6 +149,10 @@ export class FakePiSession implements PiRuntimeSession {
   readonly subagentControlRequests: Array<{ action: string; id?: string }> = [];
   /** What the fake's control service answers with; null stands for an unloaded extension. */
   subagentControlReply: unknown = null;
+  /** Stop requests the adapter sent to the bg-run control bridge, by job id. */
+  readonly bgRunStopRequests: string[] = [];
+  /** What the fake's bg-run service answers with; null stands for an unloaded extension. */
+  bgRunStopReply: unknown = null;
   readonly handoffRequests: Array<{ customInstructions?: string }> = [];
   readonly sessionNameRequests: string[] = [];
   readonly rawFrames: Array<object & { type: string }> = [];
@@ -236,6 +240,7 @@ export class FakePiSession implements PiRuntimeSession {
     this.handleTreeNavigationCommand(message);
     this.handleEntryCaptureCommand(message);
     this.handleSubagentControlCommand(message);
+    this.handleBgRunControlCommand(message);
     return this.promptAck;
   }
 
@@ -515,6 +520,39 @@ export class FakePiSession implements PiRuntimeSession {
         reason:
           "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
       },
+    });
+  }
+
+  private handleBgRunControlCommand(message: string): void {
+    const prefix = "/paseo_bg_run_control ";
+    if (!message.startsWith(prefix)) {
+      return;
+    }
+    const payload = JSON.parse(
+      Buffer.from(message.slice(prefix.length), "base64url").toString("utf8"),
+    ) as { id?: unknown; requestId?: unknown };
+    if (typeof payload.requestId !== "string") {
+      return;
+    }
+    const id = typeof payload.id === "string" ? payload.id : "";
+    this.bgRunStopRequests.push(id);
+    this.emitExtensionCommandResult(payload.requestId, {
+      ok: true,
+      result: this.bgRunStopReply ?? {
+        ok: false,
+        id,
+        reason: "Pi background work control is unavailable: the bg-run extension is not loaded",
+      },
+    });
+  }
+
+  /** The embedded extension's report of the bg-run service's running jobs. */
+  emitBackgroundWork(items: unknown[]): void {
+    this.emit({
+      type: "extension_ui_request",
+      id: `background-work-${this.bgRunStopRequests.length}-${items.length}`,
+      method: "notify",
+      message: `PASEO_BACKGROUND_WORK ${JSON.stringify({ items })}`,
     });
   }
 
