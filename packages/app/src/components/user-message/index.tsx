@@ -11,6 +11,7 @@ import { navigateToAgent } from "@/utils/navigate-to-agent";
 import { isNative } from "@/constants/platform";
 import { useDisclosureHold } from "@/agent-stream/disclosure";
 import { useUserMessageExpanded } from "./expansion-context";
+import { observePreviewBody } from "./preview-body-measure";
 
 const PREVIEW_HEIGHT = 240;
 // Show more and show less sit under the text they open and close.
@@ -33,9 +34,13 @@ export function MessagePreview({ itemId, children }: { itemId: string; children:
     if (height > 0) setOverflowing(height > PREVIEW_HEIGHT);
   }, []);
   // Measure in the commit that mounts the body: an update from a layout effect paints with it, so
-  // the first frame already shows the fade and the control. `onLayout` only lands after paint.
+  // the first frame already shows the fade and the control. `onLayout` only lands after paint, and
+  // content the Markdown engine adds after mount is caught by the body observer.
   useLayoutEffect(() => {
-    applyBodyHeight(bodyRef.current!.getBoundingClientRect().height);
+    const body = bodyRef.current;
+    if (!body) return;
+    applyBodyHeight(body.getBoundingClientRect().height);
+    return observePreviewBody(body, applyBodyHeight);
   }, [applyBodyHeight]);
   const measure = useCallback(
     (event: LayoutChangeEvent) => applyBodyHeight(event.nativeEvent.layout.height),

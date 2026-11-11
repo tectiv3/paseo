@@ -286,16 +286,14 @@ const userMessageStylesheet = StyleSheet.create((theme) => ({
     paddingVertical: theme.spacing[4],
     minWidth: 0,
     flexShrink: 1,
+    // A prompt is Markdown, and wide blocks ask for their max-content width. Without this the
+    // bubble grows past the chat column instead of letting the block scroll inside it.
+    maxWidth: "100%",
   },
-  text: {
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.content,
-    ...(isWeb
-      ? {
-          lineHeight: Math.round(theme.fontSize.content * 1.4),
-          overflowWrap: "anywhere" as const,
-        }
-      : {}),
+  markdown: {
+    minWidth: 0,
+    // Inherited by the Markdown inline styles: an unbroken URL wraps instead of widening.
+    ...(isWeb ? { overflowWrap: "anywhere" as const } : {}),
   },
   imagePreviewContainer: {
     flexDirection: "row",
@@ -479,9 +477,14 @@ export const UserMessage = memo(function UserMessage({
               </View>
             ) : null}
             {hasText ? (
-              <Text selectable style={userMessageStylesheet.text} dataSet={MESSAGE_TEXT_DATASET}>
-                {message}
-              </Text>
+              <View style={userMessageStylesheet.markdown} dataSet={MESSAGE_TEXT_DATASET}>
+                <MarkdownRenderer
+                  text={message}
+                  agentCommands={false}
+                  client={client}
+                  serverId={serverId}
+                />
+              </View>
             ) : null}
           </MessagePreview>
         </View>
