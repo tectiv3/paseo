@@ -29,6 +29,21 @@ the titlebar row. Production builds leave the variable unset and show no label.
 
 `npm run dev` is only a shorthand for `npm run dev:server`. Keep `127.0.0.1:6767` for the packaged app and production-style `~/.paseo` state.
 
+## Packaged desktop build
+
+`npm run build:desktop` runs the whole pipeline — clean workspace builds, the Electron-flavored web export, `tsc`, then electron-builder with `packages/desktop/electron-builder.yml` — and produces every artifact that config lists (macOS: dmg + zip).
+
+`npm run build:desktop:app` runs the same pipeline with electron-builder narrowed to the `dir` target, so only the unpacked bundle is produced and nothing after packing runs:
+
+```bash
+npm run build:desktop:app
+# → packages/desktop/release/mac-arm64/Paseo.app
+```
+
+Use it when you need the `.app` and not the installers. It is also the only form that completes inside the Paseo sandbox; see [sandbox.md](sandbox.md#debugging).
+
+Extra electron-builder flags still pass through `npm run build:desktop -- <flags>`.
+
 ## Nix desktop package
 
 The flake exposes `packages.<system>.desktop` on Linux and macOS:

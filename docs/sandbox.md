@@ -52,6 +52,7 @@ Paths must be absolute or start with `~/`. Only the entry's own realpath is gran
 - Denials: `log stream --predicate 'sender=="Sandbox"'`.
 - The profile a start would use: build it with `prepareSandboxLaunch` (`packages/server/src/sandbox/launch.ts`) and read `args[1]`.
 - A start that fails prints the tail of `$PASEO_HOME/daemon.log`.
+- **The macOS `dmg` target cannot run under the sandbox.** `hdiutil create` fails there with `Operation not permitted`, so `npm run build:desktop` dies after packing the app. `npm run build:desktop:app` narrows electron-builder to the `dir` target and completes; build outside the sandbox when you need the disk image. See [development.md](development.md#packaged-desktop-build).
 
 ## Tests
 
