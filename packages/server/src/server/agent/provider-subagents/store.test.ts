@@ -91,6 +91,37 @@ describe("ProviderSubagentStore", () => {
     });
   });
 
+  test("resolves a duplicate id upsert to the run its last explicit control id named", () => {
+    const subagents = new ProviderSubagentStore();
+    subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "call-1",
+      status: "running",
+      controlId: "run-1",
+      capabilities: ["stop"],
+    });
+    subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "call-1",
+      status: "running",
+      controlId: "run-2",
+    });
+
+    // The row is identified by its `id`, so the newer run replaces the older one in place. The
+    // capabilities stay as the last fact the provider reported; the next list read replaces them
+    // with what the provider says about `run-2`.
+    expect(subagents.get("parent-a", "call-1")).toMatchObject({
+      id: "call-1",
+      controlId: "run-2",
+      capabilities: ["stop"],
+    });
+
+    // A later partial upsert says nothing about the run, so it keeps the one just stored.
+    subagents.apply("parent-a", "pi", { type: "upsert", id: "call-1", subtitle: "scout · 2t" });
+    expect(subagents.get("parent-a", "call-1")?.controlId).toBe("run-2");
+    expect(subagents.list("parent-a")).toHaveLength(1);
+  });
+
   test("limits oversized provider child tool output before storage", () => {
     const subagents = new ProviderSubagentStore();
     const output = "x".repeat(70 * 1024);

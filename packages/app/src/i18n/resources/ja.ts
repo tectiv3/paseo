@@ -2058,6 +2058,10 @@ export const ja: TranslationResources = {
     backgroundAction: "{{label}} をバックグラウンドへ",
     backgroundTooltip: "サブエージェントをバックグラウンドへ送る",
     controlFailed: "サブエージェントを操作できません",
+    controlSubagentMissing: "このサブエージェントは利用できなくなりました。",
+    controlUnaddressable: "このサブエージェントはその操作に対応していません。",
+    controlChannelUnavailable:
+      "このホストはまだこのエージェントのサブエージェントを操作できません。",
     archiveFinishedAction: "完了したサブエージェントをアーカイブ",
     archiveFinishedRetry: "再試行 ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}、{{duration}}実行中",

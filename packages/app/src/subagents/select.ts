@@ -29,8 +29,6 @@ export interface PaseoSubagentRow {
 }
 
 export interface ProviderSubagentControls {
-  /** The provider's own id for the run. Control requests address this, never the descriptor `id`. */
-  id: string;
   actions: readonly ProviderSubagentCapability[];
 }
 
@@ -155,10 +153,9 @@ export function createSubagentsForParentSelector(
 function providerSubagentControls(
   subagent: ProviderSubagentDescriptorPayload,
 ): ProviderSubagentControls | null {
-  const id = subagent.controlId;
   const actions = subagent.capabilities ?? [];
-  if (!id || actions.length === 0) return null;
-  return { id, actions };
+  if (actions.length === 0) return null;
+  return { actions };
 }
 
 export function selectProviderSubagentsForParent(

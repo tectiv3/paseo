@@ -25,8 +25,8 @@ export interface ProviderSubagentDescriptor {
   cwd: string | null;
   subtitle: string | null;
   /**
-   * The provider's own run id, when `id` is only the tool-call id. Control requests address this
-   * value; a descriptor without one cannot be controlled.
+   * The provider's own run id, when `id` is only a tool-call id. Internal: a request names the row
+   * `id` and never this value, which does not cross the wire.
    */
   controlId: string | null;
   /** What the provider last said the user can do with this run, or null when it never answered. */

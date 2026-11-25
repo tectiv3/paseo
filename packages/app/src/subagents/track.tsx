@@ -301,7 +301,6 @@ function SubagentsTrackRow({
           serverId={serverId}
           parentAgentId={row.parentAgentId}
           subagentId={row.id}
-          controlId={row.controls.id}
           actions={row.controls.actions}
           displayLabel={displayLabel}
           compact={isCompact}
@@ -446,7 +445,6 @@ function ProviderSubagentRowActions({
   serverId,
   parentAgentId,
   subagentId,
-  controlId,
   actions,
   displayLabel,
   compact,
@@ -455,7 +453,6 @@ function ProviderSubagentRowActions({
   serverId: string;
   parentAgentId: string;
   subagentId: string;
-  controlId: string;
   actions: readonly ProviderSubagentCapability[];
   displayLabel: string;
   compact: boolean;
@@ -467,7 +464,6 @@ function ProviderSubagentRowActions({
     serverId,
     parentAgentId,
     subagentId,
-    controlId,
   });
   const handleStopPress = useCallback(() => run("stop"), [run]);
   const handleBackgroundPress = useCallback(() => run("background"), [run]);

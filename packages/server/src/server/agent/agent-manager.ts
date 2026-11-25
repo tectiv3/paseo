@@ -115,6 +115,7 @@ import type {
   ProviderSubagentCapability,
   ProviderSubagentControlAction,
   ProviderSubagentControlEntry,
+  ProviderSubagentControlRefusalCode,
   ProviderSubagentStatus,
 } from "./provider-subagents/control.js";
 import { AgentBackgroundWorkStore, type AgentBackgroundWorkItem } from "./background-work/index.js";
@@ -1497,30 +1498,46 @@ export class AgentManager {
 
   /**
    * Run one control action and fold the result into the stored row, so the UI reflects it even when
-   * the provider emits no notice of its own. Provider refusals come back as `ok:false` with the
-   * provider's own reason; only a missing agent or channel throws.
+   * the provider emits no notice of its own. A request addresses the row `id`; the provider's own
+   * run id stays internal. Refusals the daemon decides come back as `ok:false` with a machine
+   * readable `code`; a provider refusal carries its own sentence and no code. Only a missing agent
+   * throws.
    */
   async controlProviderSubagent(
     parentAgentId: string,
     input: { subagentId: string; action: ProviderSubagentControlAction },
   ): Promise<{
     ok: boolean;
+    code?: ProviderSubagentControlRefusalCode;
     reason?: string;
     status?: ProviderSubagentStatus;
     capabilities?: ProviderSubagentCapability[];
   }> {
+    const agent = this.requirePublicAgent(parentAgentId);
     const subagent = this.getProviderSubagent(parentAgentId, input.subagentId);
     if (!subagent) {
-      throw new Error("Provider subagent not found");
+      return {
+        ok: false,
+        code: "subagent_missing",
+        reason: "This subagent is no longer listed for the agent.",
+      };
     }
     const { controlId } = subagent;
     if (!controlId) {
-      throw new Error("Provider subagent has no control id");
+      return {
+        ok: false,
+        code: "no_control_id",
+        reason: `Provider '${subagent.provider}' reports this subagent without a way to control it.`,
+      };
     }
-    const session = this.requirePublicAgent(parentAgentId).session;
+    const session = agent.session;
     const control = session?.controlProviderSubagent;
     if (!session || !control) {
-      throw new Error(`Provider '${subagent.provider}' does not expose subagent controls`);
+      return {
+        ok: false,
+        code: "no_control_channel",
+        reason: `Provider '${subagent.provider}' does not expose subagent controls.`,
+      };
     }
     const outcome = await control.call(session, { action: input.action, controlId });
     if (!outcome.ok) {

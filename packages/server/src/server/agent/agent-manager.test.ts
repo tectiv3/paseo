@@ -27,7 +27,11 @@ import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { projectTimelineRows } from "./timeline-projection.js";
 import { getOpenAgentTabLabel, PARENT_AGENT_ID_LABEL } from "@getpaseo/protocol/agent-labels";
 import { startAgentRun } from "./agent-prompt.js";
-import type { ProviderSubagentControlEntry } from "./provider-subagents/control.js";
+import type {
+  ProviderSubagentControlAction,
+  ProviderSubagentControlEntry,
+  ProviderSubagentControlOutcome,
+} from "./provider-subagents/control.js";
 import type { ProviderSubagentDescriptor } from "./provider-subagents/store.js";
 import { StaleProviderSessionError } from "./stale-provider-session-error.js";
 import { ensureAgentLoaded, ensureUnarchivedAgentLoaded } from "./agent-loading.js";
@@ -5369,6 +5373,104 @@ test("a running provider child with a control id gets the provider's capabilitie
     ]),
   );
   expect(pushed.at(-1)).toEqual(expect.objectContaining({ id: "call-1", capabilities: ["stop"] }));
+});
+
+test("provider child control addresses the row id and never the internal run id", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-provider-child-control-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let activeSession: RowAddressedChildSession | null = null;
+  const controlled: Array<{ action: ProviderSubagentControlAction; controlId: string }> = [];
+  class RowAddressedChildSession extends TestAgentSession {
+    async listProviderSubagentControls(): Promise<ProviderSubagentControlEntry[]> {
+      return [{ id: "run_x", status: "running", capabilities: ["stop", "background"] }];
+    }
+
+    async controlProviderSubagent(input: {
+      action: ProviderSubagentControlAction;
+      controlId: string;
+    }): Promise<ProviderSubagentControlOutcome> {
+      controlled.push(input);
+      return { ok: true, id: input.controlId, status: "running" };
+    }
+  }
+  class RowAddressedChildClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      activeSession = new RowAddressedChildSession(config);
+      return activeSession;
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new RowAddressedChildClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000121",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  // Pi keys its rows by tool-call id and keeps the run id alongside it, for its own use.
+  activeSession!.pushEvent({
+    type: "provider_subagent",
+    provider: "codex",
+    event: {
+      type: "upsert",
+      id: "call_x",
+      title: "scout",
+      controlId: "run_x",
+      status: "running",
+      capabilities: ["stop", "background"],
+    },
+  });
+  await vi.waitFor(() => expect(manager.listProviderSubagents(snapshot.id)).toHaveLength(1));
+  expect(manager.listProviderSubagents(snapshot.id)).toEqual([
+    expect.objectContaining({
+      id: "call_x",
+      controlId: "run_x",
+      capabilities: ["stop", "background"],
+    }),
+  ]);
+  // The run id is internal. A request naming it matches no row, and the refusal is a payload
+  // rather than a throw so the client can refresh the list it was drawn from.
+  await expect(
+    manager.controlProviderSubagent(snapshot.id, { subagentId: "run_x", action: "background" }),
+  ).resolves.toMatchObject({ ok: false, code: "subagent_missing" });
+  expect(controlled).toEqual([]);
+
+  await expect(
+    manager.controlProviderSubagent(snapshot.id, { subagentId: "call_x", action: "stop" }),
+  ).resolves.toMatchObject({ ok: true, capabilities: ["stop", "background"] });
+  expect(controlled).toEqual([{ action: "stop", controlId: "run_x" }]);
+});
+
+test("a provider child without a control id refuses control instead of throwing", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-provider-child-control-missing-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let activeSession: TestAgentSession | null = null;
+  class UnaddressableChildClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      activeSession = new TestAgentSession(config);
+      return activeSession;
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new UnaddressableChildClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000122",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  activeSession!.pushEvent({
+    type: "provider_subagent",
+    provider: "codex",
+    event: { type: "upsert", id: "call_1", title: "scout", status: "running" },
+  });
+  await vi.waitFor(() => expect(manager.listProviderSubagents(snapshot.id)).toHaveLength(1));
+
+  await expect(
+    manager.controlProviderSubagent(snapshot.id, { subagentId: "call_1", action: "stop" }),
+  ).resolves.toMatchObject({ ok: false, code: "no_control_id" });
 });
 
 test("hydrateTimelineFromProvider restores and broadcasts provider children from session history", async () => {

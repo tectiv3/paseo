@@ -4,12 +4,14 @@
 import type {
   DaemonClient,
   ProviderSubagentControlPayload,
+  ProviderSubagentListPayload,
 } from "@getpaseo/client/internal/daemon-client";
 import { act, renderHook } from "@testing-library/react";
 import type { ReactNode } from "react";
 import { useMemo } from "react";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import { ToastApiProvider } from "@/contexts/toast-api-context";
+import { i18n } from "@/i18n/i18next";
 import { useSessionStore } from "@/stores/session-store";
 import { providerSubagentKey, useProviderSubagentStore } from "./provider-store";
 import { useProviderSubagentControl } from "./use-provider-subagent-control";
@@ -17,13 +19,11 @@ import { useProviderSubagentControl } from "./use-provider-subagent-control";
 const SERVER_ID = "server-1";
 const PARENT_ID = "parent-1";
 const SUBAGENT_ID = "toolu_1";
-const CONTROL_ID = "run-1";
 
 const TARGET = {
   serverId: SERVER_ID,
   parentAgentId: PARENT_ID,
   subagentId: SUBAGENT_ID,
-  controlId: CONTROL_ID,
 };
 
 function makeWrapper(onError: (message: string) => void) {
@@ -52,7 +52,6 @@ function seedClient(controlProviderSubagent: DaemonClient["controlProviderSubage
       createdAt: "2026-11-05T10:00:00.000Z",
       updatedAt: "2026-11-05T10:00:00.000Z",
       toolCallId: null,
-      controlId: CONTROL_ID,
       capabilities: ["stop", "background"],
     },
   });
@@ -64,11 +63,20 @@ function controlPayload(
   return {
     requestId: "request-1",
     parentAgentId: PARENT_ID,
-    subagentId: CONTROL_ID,
+    subagentId: SUBAGENT_ID,
     action: "stop",
     ok: true,
     ...overrides,
   };
+}
+
+function listPayload(subagents: ProviderSubagentListPayload["subagents"]) {
+  return {
+    requestId: "request-2",
+    parentAgentId: PARENT_ID,
+    subagents,
+    error: null,
+  } satisfies ProviderSubagentListPayload;
 }
 
 afterEach(() => {
@@ -82,7 +90,7 @@ afterEach(() => {
 });
 
 describe("useProviderSubagentControl", () => {
-  it("addresses the provider's control id and blocks a second press until the reply lands", async () => {
+  it("addresses the row id and blocks a second press until the reply lands", async () => {
     let answer: (payload: ProviderSubagentControlPayload) => void = () => undefined;
     const controlProviderSubagent = vi.fn(
       () =>
@@ -99,7 +107,7 @@ describe("useProviderSubagentControl", () => {
     act(() => result.current.run("stop"));
     expect(controlProviderSubagent).toHaveBeenCalledWith({
       parentAgentId: PARENT_ID,
-      subagentId: CONTROL_ID,
+      subagentId: SUBAGENT_ID,
       action: "stop",
     });
     expect(result.current.pendingAction).toBe("stop");
@@ -138,5 +146,71 @@ describe("useProviderSubagentControl", () => {
         .getState()
         .descriptors.get(providerSubagentKey(SERVER_ID, PARENT_ID, SUBAGENT_ID))?.status,
     ).toBe("running");
+  });
+
+  it("refreshes the list and shows a plain sentence when the row is gone", async () => {
+    const listProviderSubagents = vi.fn(async () => listPayload([]));
+    const controlProviderSubagent = vi.fn(async () =>
+      controlPayload({
+        ok: false,
+        code: "subagent_missing",
+        reason: "Provider subagent not found",
+      }),
+    );
+    useSessionStore.getState().initializeSession(SERVER_ID, {
+      controlProviderSubagent,
+      listProviderSubagents,
+    } as unknown as DaemonClient);
+    useProviderSubagentStore.getState().applyUpdate(SERVER_ID, {
+      kind: "upsert",
+      subagent: {
+        id: SUBAGENT_ID,
+        parentAgentId: PARENT_ID,
+        provider: "pi",
+        title: "worker",
+        description: null,
+        status: "running",
+        createdAt: "2026-11-05T10:00:00.000Z",
+        updatedAt: "2026-11-05T10:00:00.000Z",
+        toolCallId: null,
+        capabilities: ["stop", "background"],
+      },
+    });
+    const onError = vi.fn();
+    const { result } = renderHook(() => useProviderSubagentControl(TARGET), {
+      wrapper: makeWrapper(onError),
+    });
+
+    await act(async () => result.current.run("stop"));
+
+    expect(listProviderSubagents).toHaveBeenCalledWith(PARENT_ID);
+    expect(onError).toHaveBeenCalledWith(i18n.t("subagents.controlSubagentMissing"));
+    // The provider's internal wording must never reach the user.
+    expect(onError).not.toHaveBeenCalledWith("Provider subagent not found");
+    await vi.waitFor(() => expect(useProviderSubagentStore.getState().descriptors.size).toBe(0));
+  });
+
+  it("shows a plain sentence when the row has no control id", async () => {
+    seedClient(vi.fn(async () => controlPayload({ ok: false, code: "no_control_id" })));
+    const onError = vi.fn();
+    const { result } = renderHook(() => useProviderSubagentControl(TARGET), {
+      wrapper: makeWrapper(onError),
+    });
+
+    await act(async () => result.current.run("stop"));
+
+    expect(onError).toHaveBeenCalledWith(i18n.t("subagents.controlUnaddressable"));
+  });
+
+  it("shows a plain sentence when the provider exposes no control channel", async () => {
+    seedClient(vi.fn(async () => controlPayload({ ok: false, code: "no_control_channel" })));
+    const onError = vi.fn();
+    const { result } = renderHook(() => useProviderSubagentControl(TARGET), {
+      wrapper: makeWrapper(onError),
+    });
+
+    await act(async () => result.current.run("stop"));
+
+    expect(onError).toHaveBeenCalledWith(i18n.t("subagents.controlChannelUnavailable"));
   });
 });

@@ -29,7 +29,6 @@ function descriptor(
     createdAt: "2026-07-12T10:00:00.000Z",
     updatedAt: "2026-07-12T10:00:00.000Z",
     toolCallId: null,
-    controlId: "run-1",
     capabilities: ["stop", "background"],
     ...overrides,
   };
@@ -475,7 +474,6 @@ describe("provider subagent client store", () => {
         createdAt: "2026-07-12T10:00:00.000Z",
         updatedAt: "2026-07-12T10:00:00.000Z",
         toolCallId: null,
-        controlId: "run-1",
         capabilities: ["stop", "background"],
       },
     });
@@ -980,7 +978,7 @@ describe("control facts a merge does not repeat", () => {
     );
   }
 
-  test("keeps the capabilities and controlId a running upsert omits", () => {
+  test("keeps the capabilities a running upsert omits", () => {
     const store = useProviderSubagentStore.getState();
     store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
 
@@ -989,45 +987,24 @@ describe("control facts a merge does not repeat", () => {
       kind: "upsert",
       subagent: descriptor({
         updatedAt: "2026-07-12T10:00:05.000Z",
-        controlId: undefined,
         capabilities: undefined,
       }),
     });
 
-    expect(stored()?.controlId).toBe("run-1");
     expect(stored()?.capabilities).toEqual(["stop", "background"]);
-    expect(controls()).toEqual({ id: "run-1", actions: ["stop", "background"] });
-  });
-
-  test("drops the capabilities when the run identity changes", () => {
-    const store = useProviderSubagentStore.getState();
-    store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
-
-    store.applyUpdate(SERVER_ID, {
-      kind: "upsert",
-      subagent: descriptor({
-        updatedAt: "2026-07-12T10:00:06.000Z",
-        controlId: "run-2",
-        capabilities: undefined,
-      }),
-    });
-
-    expect(stored()?.controlId).toBe("run-2");
-    expect(stored()?.capabilities).toBeUndefined();
-    expect(controls()).toBeNull();
+    expect(controls()).toEqual({ actions: ["stop", "background"] });
   });
 
   test("drops the capabilities once the row is no longer running", () => {
     const store = useProviderSubagentStore.getState();
     store.replaceList(SERVER_ID, PARENT_ID, [descriptor()]);
-    expect(controls()).toEqual({ id: "run-1", actions: ["stop", "background"] });
+    expect(controls()).toEqual({ actions: ["stop", "background"] });
 
     store.applyUpdate(SERVER_ID, {
       kind: "upsert",
       subagent: descriptor({
         status: "completed",
         updatedAt: "2026-07-12T10:00:09.000Z",
-        controlId: undefined,
         capabilities: undefined,
       }),
     });
@@ -1041,12 +1018,11 @@ describe("control facts a merge does not repeat", () => {
       kind: "upsert",
       subagent: descriptor({
         updatedAt: "2026-07-12T10:00:03.000Z",
-        controlId: "run-9",
         capabilities: ["background"],
       }),
     });
 
-    expect(controls()).toEqual({ id: "run-9", actions: ["background"] });
+    expect(controls()).toEqual({ actions: ["background"] });
   });
 
   test("replaces the capabilities with a new explicit list", () => {
@@ -1057,13 +1033,11 @@ describe("control facts a merge does not repeat", () => {
       kind: "upsert",
       subagent: descriptor({
         updatedAt: "2026-07-12T10:00:07.000Z",
-        controlId: undefined,
         capabilities: ["background"],
       }),
     });
 
-    expect(stored()?.controlId).toBe("run-1");
-    expect(controls()).toEqual({ id: "run-1", actions: ["background"] });
+    expect(controls()).toEqual({ actions: ["background"] });
   });
 
   test("honours an explicit empty capability list on a running upsert", () => {
@@ -1074,7 +1048,6 @@ describe("control facts a merge does not repeat", () => {
       kind: "upsert",
       subagent: descriptor({
         updatedAt: "2026-07-12T10:00:08.000Z",
-        controlId: undefined,
         capabilities: [],
       }),
     });
@@ -1124,12 +1097,10 @@ describe("control facts a merge does not repeat", () => {
       descriptor({
         status: "completed",
         updatedAt: "2026-07-12T10:00:09.000Z",
-        controlId: undefined,
         capabilities: undefined,
       }),
     ]);
 
-    expect(stored()?.controlId).toBeUndefined();
     expect(stored()?.capabilities).toBeUndefined();
     expect(controls()).toBeNull();
   });

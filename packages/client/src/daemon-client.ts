@@ -768,7 +768,7 @@ export type ProviderSubagentControlPayload = Extract<
 >["payload"];
 export interface ProviderSubagentControlRequest {
   parentAgentId: string;
-  /** The provider's own run id from the descriptor's `controlId`, never the descriptor `id`. */
+  /** The row `id` from the list response, which the daemon maps to the provider's run id. */
   subagentId: string;
   action: ProviderSubagentControlPayload["action"];
 }

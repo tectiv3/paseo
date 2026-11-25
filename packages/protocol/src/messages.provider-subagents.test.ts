@@ -56,6 +56,22 @@ describe("provider subagent protocol", () => {
           subagentId: "child-1",
           action: "background",
           ok: false,
+          code: "subagent_missing",
+          reason: "This subagent is no longer listed for the agent.",
+        },
+      }),
+    ).toMatchObject({ payload: { ok: false, action: "background", code: "subagent_missing" } });
+
+    // A provider refusal carries its own sentence and no code.
+    expect(
+      SessionOutboundMessageSchema.parse({
+        type: "agent.provider_subagents.control.response",
+        payload: {
+          requestId: "request-1",
+          parentAgentId: "parent-1",
+          subagentId: "child-1",
+          action: "background",
+          ok: false,
           reason: "background applies to foreground single-mode runs only",
         },
       }),
@@ -79,7 +95,6 @@ describe("provider subagent protocol", () => {
               createdAt: "2026-11-05T10:00:00.000Z",
               updatedAt: "2026-11-05T10:00:00.000Z",
               toolCallId: "call-1",
-              controlId: "run-1",
               capabilities: ["stop"],
             },
           ],
@@ -87,7 +102,7 @@ describe("provider subagent protocol", () => {
         },
       }),
     ).toMatchObject({
-      payload: { subagents: [{ controlId: "run-1", capabilities: ["stop"] }] },
+      payload: { subagents: [{ capabilities: ["stop"] }] },
     });
   });
 

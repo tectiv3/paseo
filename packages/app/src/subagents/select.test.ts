@@ -146,7 +146,7 @@ describe("selectSubagentsForParent", () => {
     ).toBe("Codex worker · 4.2k tokens");
   });
 
-  it("carries the provider's control handle only when it offers an action", () => {
+  it("carries the provider's offered actions only when there is at least one", () => {
     const store = useProviderSubagentStore.getState();
     const base = {
       parentAgentId: "parent-a",
@@ -163,17 +163,16 @@ describe("selectSubagentsForParent", () => {
       subagent: {
         ...base,
         id: "controllable",
-        controlId: "run-1",
         capabilities: ["stop", "background"],
       },
     });
     store.applyUpdate(SERVER_ID, {
       kind: "upsert",
-      subagent: { ...base, id: "uncontrolled", controlId: "run-2" },
+      subagent: { ...base, id: "uncontrolled" },
     });
     store.applyUpdate(SERVER_ID, {
       kind: "upsert",
-      subagent: { ...base, id: "no-actions", controlId: "run-3", capabilities: [] },
+      subagent: { ...base, id: "no-actions", capabilities: [] },
     });
 
     const rows = selectProviderSubagentsForParent(
@@ -184,7 +183,6 @@ describe("selectSubagentsForParent", () => {
     const controlsByRow = new Map(rows.map((row) => [row.id, row.controls]));
 
     expect(controlsByRow.get("controllable")).toEqual({
-      id: "run-1",
       actions: ["stop", "background"],
     });
     // No capabilities (control service unavailable) and an empty list both mean no controls at all.

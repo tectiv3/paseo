@@ -63,7 +63,7 @@ interface ProviderSubagentState {
 /** The stored facts a control reply carries for the row it acted on. */
 export interface ProviderSubagentControlResult {
   parentAgentId: string;
-  /** The descriptor id, not the control id the request addressed. */
+  /** The row id, which is also the id the request addressed. */
   subagentId: string;
   status?: ProviderSubagentStatus;
   capabilities?: ProviderSubagentCapability[];
@@ -191,9 +191,7 @@ function settleTimeline(
  * wire field is nullable, so an omitted value always arrives as `undefined`: `??` and
  * `!== undefined` read the same here, and an explicit `null` needs no branch.
  *
- * Two cases carry nothing: a row that is no longer running, whose buttons would act on a finished
- * run, and a row whose `controlId` changed, whose stored capabilities describe a different run.
- * Nothing on the wire clears `controlId`; only `replaceList` drops it.
+ * A row that is no longer running carries nothing: its buttons would act on a finished run.
  *
  * COMPAT(providerSubagentControls): added in v0.15.2, remove after 2027-05-15 once the daemon
  * writes list-read capabilities back to its store. It already persists capabilities from control
@@ -207,12 +205,9 @@ function carryControlFields(
 ): ProviderSubagentDescriptorPayload {
   if (!previous) return incoming;
   if (incoming.status !== "running") return incoming;
-  if (incoming.controlId !== undefined && incoming.controlId !== previous.controlId)
-    return incoming;
   return {
     ...incoming,
     capabilities: incoming.capabilities ?? previous.capabilities,
-    controlId: incoming.controlId ?? previous.controlId,
   };
 }
 

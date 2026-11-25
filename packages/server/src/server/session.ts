@@ -29,6 +29,7 @@ import type {
 import type { ProviderSubagentDescriptor } from "./agent/provider-subagents/store.js";
 import type {
   ProviderSubagentCapability,
+  ProviderSubagentControlRefusalCode,
   ProviderSubagentStatus,
 } from "./agent/provider-subagents/control.js";
 import type { MessageReceipts } from "./message-receipts/index.js";
@@ -670,7 +671,6 @@ function toProviderSubagentPayload(
     cwd: subagent.cwd,
     subtitle: subagent.subtitle,
     parentSubagentId: subagent.parentSubagentId,
-    ...(subagent.controlId ? { controlId: subagent.controlId } : {}),
     ...(capabilities ? { capabilities } : {}),
   };
 }
@@ -8715,6 +8715,7 @@ export class Session {
   ): Promise<void> {
     const respond = (result: {
       ok: boolean;
+      code?: ProviderSubagentControlRefusalCode;
       reason?: string;
       status?: ProviderSubagentStatus;
       capabilities?: ProviderSubagentCapability[];
@@ -8728,6 +8729,7 @@ export class Session {
             subagentId: msg.subagentId,
             action: msg.action,
             ok: result.ok,
+            ...(result.code === undefined ? {} : { code: result.code }),
             ...(result.reason === undefined ? {} : { reason: result.reason }),
             ...(result.status === undefined ? {} : { status: result.status }),
             ...(result.capabilities === undefined ? {} : { capabilities: result.capabilities }),

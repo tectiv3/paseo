@@ -2085,6 +2085,10 @@ export const fr: TranslationResources = {
     backgroundAction: "Envoyer {{label}} en arrière-plan",
     backgroundTooltip: "Envoyer le sous-agent en arrière-plan",
     controlFailed: "Impossible de contrôler le sous-agent",
+    controlSubagentMissing: "Ce sous-agent n'est plus disponible.",
+    controlUnaddressable: "Ce sous-agent ne prend pas en charge cette action.",
+    controlChannelUnavailable:
+      "Cet hôte ne peut pas encore contrôler les sous-agents de cet agent.",
     archiveFinishedAction: "Archiver les sous-agents terminés",
     archiveFinishedRetry: "Réessayer ({{failed}}/{{total}})",
     runningForAccessibility: "{{label}}, en cours depuis {{duration}}",

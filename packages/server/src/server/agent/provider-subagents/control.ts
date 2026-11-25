@@ -9,6 +9,18 @@ export type ProviderSubagentStatus = (typeof PROVIDER_SUBAGENT_STATUSES)[number]
 export const PROVIDER_SUBAGENT_CAPABILITIES = ["stop", "background"] as const;
 export type ProviderSubagentCapability = (typeof PROVIDER_SUBAGENT_CAPABILITIES)[number];
 
+/**
+ * Why the daemon itself refused a control request. Machine-readable so a client branches on it
+ * instead of matching reason prose; a provider refusal carries no code.
+ */
+export const PROVIDER_SUBAGENT_CONTROL_REFUSAL_CODES = [
+  "subagent_missing",
+  "no_control_channel",
+  "no_control_id",
+] as const;
+export type ProviderSubagentControlRefusalCode =
+  (typeof PROVIDER_SUBAGENT_CONTROL_REFUSAL_CODES)[number];
+
 export type ProviderSubagentControlAction = ProviderSubagentCapability;
 
 /** One row of a provider's control listing, keyed by the provider's own run id. */
