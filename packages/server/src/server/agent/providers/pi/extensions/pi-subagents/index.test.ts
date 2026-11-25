@@ -319,6 +319,260 @@ describe("pi-subagents adapter", () => {
     expect(events.filter((event) => event.event.type === "timeline").length).toBeGreaterThan(0);
   });
 
+  test("a multi-child settle drops the row it re-keys and leaves the children", () => {
+    const host = createPiExtensionHost();
+    const args = { agent: "scout", task: "Fan out" };
+    // The spawn row exists before the settle, so the removal has something to drop.
+    host.mapToolCall({
+      callId: "call-1",
+      toolName: "subagent",
+      args,
+      status: "running",
+      result: null,
+    });
+    const settled = host.mapToolCall({
+      callId: "call-1",
+      toolName: "subagent",
+      args,
+      status: "completed",
+      result: {
+        details: {
+          mode: "parallel",
+          runId: "run-1",
+          results: [
+            { index: 0, agent: "scout", subagentId: "run-a", success: true },
+            { index: 1, agent: "reviewer", subagentId: "run-b", success: true },
+          ],
+        },
+      },
+    })?.subagents;
+    expect(settled).toEqual([
+      {
+        type: "upsert",
+        id: "call-1:0",
+        title: "scout",
+        description: "Fan out",
+        toolCallId: "call-1",
+        controlId: "run-a",
+        status: "completed",
+      },
+      {
+        type: "upsert",
+        id: "call-1:1",
+        title: "reviewer",
+        description: "Fan out",
+        toolCallId: "call-1",
+        controlId: "run-b",
+        status: "completed",
+      },
+      { type: "remove", id: "call-1" },
+    ]);
+
+    const store = new ProviderSubagentStore();
+    for (const event of settled ?? []) store.apply("parent", "pi", event);
+    expect(store.get("parent", "call-1")).toBeNull();
+    expect(store.list("parent").map((row) => row.id)).toEqual(["call-1:0", "call-1:1"]);
+  });
+
+  test("a bg_wait fan-out drops the spawn row holding the run's control id", () => {
+    const host = createPiExtensionHost();
+    const spawned = host.mapToolCall({
+      callId: "call-1",
+      toolName: "subagent",
+      args: { agent: "scout", task: "Inspect", async: true },
+      status: "completed",
+      result: {
+        details: {
+          mode: "single",
+          runId: "run-1",
+          asyncId: "run-1",
+          asyncDir: "/tmp/x",
+          results: [],
+        },
+      },
+    })?.subagents;
+    const waited = host.mapToolCall({
+      callId: "wait-1",
+      toolName: "bg_wait",
+      args: {},
+      status: "completed",
+      result: {
+        details: {
+          mode: "management",
+          results: [],
+          completions: [
+            {
+              runId: "run-1",
+              results: [
+                { index: 0, agent: "scout", success: true },
+                { index: 1, agent: "reviewer", success: true },
+              ],
+            },
+          ],
+        },
+      },
+    })?.subagents;
+    expect(waited).toEqual([
+      expect.objectContaining({ type: "upsert", id: "call-1:0" }),
+      expect.objectContaining({ type: "upsert", id: "call-1:1" }),
+      { type: "remove", id: "call-1" },
+    ]);
+
+    const store = new ProviderSubagentStore();
+    for (const event of spawned ?? []) store.apply("parent", "pi", event);
+    expect(store.get("parent", "call-1")?.controlId).toBe("run-1");
+    for (const event of waited ?? []) store.apply("parent", "pi", event);
+    expect(store.get("parent", "call-1")).toBeNull();
+  });
+
+  test("a one-child settle keeps the spawn row and removes nothing", () => {
+    const host = createPiExtensionHost();
+    const args = { agent: "scout", task: "Inspect" };
+    host.mapToolCall({
+      callId: "call-1",
+      toolName: "subagent",
+      args,
+      status: "running",
+      result: null,
+    });
+    const settled = host.mapToolCall({
+      callId: "call-1",
+      toolName: "subagent",
+      args,
+      status: "completed",
+      result: {
+        details: {
+          mode: "single",
+          runId: "run-1",
+          results: [{ agent: "scout", subagentId: "run-a", success: true }],
+        },
+      },
+    })?.subagents;
+    expect(settled).toEqual([
+      {
+        type: "upsert",
+        id: "call-1",
+        title: "scout",
+        description: "Inspect",
+        toolCallId: "call-1",
+        controlId: "run-a",
+        status: "completed",
+      },
+    ]);
+    expect(settled?.some((event) => event.type === "remove")).toBe(false);
+  });
+
+  test("a foreground spawn converted to a background run keeps its row", () => {
+    const host = createPiExtensionHost();
+    const args = { agent: "scout", task: "Inspect" };
+    host.mapToolCall({
+      callId: "call-1",
+      toolName: "subagent",
+      args,
+      status: "running",
+      result: null,
+    });
+    const backgrounded = host.mapToolCall({
+      callId: "call-1",
+      toolName: "subagent",
+      args,
+      status: "completed",
+      result: {
+        details: {
+          mode: "single",
+          runId: "run-1",
+          asyncId: "run-1",
+          asyncDir: "/tmp/x",
+          results: [],
+        },
+      },
+    })?.subagents;
+    // Same id on both emissions: removing it would drop a row the run is still publishing to.
+    expect(backgrounded).toEqual([
+      {
+        type: "upsert",
+        id: "call-1",
+        title: "scout",
+        description: "Inspect",
+        toolCallId: "call-1",
+        controlId: "run-1",
+        status: "running",
+      },
+    ]);
+  });
+
+  test("replays a multi-child settle with the same removal as live", async () => {
+    const args = { agent: "scout", task: "Fan out" };
+    const details = {
+      mode: "parallel",
+      runId: "run-1",
+      results: [
+        { index: 0, agent: "scout", subagentId: "run-a", success: true },
+        { index: 1, agent: "reviewer", subagentId: "run-b", success: true },
+      ],
+    };
+    const events = await verifySubagentFixture({
+      provenance: {
+        package: "pi-subagents",
+        version: "synthetic",
+        sourceCommit: "synthetic",
+        piVersion: "synthetic",
+        captureDate: "synthetic",
+      },
+      events: [
+        { type: "tool_execution_start", toolCallId: "call-1", toolName: "subagent", args },
+        {
+          type: "tool_execution_end",
+          toolCallId: "call-1",
+          toolName: "subagent",
+          result: { content: [{ type: "text", text: "2/2 succeeded" }], details },
+        },
+      ],
+      messages: [
+        {
+          role: "assistant",
+          content: [{ type: "toolCall", id: "call-1", name: "subagent", arguments: args }],
+        },
+        {
+          role: "toolResult",
+          toolCallId: "call-1",
+          toolName: "subagent",
+          content: [{ type: "text", text: "2/2 succeeded" }],
+          details,
+        },
+      ],
+    });
+    expect(events.map((event) => event.event)).toEqual([
+      {
+        type: "upsert",
+        id: "call-1",
+        title: "scout",
+        description: "Fan out",
+        toolCallId: "call-1",
+        status: "running",
+      },
+      {
+        type: "upsert",
+        id: "call-1:0",
+        title: "scout",
+        description: "Fan out",
+        toolCallId: "call-1",
+        controlId: "run-a",
+        status: "completed",
+      },
+      {
+        type: "upsert",
+        id: "call-1:1",
+        title: "reviewer",
+        description: "Fan out",
+        toolCallId: "call-1",
+        controlId: "run-b",
+        status: "completed",
+      },
+      { type: "remove", id: "call-1" },
+    ]);
+  });
+
   test("missing child file produces no timeline", async () => {
     expect(await mapPiChildSession("child", "/does-not-exist/pi-child.jsonl")).toEqual([]);
   });

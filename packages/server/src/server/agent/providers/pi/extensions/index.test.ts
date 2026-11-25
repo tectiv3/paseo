@@ -80,6 +80,57 @@ describe("Pi extension host", () => {
       await rm(dir, { recursive: true, force: true });
     }
   });
+  test("a removed row stops following its child transcript", async () => {
+    const dir = await mkdtemp(join(tmpdir(), "paseo-pi-removed-child-"));
+    const file = join(dir, "child.jsonl");
+    const received: string[] = [];
+    const child = (text: string) =>
+      `{"type":"message","message":{"role":"assistant","content":[{"type":"text","text":"${text}"}]}}\n`;
+    const host = new PiExtensionHost([
+      {
+        id: "child",
+        createSession: () => ({
+          mapToolCall: (call) =>
+            call.toolName === "spawn"
+              ? {
+                  subagents: [{ type: "upsert", id: "child-1", status: "running" }],
+                  childSessions: [{ id: "child-1", file }],
+                }
+              : { subagents: [{ type: "remove", id: "child-1" }] },
+        }),
+      },
+    ]);
+    try {
+      host.follow((event) => {
+        if (event.type === "provider_subagent" && event.event.type === "timeline") {
+          received.push(JSON.stringify(event.event.item));
+        }
+      });
+      await writeFile(file, child("FIRST"));
+      host.mapToolCall({
+        callId: "x",
+        toolName: "spawn",
+        args: {},
+        status: "completed",
+        result: null,
+      });
+      await expect.poll(() => received.length).toBe(1);
+      // The row is gone, so its replacements own the file: nothing may append under the old id.
+      host.mapToolCall({
+        callId: "y",
+        toolName: "supersede",
+        args: {},
+        status: "completed",
+        result: null,
+      });
+      await appendFile(file, child("SECOND"));
+      await new Promise((resolve) => setTimeout(resolve, 400));
+      expect(received).toHaveLength(1);
+    } finally {
+      host.close();
+      await rm(dir, { recursive: true, force: true });
+    }
+  });
   test("generated stats yield to a producer-authored subtitle", async () => {
     const dir = await mkdtemp(join(tmpdir(), "paseo-pi-authored-subtitle-"));
     const file = join(dir, "child.jsonl");

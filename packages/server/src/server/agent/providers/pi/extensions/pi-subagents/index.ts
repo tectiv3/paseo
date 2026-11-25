@@ -237,8 +237,10 @@ export const piSubagents: PiExtension = {
     ) => {
       const subagents: NonNullable<PiExtensionToolMapping["subagents"]> = [];
       const childSessions: NonNullable<PiExtensionToolMapping["childSessions"]> = [];
+      const settled = new Set<string>();
       for (const [index, row] of rows.entries()) {
         const id = rows.length === 1 ? owner : `${owner}:${row.index ?? index}`;
+        settled.add(id);
         // A finished row carries the run's totals, so it settles the subtitle the follower was
         // updating while the child ran.
         const subtitle = buildPiSubagentSubtitle({
@@ -263,6 +265,15 @@ export const piSubagents: PiExtension = {
           readSessions.add(row.sessionFile);
           childSessions.push({ id, file: row.sessionFile });
         }
+      }
+      // Several children re-key the run onto one row each, and the row the spawn created then
+      // addresses nothing: its control id is the superseded run's, so no request can reach a run
+      // through it. Drop it in the emission that creates its replacements, after them, so a client
+      // that applies these events in order never holds the call with no row at all. An emission
+      // that still emits `owner` — one child, or a running spawn re-upserted as a background run —
+      // must not remove it, and an emission with no rows says nothing about the owner either way.
+      if (rows.length > 0 && !settled.has(owner)) {
+        subagents.push({ type: "remove", id: owner });
       }
       return { subagents, childSessions };
     };

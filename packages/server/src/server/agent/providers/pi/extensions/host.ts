@@ -232,6 +232,11 @@ export class PiExtensionHost {
     const finished = (mapping.subagents ?? []).flatMap((event) =>
       event.type === "upsert" && event.status && event.status !== "running" ? [event.id] : [],
     );
+    // A removed row is superseded by the rows that replaced it, which own the child files from
+    // here on: reading on would append timeline to an id no descriptor exists for.
+    const removed = (mapping.subagents ?? []).flatMap((event) =>
+      event.type === "remove" ? [event.id] : [],
+    );
     const reads = [
       ...new Set([...(mapping.childSessions ?? []).map(({ id }) => id), ...finished]),
     ].flatMap((id) => {
@@ -239,6 +244,7 @@ export class PiExtensionHost {
       return follower ? [this.readFollower(id, follower)] : [];
     });
     for (const id of finished) this.followers.delete(id);
+    for (const id of removed) this.followers.delete(id);
     await Promise.all(reads);
     return [];
   }
