@@ -209,6 +209,18 @@ content and the ancestor claim is true. Then it converts the _next_ sync from 21
 | **W3** | hot files: composer, `agent-stream`, `left-sidebar`, `agent-panel`, `background-work`, `keyboard`, diff, i18n                                                                                                                       | app build + e2e subset |
 | **W4** | the epoch's behavioural features: `#10190` existing worktrees, `#10148/#10279/#10280` forge watches, `#9757` message queueing, `#10193` antigravity rewrite, `#10189` browser host register, `#10231` width presets                 | full §5                |
 
+**Wave-gating correction — learned in W0, 2026-11-25.** The wire layer cannot be gated alone.
+`packages/protocol` is a shared contract: landing it without its consumers left the whole repo red
+on typecheck at four sites — the client capability record, both permission maps in
+`authorization/operation-permissions.ts`, and a union narrowed from `interrupt|steer` to
+`interrupt|queue|steer` in `session.ts`. W0 therefore needed a follow-up commit (`c821944e6`) before
+any hook would pass, and the wave before it had to bypass `--no-verify`.
+
+Rule for the remaining waves: **a wave is green or it is not done**, and any wave that changes the
+protocol must carry its consumer updates in the same commit series. When a protocol addition arrives
+with semantics we are not implementing yet (`queue` belongs to #9757), degrade it explicitly at the
+consumer — a named local narrowing with a comment — rather than widening a type or casting.
+
 You chose **all of W0–W4**, so W4 is in scope. It is last because it changes behaviour, not
 because it is optional.
 
