@@ -186,12 +186,20 @@ atomic; you review the result in dependency order:
 
 ### Path B — apply waves (if Phase 0 fails)
 
-Record ancestry first, because it is free and permanently cheaper:
+Apply the window diff per wave, commit per wave:
 
 ```sh
-git merge --no-ff -s ours v0.17.4      # touches no file, records the merge
-git apply -3 <patch>                    # then apply per wave, commit per wave
+git apply -3 <wave patch>   # one commit per wave
 ```
+
+**Do not record the ancestry merge first — measured, 2026-11-25.** `git merge --no-ff -s ours v0.17.4`
+was run on `sync/0.17.4` and dropped. It succeeds and touches no file, but it makes git believe the
+fork is _up to date with v0.17.4 and has deliberately reverted it_, while the tree is still 0.15.2
+content. The next upstream merge then recomputes against `v0.17.4` as the base and reports **354**
+conflicted paths instead of 213 — because every v0.17.4 file now looks like our own deletion.
+
+Do it in **Phase 5, after the waves** (and any later sync), when the tree actually contains v0.17.4
+content and the ancestor claim is true. Then it converts the _next_ sync from 213 conflicts to 69.
 
 | Wave   | Content                                                                                                                                                                                                                             | Gate                   |
 | ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
@@ -309,11 +317,13 @@ Take merge unless the history matters enough to pay for it on every machine that
 
 ### Steps
 
-1. Land `sync/0.17.4` per the table above.
-2. Push `casa`, deploy, run the checks above.
-3. Remove the spike worktrees and branches (`/tmp/spike-0174`, `/tmp/paseo-rebase-trial`,
+1. Record ancestry now that it is true: `git merge --no-ff -s ours v0.17.4`. The tree already
+   contains v0.17.4's content, so this changes nothing and buys the cheap base for the next sync.
+2. Land `sync/0.17.4` per the table above.
+3. Push `casa`, deploy, run the checks above.
+4. Remove the spike worktrees and branches (`/tmp/spike-0174`, `/tmp/paseo-rebase-trial`,
    `trial/upstream-rebase`).
-4. Do not tag the fork unless you want a version scheme; `daemonVersion` stays `0.17.4`, which will
+5. Do not tag the fork unless you want a version scheme; `daemonVersion` stays `0.17.4`, which will
    be ambiguous in bug reports against upstream. That is the cost you accepted in §0.
 
 **Rollback**: `main` at `87d08ff14` is the ref. On casa: `git reset --hard <prev>` +
