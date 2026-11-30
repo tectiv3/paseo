@@ -706,6 +706,7 @@ export interface AgentPermissionResult {
 }
 
 export interface AgentUsageSession {
+  launch?: import("@getpaseo/plugin/server/provider").ProviderLaunch;
   provider: string;
   model?: string;
   env: Record<string, string>;

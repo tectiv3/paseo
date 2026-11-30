@@ -41,6 +41,8 @@ export interface PluginProviderInstallationMetadata {
 export interface PluginUsageSourceMetadata {
   id: string;
   label: string;
+  provider?: string;
+  providers?: string[];
   icon?: string;
 }
 
@@ -175,6 +177,8 @@ const usageSourceMetadataSchema = z
   .object({
     id: z.string().min(1),
     label: z.string().min(1),
+    provider: z.string().min(1).optional(),
+    providers: z.array(z.string().min(1)).optional(),
     icon: z.string().optional(),
   })
   .strict();
