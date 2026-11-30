@@ -763,6 +763,7 @@ describe("terminal emulator runtime in a real browser", () => {
       keyUp() {},
       blur() {},
       commandCenterOpen: () => false,
+      subscribeCommandCenter: () => () => {},
     });
     const canceled = (() => {
       try {
