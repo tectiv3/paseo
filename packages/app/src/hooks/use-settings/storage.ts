@@ -77,8 +77,11 @@ export const MIN_CODE_FONT_SIZE = 9;
 export const MAX_CODE_FONT_SIZE = 22; // line-height 1.5×22=33 stays safe
 export const MAX_FONT_FAMILY_LENGTH = 200;
 export { DEFAULT_CONTENT_MAX_WIDTH };
-export const MIN_CONTENT_MAX_WIDTH = 600;
-export const MAX_CONTENT_MAX_WIDTH = 4000;
+const WIDE_CONTENT_MAX_WIDTH = 1200;
+const legacyContentMaxWidthSchema = clampedNumber(600, 4000);
+const contentWidthPresetSchema = z.enum(["default", "wide", "full"]);
+export type ContentWidthPreset = z.infer<typeof contentWidthPresetSchema>;
+type ContentWidth = ContentWidthPreset | number;
 
 export interface AppSettings {
   theme: ThemePreference;
@@ -93,10 +96,8 @@ export interface AppSettings {
   uiBaseFontSize: number; // clamped px, platform default 14 or 15
   contentFontSize: number; // clamped px, platform default 15 or 16
   codeFontSize: number; // clamped px, default 12
-  /** Max width of chat and markdown content in px; null follows the current default. */
-  contentMaxWidth: number | null;
-  /** Full-width content drops the cap entirely, keeping `contentMaxWidth` for when it is off. */
-  contentFullWidth: boolean;
+  /** Numbers preserve widths saved before presets were introduced. */
+  contentWidth: ContentWidth;
   syntaxTheme: SyntaxThemeId; // default "one"
   /** Transparency of the user's own chat-message bubble background. */
   userMessageBubbleOpacity: UserMessageBubbleOpacity;
@@ -104,6 +105,8 @@ export interface AppSettings {
   sidebarWorkspaceTrailing: SidebarWorkspaceTrailing;
   sidebarRowItems: SidebarRowItems;
   sidebarChecksDisplay: SidebarChecksDisplay;
+  /** Plugin workspace row badge items by `<pluginId>/<itemId>`; a missing key shows. */
+  sidebarPluginRowBadgeItems: Record<string, boolean>;
   /** Top-level sidebar rows in display order; empty means the default order, all visible. */
   sidebarNavItems: SidebarNavPreference[];
   /** Sidebar footer items in display order; empty means the default order, all visible. */
@@ -158,14 +161,14 @@ export const DEFAULT_CLIENT_SETTINGS: AppSettings = {
   uiBaseFontSize: DEFAULT_UI_BASE_FONT_SIZE,
   contentFontSize: DEFAULT_CONTENT_FONT_SIZE,
   codeFontSize: DEFAULT_CODE_FONT_SIZE,
-  contentMaxWidth: null,
-  contentFullWidth: false,
+  contentWidth: "default",
   syntaxTheme: "one",
   userMessageBubbleOpacity: DEFAULT_USER_MESSAGE_BUBBLE_OPACITY,
   workspaceTitleSource: "title",
   sidebarWorkspaceTrailing: "timestamp",
   sidebarRowItems: DEFAULT_SIDEBAR_ROW_ITEMS,
   sidebarChecksDisplay: DEFAULT_SIDEBAR_CHECKS_DISPLAY,
+  sidebarPluginRowBadgeItems: {},
   sidebarNavItems: [],
   sidebarFooterItems: [],
   usage: DEFAULT_USAGE_PREFERENCES,
@@ -251,11 +254,14 @@ const StoredAppSettingsSchema = z
     codeFontSize: clampedNumber(MIN_CODE_FONT_SIZE, MAX_CODE_FONT_SIZE).catch(
       DEFAULT_CODE_FONT_SIZE,
     ),
-    contentMaxWidth: z
-      .null()
-      .or(clampedNumber(MIN_CONTENT_MAX_WIDTH, MAX_CONTENT_MAX_WIDTH))
-      .catch(null),
-    contentFullWidth: z.boolean().catch(false),
+    contentWidth: contentWidthPresetSchema
+      .or(legacyContentMaxWidthSchema)
+      .optional()
+      .catch(undefined),
+    // COMPAT(contentMaxWidth): preserve the previous numeric preference.
+    contentMaxWidth: legacyContentMaxWidthSchema.nullish().catch(undefined),
+    // COMPAT(contentFullWidth): folded into the `full` preset in v0.17.4, remove after 2027-11-23.
+    contentFullWidth: z.boolean().optional().catch(undefined),
     syntaxTheme: z.string().refine(isSyntaxThemeId).catch("one"),
     userMessageBubbleOpacity: z
       .enum(USER_MESSAGE_BUBBLE_OPACITY_LEVELS)
@@ -267,6 +273,7 @@ const StoredAppSettingsSchema = z
       .enum(["iconAndText", "icon", "none"])
       .optional()
       .catch(DEFAULT_SIDEBAR_CHECKS_DISPLAY),
+    sidebarPluginRowBadgeItems: z.record(z.string(), z.boolean()).catch({}),
     sidebarNavItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
     sidebarFooterItems: z.array(z.object({ key: z.string(), visible: z.boolean() })).catch([]),
     usage: UsagePreferencesSchema,
@@ -313,9 +320,11 @@ const StoredAppSettingsSchema = z
     manageBuiltInDaemon: z.boolean().optional().catch(undefined),
     releaseChannel: z.enum(["stable", "beta"]).optional().catch(undefined),
   })
-  .transform((stored) => {
+  .transform(({ contentMaxWidth, contentFullWidth, ...stored }) => {
     const { legacyPullRequestsInSidePane, ...openInSidePane } = stored.openInSidePane;
     const needsWrite =
+      contentMaxWidth !== undefined ||
+      contentFullWidth !== undefined ||
       (stored.uiBaseFontSize === undefined && stored.uiFontSize !== undefined) ||
       stored.contentFontSize === undefined;
     const uiBaseFontSize =
@@ -334,6 +343,8 @@ const StoredAppSettingsSchema = z
     const chatDisplay = stored.chatDisplay ?? (groupsToolCalls ? "collapseToolCalls" : "full");
     return {
       ...stored,
+      contentWidth:
+        stored.contentWidth ?? (contentFullWidth ? "full" : (contentMaxWidth ?? "default")),
       openInSidePane,
       pullRequestOpenLocation:
         stored.pullRequestOpenLocation ?? (legacyPullRequestsInSidePane ? "side" : "explorer"),
@@ -507,22 +518,19 @@ export function parseTerminalScrollbackLines(value: unknown): number | null {
   );
 }
 
-export function parseContentMaxWidth(value: unknown): number | null {
-  return parseClampedFontSize(value, { min: MIN_CONTENT_MAX_WIDTH, max: MAX_CONTENT_MAX_WIDTH });
-}
-
-export function resolveContentMaxWidth(settings: Pick<AppSettings, "contentMaxWidth">): number {
-  return settings.contentMaxWidth ?? DEFAULT_CONTENT_MAX_WIDTH;
-}
-
-/**
- * Theme token for the content column. `undefined` means "no cap": every consumer styles
- * `maxWidth` from this one token, so full width needs no conditionals at the call sites.
- */
-export function resolveContentMaxWidthToken(
-  settings: Pick<AppSettings, "contentMaxWidth" | "contentFullWidth">,
-): number | undefined {
-  return settings.contentFullWidth ? undefined : resolveContentMaxWidth(settings);
+export function resolveContentMaxWidth({
+  contentWidth,
+}: Pick<AppSettings, "contentWidth">): number | undefined {
+  switch (contentWidth) {
+    case "default":
+      return DEFAULT_CONTENT_MAX_WIDTH;
+    case "wide":
+      return WIDE_CONTENT_MAX_WIDTH;
+    case "full":
+      return undefined;
+    default:
+      return contentWidth;
+  }
 }
 
 /** Fill alpha for the user message bubble; the theme turns it into a color per palette. */

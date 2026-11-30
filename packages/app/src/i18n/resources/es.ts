@@ -2711,6 +2711,10 @@ export const es: TranslationResources = {
         title: "Diseño",
         contentWidth: "Ancho del contenido",
         contentWidthHint: "Ancho máximo del chat y de los archivos Markdown en pantallas anchas",
+        contentWidthDefault: "Predeterminado",
+        contentWidthWide: "Ancho",
+        contentWidthFull: "Completo",
+        contentWidthCustom: "Ancho personalizado · {{width}} px",
         contentWidthAccessibility: "Ancho del contenido en píxeles",
         fullWidth: "Ancho completo",
         fullWidthHint:

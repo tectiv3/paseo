@@ -2714,6 +2714,10 @@ export const fr: TranslationResources = {
         contentWidth: "Largeur du contenu",
         contentWidthHint:
           "Largeur maximale de la discussion et des fichiers Markdown sur les grands écrans",
+        contentWidthDefault: "Par défaut",
+        contentWidthWide: "Large",
+        contentWidthFull: "Pleine largeur",
+        contentWidthCustom: "Largeur personnalisée · {{width}} px",
         contentWidthAccessibility: "Largeur du contenu en pixels",
         fullWidth: "Pleine largeur",
         fullWidthHint:

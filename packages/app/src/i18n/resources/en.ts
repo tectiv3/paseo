@@ -2782,7 +2782,11 @@ export const en = {
       layout: {
         title: "Layout",
         contentWidth: "Content width",
-        contentWidthHint: "Max width of chat and Markdown files on wide screens",
+        contentWidthHint: "Width of chat, composer, and Markdown previews",
+        contentWidthDefault: "Default",
+        contentWidthWide: "Wide",
+        contentWidthFull: "Full",
+        contentWidthCustom: "Custom width · {{width}} px",
         contentWidthAccessibility: "Content width in pixels",
         fullWidth: "Full width",
         fullWidthHint: "Ignore the width above and let chat and Markdown fill the screen",
