@@ -1,9 +1,10 @@
+import { AppearanceText as Text } from "@/appearance/text";
 import { Buffer } from "buffer";
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import type { TFunction } from "i18next";
 import { useTranslation } from "react-i18next";
-import { Text, View } from "react-native";
-import { StyleSheet } from "react-native-unistyles";
+import { View } from "react-native";
+import { StyleSheet, withUnistyles } from "react-native-unistyles";
 import {
   SYNTAX_THEME_OPTIONS,
   type SyntaxThemeId,
@@ -11,16 +12,12 @@ import {
 } from "@getpaseo/highlight";
 import { DropdownMenu, DropdownMenuContent, DropdownMenuItem } from "@/components/ui/dropdown-menu";
 import { DropdownTrigger } from "@/components/ui/dropdown-trigger";
-import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
 import { SettingsCard, SettingsRow } from "@/components/settings";
-import { Switch } from "@/components/ui/switch";
 import { ThemePicker } from "@/appearance/theme-picker";
 import { Button } from "@/components/ui/button";
-import {
-  EditingTextInput as TextInput,
-  type EditingTextInputHandle,
-} from "@/components/ui/text-input";
+import { SegmentedControl, type SegmentedControlOption } from "@/components/ui/segmented-control";
+import { EditingTextInput, type EditingTextInputHandle } from "@/components/ui/text-input";
 import {
   MAX_CODE_FONT_SIZE,
   MAX_CONTENT_FONT_SIZE,
@@ -29,11 +26,10 @@ import {
   MIN_CONTENT_FONT_SIZE,
   MIN_UI_BASE_FONT_SIZE,
   parseClampedFontSize,
-  parseContentMaxWidth,
-  resolveContentMaxWidth,
   sanitizeFontFamily,
   useAppSettings,
   type AppSettings,
+  type ContentWidthPreset,
 } from "@/hooks/use-settings";
 import {
   DEFAULT_MONO_FONT_STACK,
@@ -50,6 +46,12 @@ import {
 } from "@/agent-stream/use-chat-background";
 import { settingsStyles } from "@/styles/settings";
 import { AppearancePreview } from "./appearance-preview";
+
+// Subscribe the input leaf to numeric theme changes without resetting its editing state.
+const TextInput = withUnistyles(EditingTextInput, (theme) => {
+  void theme.fontSize;
+  return {};
+});
 
 // Platform default stacks can be the bare native tokens ("normal"/"monospace");
 // those read as a bug, so show a human label in the placeholder instead.
@@ -139,7 +141,7 @@ interface FontSizeRowProps {
   draft: string;
   withBorder?: boolean;
   onChangeDraft: (value: string) => void;
-  onCommit: () => void;
+  onCommit: () => string;
 }
 
 function FontSizeRow({
@@ -151,6 +153,12 @@ function FontSizeRow({
   onChangeDraft,
   onCommit,
 }: FontSizeRowProps) {
+  const inputRef = useRef<EditingTextInputHandle>(null);
+  const handleCommit = useCallback(() => {
+    const committed = onCommit();
+    inputRef.current?.replaceText(committed);
+  }, [onCommit]);
+
   return (
     <View style={withBorder ? styles.rowWithBorder : settingsStyles.row}>
       <View style={settingsStyles.rowContent}>
@@ -159,10 +167,11 @@ function FontSizeRow({
       </View>
       <View style={styles.sizeField}>
         <TextInput
+          ref={inputRef}
           initialValue={draft}
           onChangeText={onChangeDraft}
-          onBlur={onCommit}
-          onSubmitEditing={onCommit}
+          onBlur={handleCommit}
+          onSubmitEditing={handleCommit}
           keyboardType="number-pad"
           inputMode="numeric"
           selectTextOnFocus
@@ -176,98 +185,36 @@ function FontSizeRow({
 }
 
 // ---------------------------------------------------------------------------
-// Content width: numeric field (commit on blur/submit) + reset to the default
-// ---------------------------------------------------------------------------
-
-interface ContentWidthRowProps {
-  value: AppSettings["contentMaxWidth"];
-  disabled: boolean;
-  onChange: (value: AppSettings["contentMaxWidth"]) => void;
-}
-
-function ContentWidthRow({ value, disabled, onChange }: ContentWidthRowProps) {
+function ContentWidthRow({
+  value,
+  onChange,
+}: {
+  value: AppSettings["contentWidth"];
+  onChange: (value: ContentWidthPreset) => void;
+}) {
   const { t } = useTranslation();
-  const width = resolveContentMaxWidth({ contentMaxWidth: value });
-  // The field is uncontrolled, so a saved or reset width is written into it directly.
-  const input = useRef<EditingTextInputHandle>(null);
-
-  useEffect(() => {
-    input.current?.replaceText(String(width));
-  }, [width]);
-
-  const commit = useCallback(() => {
-    const next = parseContentMaxWidth(input.current?.getText()) ?? width;
-    input.current?.replaceText(String(next));
-    // Typing the width already in effect keeps following the default.
-    if (next !== width) {
-      onChange(next);
-    }
-  }, [onChange, width]);
-
-  const reset = useCallback(() => {
-    onChange(null);
-  }, [onChange]);
 
   return (
-    <View style={settingsStyles.row}>
-      <View style={settingsStyles.rowContent}>
+    <View style={styles.contentWidthRow}>
+      <View>
         <Text style={settingsStyles.rowTitle}>{t("settings.appearance.layout.contentWidth")}</Text>
         <Text style={settingsStyles.rowHint}>
-          {t("settings.appearance.layout.contentWidthHint")}
+          {typeof value === "number"
+            ? t("settings.appearance.layout.contentWidthCustom", { width: value })
+            : t("settings.appearance.layout.contentWidthHint")}
         </Text>
       </View>
-      <View style={[styles.sizeField, disabled && styles.disabledControl]}>
-        {value === null ? null : (
-          <Button
-            variant="ghost"
-            disabled={disabled}
-            onPress={reset}
-            accessibilityLabel={t("settings.appearance.layout.resetAccessibility")}
-          >
-            {t("settings.appearance.layout.reset")}
-          </Button>
-        )}
-        <TextInput
-          ref={input}
-          initialValue={String(width)}
-          editable={!disabled}
-          onBlur={commit}
-          onSubmitEditing={commit}
-          keyboardType="number-pad"
-          inputMode="numeric"
-          selectTextOnFocus
-          style={styles.widthInput}
-          accessibilityLabel={t("settings.appearance.layout.contentWidthAccessibility")}
-        />
-        <Text style={styles.unit}>px</Text>
-      </View>
-    </View>
-  );
-}
-
-// ---------------------------------------------------------------------------
-// Full width: drops the content cap without clearing the stored pixel width
-// ---------------------------------------------------------------------------
-
-interface ContentFullWidthRowProps {
-  value: boolean;
-  onChange: (value: boolean) => void;
-}
-
-function ContentFullWidthRow({ value, onChange }: ContentFullWidthRowProps) {
-  const { t } = useTranslation();
-
-  return (
-    <SettingsRow
-      label={t("settings.appearance.layout.fullWidth")}
-      hint={t("settings.appearance.layout.fullWidthHint")}
-    >
-      <Switch
-        value={value}
+      <SegmentedControl<ContentWidthPreset>
+        testID="content-width-options"
+        value={typeof value === "number" ? null : value}
         onValueChange={onChange}
-        accessibilityLabel={t("settings.appearance.layout.fullWidthAccessibility")}
+        options={[
+          { value: "default", label: t("settings.appearance.layout.contentWidthDefault") },
+          { value: "wide", label: t("settings.appearance.layout.contentWidthWide") },
+          { value: "full", label: t("settings.appearance.layout.contentWidthFull") },
+        ]}
       />
-    </SettingsRow>
+    </View>
   );
 }
 
@@ -452,16 +399,9 @@ export function AppearanceSection() {
     setCodeSizeDraft(String(settings.codeFontSize));
   }, [settings.codeFontSize]);
 
-  const handleContentMaxWidthChange = useCallback(
-    (contentMaxWidth: AppSettings["contentMaxWidth"]) => {
-      void updateSettings({ contentMaxWidth });
-    },
-    [updateSettings],
-  );
-
-  const handleContentFullWidthChange = useCallback(
-    (contentFullWidth: boolean) => {
-      void updateSettings({ contentFullWidth });
+  const handleContentWidthChange = useCallback(
+    (contentWidth: ContentWidthPreset) => {
+      void updateSettings({ contentWidth });
     },
     [updateSettings],
   );
@@ -534,6 +474,7 @@ export function AppearanceSection() {
     if (next !== settings.uiBaseFontSize) {
       void updateSettings({ uiBaseFontSize: next });
     }
+    return String(next);
   }, [settings.uiBaseFontSize, uiBaseSizeDraft, updateSettings]);
 
   const commitCodeSize = useCallback(() => {
@@ -546,6 +487,7 @@ export function AppearanceSection() {
     if (next !== settings.codeFontSize) {
       void updateSettings({ codeFontSize: next });
     }
+    return String(next);
   }, [codeSizeDraft, settings.codeFontSize, updateSettings]);
 
   const commitContentSize = useCallback(() => {
@@ -558,6 +500,7 @@ export function AppearanceSection() {
     if (next !== settings.contentFontSize) {
       void updateSettings({ contentFontSize: next });
     }
+    return String(next);
   }, [contentSizeDraft, settings.contentFontSize, updateSettings]);
 
   // Live-while-typing: the in-progress drafts drive the preview without
@@ -640,17 +583,9 @@ export function AppearanceSection() {
         </View>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.layout.title")}>
-        <SettingsCard>
-          <ContentFullWidthRow
-            value={settings.contentFullWidth}
-            onChange={handleContentFullWidthChange}
-          />
-          <ContentWidthRow
-            value={settings.contentMaxWidth}
-            disabled={settings.contentFullWidth}
-            onChange={handleContentMaxWidthChange}
-          />
-        </SettingsCard>
+        <View style={settingsStyles.card}>
+          <ContentWidthRow value={settings.contentWidth} onChange={handleContentWidthChange} />
+        </View>
       </SettingsSection>
       <SettingsSection title={t("settings.appearance.syntax.title")}>
         <View style={settingsStyles.card}>
@@ -705,9 +640,6 @@ const styles = StyleSheet.create((theme) => ({
     alignItems: "center",
     gap: theme.spacing[2],
   },
-  disabledControl: {
-    opacity: theme.opacity[50],
-  },
   sizeInput: {
     width: 64,
     minHeight: 36,
@@ -721,18 +653,10 @@ const styles = StyleSheet.create((theme) => ({
     fontSize: theme.fontSize.base,
     textAlign: "right",
   },
-  widthInput: {
-    width: 80,
-    minHeight: 36,
-    paddingVertical: theme.spacing[2],
-    paddingHorizontal: theme.spacing[3],
-    borderRadius: theme.borderRadius.md,
-    borderWidth: theme.borderWidth[1],
-    borderColor: theme.colors.border,
-    backgroundColor: theme.colors.surface2,
-    color: theme.colors.foreground,
-    fontSize: theme.fontSize.base,
-    textAlign: "right",
+  contentWidthRow: {
+    alignItems: "flex-start",
+    gap: theme.spacing[2],
+    padding: theme.spacing[4],
   },
   unit: {
     color: theme.colors.foregroundMuted,

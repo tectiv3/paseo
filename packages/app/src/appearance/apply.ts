@@ -6,6 +6,7 @@ import {
   FONT_SIZE,
   REGISTERED_THEMES,
   surfaceScrim,
+  themeContentMaxWidth,
   type Theme,
 } from "@/styles/theme";
 import { applyRootUiFont } from "./apply-root-font";
@@ -18,7 +19,7 @@ export interface AppearanceInput {
   uiBaseFontSize: number; // already clamped
   contentFontSize: number; // already clamped
   codeFontSize: number; // already clamped
-  contentMaxWidth: number | undefined; // already clamped, default resolved; undefined = no cap
+  contentMaxWidth: number | undefined; // undefined fills the available width
   userMessageBubbleAlpha: number; // resolved from `userMessageBubbleOpacity`; also drives the Markdown surfaces
   syntaxTheme: SyntaxThemeId;
 }
@@ -66,6 +67,7 @@ export function applyAppearance(input: AppearanceInput): void {
   const ui = input.uiFontFamily.trim() || DEFAULT_UI_FONT_STACK;
   const mono = input.monoFontFamily.trim() || DEFAULT_MONO_FONT_STACK;
   const diffLineHeight = Math.round(input.codeFontSize * 1.5); // couple to code size
+  const contentMaxWidth = themeContentMaxWidth(input.contentMaxWidth);
   const activeTheme = UnistylesRuntime.themeName;
   // Unistyles web emits after each registry patch. Updating the mounted theme
   // first ensures subscribers receive its new numeric tokens in this render;
@@ -83,24 +85,25 @@ export function applyAppearance(input: AppearanceInput): void {
         input.codeFontSize,
       );
       const lineHeight = { ...t.lineHeight, diff: diffLineHeight };
-      // `surface1`..`surface3` are never patched, so deriving the translucent fills from it every time keeps
-      // repeated applies stable — never compose the alpha onto an already-composed color.
-      const userMessageSurface = surfaceScrim(t.colors.surface3, input.userMessageBubbleAlpha);
-      const markdownSurface1 = surfaceScrim(t.colors.surface1, input.userMessageBubbleAlpha);
-      const markdownSurface2 = surfaceScrim(t.colors.surface2, input.userMessageBubbleAlpha);
+      // `surface1`..`surface3` are never patched, so deriving the translucent fills from them
+      // every time keeps repeated applies stable — never compose the alpha onto an
+      // already-composed color.
+      const translucentFills = {
+        userMessageSurface: surfaceScrim(t.colors.surface3, input.userMessageBubbleAlpha),
+        markdownSurface1: surfaceScrim(t.colors.surface1, input.userMessageBubbleAlpha),
+        markdownSurface2: surfaceScrim(t.colors.surface2, input.userMessageBubbleAlpha),
+      };
       if (t.colorScheme === "light") {
         return {
           ...t,
           fontFamily,
           fontSize,
           lineHeight,
-          contentMaxWidth: input.contentMaxWidth,
+          contentMaxWidth,
           colors: {
             ...t.colors,
+            ...translucentFills,
             syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
-            userMessageSurface,
-            markdownSurface1,
-            markdownSurface2,
           },
         };
       }
@@ -109,13 +112,11 @@ export function applyAppearance(input: AppearanceInput): void {
         fontFamily,
         fontSize,
         lineHeight,
-        contentMaxWidth: input.contentMaxWidth,
+        contentMaxWidth,
         colors: {
           ...t.colors,
+          ...translucentFills,
           syntax: resolveSyntaxColors(input.syntaxTheme, t.colorScheme),
-          userMessageSurface,
-          markdownSurface1,
-          markdownSurface2,
         },
       };
     });

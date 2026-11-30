@@ -57,6 +57,8 @@ Register keyboard handling with `useOverlayRegistration` from `@/keyboard`.
 Pass the surface's open state, layer, handled keys and `onKeyDown`. The highest
 layer gets first refusal; the latest registration wins a tie. Native registration
 does not need a DOM ref. Web adds focus trapping and restoration through its adapter.
+Declaring Tab takes it from the web focus trap and hands it to `onKeyDown`; the command
+center rotates its tabs with it. Native sources drop Tab from the declarations.
 
 Capture a global overlay’s layer in state for its opening lifetime. Memo caches can
 be discarded or removed by React Compiler; recomputing against the registry lets an
@@ -100,6 +102,10 @@ the terminal's enhanced input and the composer's newline/send work. The binding 
 is checked for this; give a new Enter row a second modifier instead of narrowing the
 check to one scope. The one exception is the dictation-confirm row, which hands plain
 Enter back to the composer when no dictation is running.
+
+Cmd/Ctrl+Shift+Enter toggles maximize for the focused pane. The row carries no
+`terminal: false`, so a focused terminal still takes it, and it deliberately preempts
+the composer's Shift+Mod+Enter newline path: Shift+Enter already inserts a newline.
 
 Shortcuts do not reach content inside sandboxed frames: the file pane's html and
 document previews, and any plugin surface that embeds a frame. A browser pane is not

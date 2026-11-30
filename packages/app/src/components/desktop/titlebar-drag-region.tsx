@@ -17,6 +17,8 @@ import { isNative } from "@/constants/platform";
  * On macOS, Electron handles edge resize natively.
  */
 
+/** Reserves a clickable area for a control mounted outside the titlebar rail. */
+export const WINDOW_NO_DRAG_DATASET = { "window-no-drag": "" };
 export const titlebarDragSurfaceStyle: React.CSSProperties = {
   cursor: "default",
   // @ts-expect-error — WebkitAppRegion is not in CSSProperties

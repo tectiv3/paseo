@@ -18,6 +18,7 @@ import {
   setMobilePanelTarget,
   reconcileMobilePanel,
   type DesktopSidebarState,
+  type LeftSidebarPresentation,
   type MobilePanelView,
   type MobilePanelSelection,
   type PanelLayout,
@@ -52,6 +53,10 @@ export type ExpandedPathsUpdate = string[] | ((currentPaths: string[]) => string
 export interface PanelState {
   // Mobile: React's durable target plus the generation that owns it.
   mobilePanel: MobilePanelSelection;
+
+  // App chrome's sidebar presentation, published from the app layout. Rows read it to decide
+  // whether a press stays on screen or leaves it, so it is runtime state, not persisted.
+  leftSidebar: LeftSidebarPresentation;
 
   // Desktop: independent sidebar toggles
   desktop: DesktopSidebarState;
@@ -120,6 +125,8 @@ export const usePanelStore = create<PanelState>()(
     (set) => ({
       // Mobile always starts at agent view
       mobilePanel: { target: "agent", revision: 0 },
+
+      leftSidebar: "hidden",
 
       // Desktop defaults based on platform
       desktop: {
@@ -215,7 +222,9 @@ export const usePanelStore = create<PanelState>()(
       applyPanelLayout: (layout) =>
         set((state) => {
           const mobilePanel = reconcileMobilePanel(state.mobilePanel, layout);
-          return mobilePanel === state.mobilePanel ? state : { mobilePanel };
+          const layoutUnchanged =
+            mobilePanel === state.mobilePanel && state.leftSidebar === layout.leftSidebar;
+          return layoutUnchanged ? state : { mobilePanel, leftSidebar: layout.leftSidebar };
         }),
 
       setExpandedPathsForWorkspace: (workspaceKey, paths) =>

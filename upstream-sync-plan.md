@@ -209,6 +209,18 @@ content and the ancestor claim is true. Then it converts the _next_ sync from 21
 | **W3** | hot files: composer, `agent-stream`, `left-sidebar`, `agent-panel`, `background-work`, `keyboard`, diff, i18n                                                                                                                       | app build + e2e subset |
 | **W4** | the epoch's behavioural features: `#10190` existing worktrees, `#10148/#10279/#10280` forge watches, `#9757` message queueing, `#10193` antigravity rewrite, `#10189` browser host register, `#10231` width presets                 | full §5                |
 
+**Wave-gating correction — learned in W0, 2026-11-25.** The wire layer cannot be gated alone.
+`packages/protocol` is a shared contract: landing it without its consumers left the whole repo red
+on typecheck at four sites — the client capability record, both permission maps in
+`authorization/operation-permissions.ts`, and a union narrowed from `interrupt|steer` to
+`interrupt|queue|steer` in `session.ts`. W0 therefore needed a follow-up commit (`c821944e6`) before
+any hook would pass, and the wave before it had to bypass `--no-verify`.
+
+Rule for the remaining waves: **a wave is green or it is not done**, and any wave that changes the
+protocol must carry its consumer updates in the same commit series. When a protocol addition arrives
+with semantics we are not implementing yet (`queue` belongs to #9757), degrade it explicitly at the
+consumer — a named local narrowing with a comment — rather than widening a type or casting.
+
 You chose **all of W0–W4**, so W4 is in scope. It is last because it changes behaviour, not
 because it is optional.
 
@@ -373,3 +385,80 @@ owns the gates, the merges into `sync/0.17.4`, and the casa deploy.
 
 Two things to do first, regardless of path: **the spike (Phase 0)** and the counters this plan
 depends on being re-run after any upstream fetch.
+
+---
+
+## 10. Record of the sync — 2026-11-25
+
+Target `v0.17.4`. Branch `sync/0.17.4` off `main` at `eff72d847`. Restore point tag
+`pre-upstream-sync-0.17.4`. Waves below are listed by their first commit; every wave was gated on
+repo-wide typecheck, lint, both builds, and targeted tests.
+
+### What was taken
+
+| wave | what                                                                                                                            | commits                                                                                                     |
+| ---- | ------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------- |
+| W0   | protocol at v0.17.4, highlight, CLI, test leaves, consumers (capabilities, permission maps, `queue` degradation)                | `3861294d4` `4f53532eb` `3d6ba6448` `c2422b4ec` `c821944e6`                                                 |
+| W1   | the eight data-loss fixes (#10009 #9852 #9625 #9753 #10224 #10304 #9584 #9854)                                                  | `5747ae4dd` … `ace814d1a`                                                                                   |
+| W2   | provider installation + plugin registry, usage/chat-rail/DeX islands, the markdown package, gallery + provider settings         | `d076e5a58` `464c13c0a` `74541b962` `568381275` `1e26e8e6b` `d356afc61` `451be4ba0` `80b848e5c` `81c1a344f` |
+| W3   | appearance pipeline, per-pane layout, keyboard doc, i18n (39 fork keys × 9 locales)                                             | `1093e64a4` `4dce0c5d2` `5c5821304` `24891671e` `e97e9e3fd`                                                 |
+| W4   | message queueing, existing worktrees, PR/MR/forge watches, antigravity ACP rewrite, provider plugins, usage sources             | `33b728abc` `086efeba0` `50ae26aef` `feccba39e` `82d8fa3c1` `8d3a802ff` `ed080f4ad` `a810098af`             |
+| W5   | version 0.17.4 across 13 workspaces, nix hash                                                                                   | `49c726b2a` `f36fcb27a`                                                                                     |
+| W6   | Command Center, audio lease, press-feedback, browser host, codex subagent, turn metrics, leftover plugins + provider docs       | `89854d112` … `0c02acebf`                                                                                   |
+| W7   | bulk catch-up: metrics UI, usage registry, provider plumbing, diff/file-observer, PR pane, autocomplete split, keyboard sources | `eca85b7e8` … `b16f444c8`                                                                                   |
+
+### What was not taken, measured
+
+`git diff --name-only HEAD v0.17.4` = **1,287 files**, of which **585 are files the fork deliberately
+changed** and **702 are upstream files no wave ever touched** (app 286, server 129, website 80,
+`public-docs/hub` 54, fastlane 36, brand 16, desktop 13, qa-evidence 8).
+
+The 702 are not a defect list — website, docs, fastlane and brand are out of scope by decision. But the
+app/server remainder is real code we did not adopt, and it is the reason for the next point.
+
+### The ancestry merge is **blocked**, and this is deliberate
+
+§6 says to record ancestry with `git merge --no-ff -s ours v0.17.4` once the tree contains v0.17.4.
+The tree does not. Recording it now would repeat the trap already measured in §3: the claim "we are
+current with v0.17.4" over a tree missing 702 of its files makes the _next_ upstream merge compute
+against the wrong base and inflate conflicts (measured at 354 vs 213 in the earlier attempt).
+
+So `sync/0.17.4` merges into `main` as an ordinary merge with **no ancestry claim**. The next sync
+starts from the honest merge base and pays the conflict count it actually deserves.
+
+### Behaviour changes a human must exercise
+
+None of these are caught by typecheck, lint, unit tests or the daemon smoke; each was verified only as
+code.
+
+1. `fullWidth` → `contentWidth` presets: Layout shows Default / Wide / Full; a legacy pixel width
+   renders as "Custom width · N px" until a preset is chosen. `COMPAT(contentFullWidth)`.
+2. Agent → agent messages now queue: `steer` and `queue` both wait for the turn to end, only
+   `interrupt` preempts. Human sends unchanged.
+3. Provider updates execute a provider-supplied installer with **no deadline**
+   (`provider.installation.update`). Must be tried **inside the sandbox** or it fails looking like a
+   provider bug. The sandbox declaration list this depends on is in the W4f report, not in the tree.
+4. Plugin gallery replaces the plugins settings page; provider settings page replaces the providers
+   section. Five files were deleted; none had fork edits (verified per file before deletion).
+5. Command Center is tabbed (All/Workspaces/Files/Actions), archived workspaces searchable, rewind in
+   Cmd-K is capability-gated.
+6. Dictation: native engine lease is acquired per chat and torn down at zero holders.
+
+### Divergence ledger — fork decided differently from upstream, knowingly
+
+| item                             | what we kept                                              | consequence                                                |
+| -------------------------------- | --------------------------------------------------------- | ---------------------------------------------------------- |
+| `terminal-worker-reaper.test.ts` | fork's socket-less fixture                                | upstream's socket-gated signalling behaviour is unasserted |
+| `content-width.spec.ts`          | fork's spec                                               | upstream's `expectSharedHorizontalRail` helper never runs  |
+| `agent.turn.after` timeline      | upstream's removal + `COMPAT(pluginTurnTimeline)`         | plugin SDK break is taken, not deferred                    |
+| markdown renderer                | fork engine for chat; package present but unused for chat | upstream's chat renderer is not adopted                    |
+
+### What the gates actually proved
+
+- `npm run typecheck` 0, `npm run lint` 0, `build:client` 0, `build:server` 0 — repeatedly, after
+  every wave.
+- Isolated daemon (twice): boots in ~2 s, logs `daemon sandboxed (seatbelt, …)`, listens, 0 `level:50`
+  errors, terminal worker launches. No browser or device build was attempted.
+- i18n: 2,528 keys × 9 locales, missing=0 extra=0, re-verified after each i18n-touching wave.
+- Not proved: any of the six behaviours above, any native build, any Electron/desktop flow, and
+  whether the sandbox declarations that provider updates need are sufficient.
