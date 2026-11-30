@@ -3,7 +3,8 @@ import { sendBuildAlert } from "./shared/alerts";
 
 export default function contribute(server: PluginServerContext) {
   const unhook = server.addHook("agent.turn.after", async ({ agent, outcome }) => {
-    if (outcome.kind !== "failed" || agent.background) {
+    // This fork's plugin SDK exposes no background flag, so every failed turn alerts.
+    if (outcome.kind !== "failed") {
       return;
     }
     await server.notifications.send({
