@@ -118,7 +118,13 @@ import type {
   ProviderSubagentControlRefusalCode,
   ProviderSubagentStatus,
 } from "./provider-subagents/control.js";
-import { AgentBackgroundWorkStore, type AgentBackgroundWorkItem } from "./background-work/index.js";
+import {
+  AgentBackgroundWorkStore,
+  isDaemonBackgroundWorkItem,
+  type AgentBackgroundWorkItem,
+  type DaemonBackgroundWorkInput,
+  type DaemonBackgroundWorkKey,
+} from "./background-work/index.js";
 import { withTimeout } from "../../utils/promise-timeout.js";
 import { buildSessionConfig, extractAttention } from "../persistence-hooks.js";
 
@@ -1430,12 +1436,24 @@ export class AgentManager {
     return this.backgroundWork.list(agentId);
   }
 
+  setDaemonBackgroundWork(input: DaemonBackgroundWorkInput): void {
+    this.publishBackgroundWork(input.agentId, this.backgroundWork.setDaemonBackgroundWork(input));
+  }
+
+  removeDaemonBackgroundWork(key: DaemonBackgroundWorkKey): void {
+    this.publishBackgroundWork(key.agentId, this.backgroundWork.removeDaemonBackgroundWork(key));
+  }
+
   async stopAgentBackgroundWork({
     agentId,
     itemId,
     stopToken,
   }: StopAgentBackgroundWorkOptions): Promise<void> {
     this.requirePublicAgent(agentId);
+    if (isDaemonBackgroundWorkItem({ id: itemId })) {
+      await this.backgroundWork.stopDaemon(agentId, itemId, stopToken);
+      return;
+    }
     // Inventory events share the session queue; drain events already received before
     // authorizing the token, including a reconnect's ownership revocation.
     await this.sessionEventTails.get(agentId)?.catch(() => undefined);
@@ -1454,6 +1472,10 @@ export class AgentManager {
 
   private clearBackgroundWork(agentId: string): void {
     const items = this.backgroundWork.clear(agentId);
+    if (items) this.publishBackgroundWork(agentId, items);
+  }
+
+  private publishBackgroundWork(agentId: string, items: AgentBackgroundWorkItem[] | null): void {
     if (items) this.dispatch({ type: "background_work", agentId, items });
   }
 
@@ -4762,7 +4784,7 @@ export class AgentManager {
         event.items === null
           ? this.backgroundWork.clear(agent.id)
           : this.backgroundWork.apply(agent.id, event.items);
-      if (items) this.dispatch({ type: "background_work", agentId: agent.id, items });
+      this.publishBackgroundWork(agent.id, items);
       return;
     }
     const turnId = getAgentStreamEventTurnId(event);
