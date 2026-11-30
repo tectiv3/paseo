@@ -108,6 +108,8 @@ export interface StreamRenderInput {
   forwardListContentContainerStyle: StyleProp<ViewStyle>;
   // The chat column's max width. The web viewport estimates unmeasured row heights with it.
   contentMaxWidth: number;
+  // Space the chat outline rail takes in the column, so rows and the composer share one rail.
+  outlineInset?: number;
 }
 
 export interface ResolveStreamRenderStrategyInput {
