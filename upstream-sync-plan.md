@@ -107,6 +107,39 @@ above is what decides it, not the expectation.
 
 ---
 
+### Phase 0 result — 2026-11-25: **FAIL. Path B (apply waves) is the path.**
+
+Run in `/tmp/spike-0174` on `spike/0.17.4-rebase`: 166 non-merge picks, rule-table resolver, HEAD
+advanced verified after every resolution. Raw evidence in `/tmp/paseo-sync/spike-0174.md`, `run.log`,
+`conflicts.tsv`, `events.tsv`.
+
+| measure              | value                                                    |
+| -------------------- | -------------------------------------------------------- |
+| picks started        | **24 of 166 (14%)**                                      |
+| applied clean        | 12                                                       |
+| conflicted commits   | 11 (46% of picks)                                        |
+| conflicted path rows | 36                                                       |
+| semantic rows        | **26** (19 unique paths; 27 counting the blind-spot row) |
+| mechanical rows      | 10                                                       |
+| **dropped as empty** | **0**                                                    |
+
+Three conclusions, each with the measurement behind it:
+
+1. **The rebase fails on density, not on difficulty.** 26 semantic rows in the first 14% extrapolates
+   to well over 100 across 166 picks. The bar was 25.
+2. **"102 commits will drop as empty" was wrong.** Nothing went empty in 24 picks, and the reason is
+   already measured elsewhere: 49 of the 65 carried PRs still appear in `HEAD..upstream/main`, i.e. our
+   cherry-picks were _adapted_, so they are not patch-identical and do not vanish. The rebase replays
+   nearly all 166.
+3. **The comparison that matters is 69 vs ~150.** Path B applies one window diff onto our tree and
+   faces the 69 measured conflicted paths. The rebase faces ~150 semantic rows. Path B wins on the only
+   number the spike produced.
+
+**Rule-table blind spot found by the spike**: `packages/app/src/subagents/track-presentation.ts` was
+classed fork-only and resolved as mechanical, but `git cat-file -e v0.17.4:<path>` succeeds — upstream
+ships it. Any "fork-only path" must be verified with `git cat-file -e v0.17.4:<path>` before it is used
+to classify a conflict.
+
 ## 2. Phase 1 — pre-flight (half a day)
 
 ```sh
@@ -135,6 +168,10 @@ Then:
 ---
 
 ## 3. Phase 2 — the sync
+
+**Chosen path: B (apply waves).** Phase 0 failed; see its result above. The wave order below is the
+working plan, and W0 starts with the ancestry-record merge so that every later sync inherits a real
+merge base instead of replaying 166 picks.
 
 ### Path A — rebase (if Phase 0 passes)
 
@@ -171,21 +208,33 @@ because it is optional.
 
 ## 4. Phase 3 — semantic reconciliations
 
-107 files are ours and upstream's. Twelve carry the design decisions; the rest follow:
+The spike replaced the guesswork here. These clusters are measured: 26 semantic rows across 36
+conflicted paths in the first 24 picks, clustered by design rather than by file. The earlier
+twelve-file table was wrong in both directions — it listed files that did not conflict early and
+missed the single largest cluster entirely.
 
-| File                                                      | Fork owns                           | Decision needed                                                       |
-| --------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------- |
-| `server/agent/agent-manager.ts`                           | background work, provider subagents | upstream adds 399 lines across 17 commits; keep both, order the hooks |
-| `server/agent/providers/codex-app-server-agent.ts`        | sandbox args, spawn split           | +734 upstream; our spawn shape wins, take their status/cancel fixes   |
-| `server/agent/providers/claude/agent.ts`                  | effort change, idle cron            | +386 upstream; take theirs, re-apply our two behaviours               |
-| `protocol/src/messages.ts`                                | validator generation                | take upstream, regenerate — never hand-merge                          |
-| `server/workspace-git-service.ts`                         | streaming diff                      | +383 upstream; take theirs then re-add the stream                     |
-| `server/diff/{git,index}.ts`, `checkout-diff-manager.ts`  | streaming revisions                 | semantic: two designs of the same path                                |
-| `agent-stream/{strategy-native,view}.tsx`                 | turn folding, subagents track       | our layout wins; take their correctness fixes                         |
-| `composer/{index,session,tracks}.tsx`, `agent-controls/*` | plugin items, toolbar, mode control | our chrome wins; take their control-geometry work                     |
-| `background-work/index.tsx`                               | our provider background UI          | upstream only adds heartbeat kinds — take, don't replace              |
-| `keyboard/*`                                              | Cmd+Shift+Enter, composer shortcuts | merge binding tables, keep ours last                                  |
-| `i18n/resources/*.ts` (9 files)                           | local strings                       | take upstream keys, regenerate, re-apply local                        |
+| Cluster                          | Rows   | Files                                                                                                                                                                                                    | The disagreement                                                                                                                                                                                                                                                          |
+| -------------------------------- | ------ | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Appearance pipeline**          | **12** | `appearance/apply.ts`, `appearance/provider.tsx`, `appearance/apply.test.ts`, `hooks/use-settings/storage.ts`, `styles/theme.ts`, `screens/settings/appearance/appearance-section.tsx`, `docs/design.md` | Fork routes full-width, adjustable message-bubble background, surface transparency and device-stored chat background through the derivation module. Upstream rewrote the same derivation, provider, storage and settings section. One design, seven files, three commits. |
+| **pi-subagents extension**       | 4      | `providers/pi/extensions/pi-subagents/index.ts`, `index.test.ts`                                                                                                                                         | Fork renders subagent usage rows and adds stop/background controls; upstream rewrote the extension and its tests.                                                                                                                                                         |
+| **Subagent stop/background RPC** | 4      | `client/src/daemon-client.ts`, `protocol/src/messages.ts`, `agent/agent-manager.ts`, `session.ts`                                                                                                        | One protocol change across four layers. Largest single-commit semantic block.                                                                                                                                                                                             |
+| **Layout**                       | 2      | `components/split-container.tsx`, `screens/workspace/workspace-screen.tsx`                                                                                                                               | Per-pane vs focused-pane header visibility.                                                                                                                                                                                                                               |
+| **Turn collapse**                | 2      | `agent-stream/turn-collapse/model.ts`, `model.test.ts`                                                                                                                                                   | Fork's "never hide assistant prose" rule vs upstream's model retune.                                                                                                                                                                                                      |
+| **Markdown renderer**            | 1      | `components/message.tsx`                                                                                                                                                                                 | The `react-native-enriched-markdown` arrival against our "agent message bodies as Markdown" work. Decide the owner before touching it.                                                                                                                                    |
+| **Doc binding tables**           | 2      | `docs/keyboard-shortcuts.md`, `docs/design.md`                                                                                                                                                           | Both sides rewrote the tables.                                                                                                                                                                                                                                            |
+| **e2e spec**                     | 1      | `e2e/browser/changes-pane.spec.ts`                                                                                                                                                                       | Both sides rewrote the spec.                                                                                                                                                                                                                                              |
+
+Order of reconciliation: **appearance first** (12 of 26 rows, one coherent design, entirely inside
+`packages/app/src`), then the subagent RPC (four layers, follows the protocol gate), then the rest.
+
+**i18n**: upstream wins the 9 resource files, then **34 fork-only keys per locale** must be re-applied —
+`backgroundAction backgroundTooltip chatBackground chatBackgroundChoose chatBackgroundHint
+chatBackgroundRemove configError contentWidthAccessibility controlChannelUnavailable controlFailed
+controlSubagentMissing controlUnaddressable discovered editHint fullWidth fullWidthAccessibility
+fullWidthHint messageBubble messageBubbleGhost messageBubbleHint messageBubbleSolid messageBubbleSubtle
+read resetAccessibility restartRequired runningForAccessibility runningSubagents runsOutIn runsOutNow
+sandbox statusCanceled stopAction stopTooltip write`. Upstream carries 62 keys the fork lacks. This is
+the largest mechanical block in the sync.
 
 **Fork subsystems to verify by content after the merge** (not by file existence — the first trial
 confirmed all of these are absent upstream, so they cannot be silently deleted, but they _can_ be
