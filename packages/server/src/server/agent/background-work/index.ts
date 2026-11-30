@@ -24,11 +24,14 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
   kind: string;
   description: string | null;
   startedAt: string;
+  /** False for work that waits on a source instead of running a turn, such as a watch or a cron. */
+  countsAsRunning?: boolean;
   stop: () => Promise<void>;
 }
 
 interface DaemonBackgroundWork {
   item: AgentBackgroundWorkItem;
+  countsAsRunning: boolean;
   stop: DaemonBackgroundWorkInput["stop"];
 }
 
@@ -82,7 +85,7 @@ export class AgentBackgroundWorkStore {
   }
 
   setDaemonBackgroundWork(input: DaemonBackgroundWorkInput): AgentBackgroundWorkItem[] | null {
-    const { agentId, kind, description, startedAt, stop } = input;
+    const { agentId, kind, description, startedAt, countsAsRunning = true, stop } = input;
     const id = daemonItemId(input);
     const daemonItems = this.daemonItems.get(agentId) ?? new Map<string, DaemonBackgroundWork>();
     const previous = daemonItems.get(id)?.item;
@@ -94,9 +97,12 @@ export class AgentBackgroundWorkStore {
       canStop: true,
       stopToken: previous?.stopToken ?? randomUUID(),
     };
-    daemonItems.set(id, { item, stop });
+    const previousCountsAsRunning = daemonItems.get(id)?.countsAsRunning;
+    daemonItems.set(id, { item, countsAsRunning, stop });
     this.daemonItems.set(agentId, daemonItems);
-    return previous && sameItems([previous], [item]) ? null : this.list(agentId);
+    return previous && previousCountsAsRunning === countsAsRunning && sameItems([previous], [item])
+      ? null
+      : this.list(agentId);
   }
 
   removeDaemonBackgroundWork(key: DaemonBackgroundWorkKey): AgentBackgroundWorkItem[] | null {
@@ -120,11 +126,16 @@ export class AgentBackgroundWorkStore {
     return items;
   }
 
-  summary(agentId: string): { count: number } | undefined {
+  summary(agentId: string): { count: number; runningCount?: number } | undefined {
     const items = this.items.get(agentId);
     const daemonItems = this.daemonItems.get(agentId);
     if (!items && !daemonItems) return undefined;
-    return { count: (items?.length ?? 0) + (daemonItems?.size ?? 0) };
+    const count = (items?.length ?? 0) + (daemonItems?.size ?? 0);
+    let runningCount = items?.length ?? 0;
+    for (const work of daemonItems?.values() ?? []) {
+      if (work.countsAsRunning) runningCount++;
+    }
+    return runningCount === count ? { count } : { count, runningCount };
   }
 
   clear(agentId: string): AgentBackgroundWorkItem[] | null {

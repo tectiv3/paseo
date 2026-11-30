@@ -1,6 +1,7 @@
 import { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { spawnProcess } from "../../../utils/spawn.js";
 import { afterEach, describe, expect, test, vi } from "vitest";
 
 import { CodexAppServerAgentClient } from "./codex-app-server-agent.js";
@@ -83,6 +84,37 @@ describe("CodexAppServerAgentClient spawn error handling", () => {
     } finally {
       process.off("uncaughtException", onUncaught);
     }
+  });
+  test("a missing launch wrap fails the open and never starts the bare codex command", async () => {
+    const spawned: Array<{ command: string; args: string[]; wrap?: readonly string[] }> = [];
+    const client = new CodexAppServerAgentClient(logger, undefined, {
+      appServerProcess: {
+        resolvePrefix: async () => ({ command: process.execPath, args: ["codex.js"] }),
+        spawn: ({ command, args, options }) => {
+          spawned.push({ command, args, wrap: options.wrap });
+          return spawnProcess(command, args, options);
+        },
+      },
+    });
+    // Skip the host-side version probes; they are not session spawns.
+    Object.assign(client, {
+      goalsEnabledPromise: Promise.resolve(false),
+      autoReviewEnabledPromise: Promise.resolve(false),
+    });
+
+    await expect(
+      client.createSession(
+        { provider: "codex", cwd: "/tmp/codex-wrap" },
+        { wrap: ["/nonexistent/launch-wrap-that-does-not-exist", "--flag"] },
+      ),
+    ).rejects.toThrow(/ENOENT/u);
+    expect(spawned).toEqual([
+      {
+        command: process.execPath,
+        args: ["codex.js", "app-server"],
+        wrap: ["/nonexistent/launch-wrap-that-does-not-exist", "--flag"],
+      },
+    ]);
   });
 });
 

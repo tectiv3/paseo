@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import { stat } from "node:fs/promises";
 import { isDeepStrictEqual } from "node:util";
 import { PluginSessionHistory } from "./plugin-session-history.js";
 import { resolve as resolvePath } from "node:path";
@@ -8,9 +9,11 @@ import { z } from "zod";
 import {
   PROVIDER_CAPABILITIES,
   PROVIDER_PROTOCOL_VERSION,
-  ProviderEventSchema,
   ProviderInputSchema,
   ProviderStatusSchema,
+  parseProviderEvent,
+  type ProviderCatalogRefreshMode,
+  type ProviderClientInfo,
   type ProviderStatus,
   type ProviderInspection,
   type ProviderUpdateCheck,
@@ -36,6 +39,7 @@ import {
 import type {
   AgentCapabilityFlags,
   AgentClient,
+  AgentClientAvailability,
   AgentClientInstallation,
   AgentClientUpdateCheckContext,
   AgentClientUpdateContext,
@@ -70,12 +74,44 @@ import {
   resolveProviderLaunch,
   checkProviderLaunchAvailable,
   createProviderEnv,
+  sanitizeProviderEnvOverlay,
   type ProviderRuntimeSettings,
 } from "./provider-launch-config.js";
 import { readPluginOptionState } from "./plugin-provider-options.js";
+import {
+  buildCommandResolutionDiagnosticRows,
+  formatProviderDiagnostic,
+  type DiagnosticEntry,
+} from "./providers/diagnostic-utils.js";
+import { LaunchWrapUnsupportedError, ToolPolicyUnsupportedError } from "./provider-options.js";
 import type { RegisteredProviderDefinition } from "./provider-registry.js";
 import { runProviderTurn } from "./providers/provider-runner.js";
 import { StaleProviderSessionError } from "./stale-provider-session-error.js";
+import { resolveDaemonVersion } from "../daemon-version.js";
+import type { ProviderInstallationInspection } from "@getpaseo/protocol/messages";
+import type { AgentClientDiagnosticContext } from "./agent-sdk-types.js";
+
+let cachedPluginClientInfo: ProviderClientInfo | null = null;
+
+function resolvePluginClientInfo(): ProviderClientInfo {
+  if (!cachedPluginClientInfo) {
+    cachedPluginClientInfo = {
+      name: "paseo",
+      title: "Paseo",
+      version: resolveDaemonVersion(import.meta.url),
+    };
+  }
+  return cachedPluginClientInfo;
+}
+
+function firstDiagnosticLine(diagnostic: string): string {
+  return (
+    diagnostic
+      .split("\n")
+      .map((line) => line.trim())
+      .find((line) => line.length > 0) ?? diagnostic
+  );
+}
 
 interface Deferred<Value> {
   promise: Promise<Value>;
@@ -136,6 +172,16 @@ function isProviderRequestReply(
   );
 }
 
+function describeVersion(inspection: ProviderInstallationInspection): string {
+  if (inspection.status === "not_installed") return "not installed";
+  if (inspection.status === "error") return `error: ${inspection.message}`;
+  return inspection.version?.trim() || "unknown";
+}
+
+function toProviderLaunch(launch: ProviderInstallationLaunch): ProviderLaunch {
+  return { command: launch.command, args: launch.args, env: launch.env };
+}
+
 class ProviderRuntime {
   private connection: ProviderConnection | null = null;
   private connecting: Promise<ProviderConnection> | null = null;
@@ -164,8 +210,8 @@ class ProviderRuntime {
     private readonly runtimeSettings?: ProviderRuntimeSettings,
   ) {}
 
-  /** The effective launch, including when its executable does not resolve. */
-  private async resolveEffectiveLaunch(): Promise<ProviderInstallationLaunch | undefined> {
+  /** The launch after overrides, and where its executable resolves. */
+  private async resolveConfiguredLaunch(options?: { probe?: boolean }) {
     const command = this.registration.command;
     if (!command) return undefined;
     const launch = await resolveProviderLaunch({
@@ -175,7 +221,20 @@ class ProviderRuntime {
     if (launch.source !== "override") launch.args.unshift(...command.slice(1));
     const env = createProviderEnv({ runtimeSettings: this.runtimeSettings });
     launch.env = env;
-    const availability = await checkProviderLaunchAvailable(launch);
+    return {
+      launch,
+      env,
+      availability: await checkProviderLaunchAvailable(launch, undefined, options),
+    };
+  }
+
+  /** The effective launch, including when its executable does not resolve. */
+  private async resolveEffectiveLaunch(options?: {
+    probe?: boolean;
+  }): Promise<ProviderInstallationLaunch | undefined> {
+    const configured = await this.resolveConfiguredLaunch(options);
+    if (!configured) return undefined;
+    const { launch, env, availability } = configured;
     if (!availability.resolvedPath)
       return { command: launch.command, args: launch.args, env, resolved: false };
     return {
@@ -187,10 +246,18 @@ class ProviderRuntime {
   }
 
   private async resolveLaunch(): Promise<ProviderLaunch | undefined> {
-    const launch = await this.resolveEffectiveLaunch();
+    const launch = await this.resolveEffectiveLaunch(
+      this.registration.status ? { probe: false } : undefined,
+    );
     if (!launch) return undefined;
     if (!launch.resolved) throw new Error(`${launch.command} not found on PATH`);
-    return { command: launch.command, args: launch.args, env: launch.env };
+    return toProviderLaunch(launch);
+  }
+
+  async resolveUsageLaunch(): Promise<ProviderLaunch | undefined> {
+    const launch = await this.resolveEffectiveLaunch();
+    if (!launch?.resolved) return undefined;
+    return toProviderLaunch(launch);
   }
 
   async inspectInstallation(signal: AbortSignal): Promise<ProviderInspection> {
@@ -217,11 +284,80 @@ class ProviderRuntime {
     return await update.call(this.registration.installation, { ...context, launch });
   }
 
+  /** What the daemon launches, where it found the executable and which version it runs. */
+  async launchDiagnosticRows(context: AgentClientDiagnosticContext): Promise<DiagnosticEntry[]> {
+    const configured = await this.resolveConfiguredLaunch();
+    if (!configured) return [];
+    const { launch, env, availability } = configured;
+    const rows = [
+      ...(await buildCommandResolutionDiagnosticRows(launch, {
+        knownBinaryNames: [launch.command],
+        pathValue: env.PATH,
+      })),
+      { label: "Resolved path", value: availability.resolvedPath ?? "not found" },
+    ];
+    if (!availability.resolvedPath) return rows;
+    const inspection = await context.inspectInstallation();
+    if (inspection) rows.push({ label: "Version", value: describeVersion(inspection) });
+    return rows;
+  }
+
+  async checkAvailability(): Promise<AgentClientAvailability> {
+    // When the provider owns a custom status() probe, resolve the path without running a separate
+    // `--version` probe first so availability runs at most one local check.
+    const launch = await this.resolveEffectiveLaunch(
+      this.registration.status ? { probe: false } : undefined,
+    );
+    if (launch && !launch.resolved) {
+      return { status: "unavailable" };
+    }
+    const providerLaunch = launch ? toProviderLaunch(launch) : undefined;
+    if (!this.registration.status) {
+      if (!this.registration.command) {
+        try {
+          await this.getConnection();
+        } catch {
+          return { status: "unavailable" };
+        }
+      }
+      return { status: "available" };
+    }
+    try {
+      const status = ProviderStatusSchema.parse(
+        await this.registration.status({ launch: providerLaunch }),
+      );
+      if (status.available) return { status: "available" };
+      return { status: "error", message: firstDiagnosticLine(status.diagnostic) };
+    } catch (error) {
+      return {
+        status: "error",
+        message: error instanceof Error ? error.message : String(error),
+      };
+    }
+  }
+
+  async binaryFingerprint(): Promise<string | undefined> {
+    const launch = await this.resolveEffectiveLaunch({ probe: false });
+    if (!launch?.resolved) return undefined;
+    try {
+      const info = await stat(launch.command);
+      return `${info.mtimeMs}:${info.size}`;
+    } catch {
+      return undefined;
+    }
+  }
+
   async status(): Promise<ProviderStatus> {
     try {
-      const launch = await this.resolveLaunch();
+      const launch = await this.resolveEffectiveLaunch(
+        this.registration.status ? { probe: false } : undefined,
+      );
+      if (launch && !launch.resolved) throw new Error(`${launch.command} not found on PATH`);
+      const providerLaunch = launch ? toProviderLaunch(launch) : undefined;
       if (this.registration.status)
-        return ProviderStatusSchema.parse(await this.registration.status({ launch }));
+        return ProviderStatusSchema.parse(
+          await this.registration.status({ launch: providerLaunch }),
+        );
       if (!this.registration.command) await this.getConnection();
       return { available: true };
     } catch (error) {
@@ -235,11 +371,20 @@ class ProviderRuntime {
   async catalogCacheKey(options: FetchCatalogOptions): Promise<string | undefined> {
     const callback = this.registration.getCatalogCacheKey;
     if (!callback) return undefined;
-    return callback({ ...options, launch: await this.resolveLaunch() });
+    const launch = await this.resolveEffectiveLaunch({ probe: false });
+    // A missing executable gets its own catalogue, so refresh reports it unavailable instead of
+    // failing the key or reusing a catalogue cached while it was installed.
+    if (launch && !launch.resolved) return JSON.stringify(["unresolved", launch.command]);
+    return callback({ ...options, launch: launch && toProviderLaunch(launch) });
   }
 
   get negotiatedCapabilities(): readonly string[] {
     return this.connection?.capabilities ?? [];
+  }
+
+  /** The live connection's capabilities, connecting first when no connection exists yet. */
+  async connectedCapabilities(): Promise<readonly string[]> {
+    return (await this.getConnection()).capabilities;
   }
 
   get isClosed(): boolean {
@@ -289,6 +434,12 @@ class ProviderRuntime {
       throw new Error(`Provider session already exists: ${input.sessionId}`);
     }
     const connection = await this.getConnection();
+    if (input.config.toolPolicy && !connection.capabilities.includes("permission.tool_policy")) {
+      throw new ToolPolicyUnsupportedError(
+        this.registration.id,
+        `Provider '${this.registration.id}' cannot preapprove exact MCP tools: its connection does not offer permission.tool_policy`,
+      );
+    }
     requireProviderCapabilities(connection.capabilities, {
       type: "session.open",
       requestId: "capability-check",
@@ -387,6 +538,12 @@ class ProviderRuntime {
       pending.reject(
         signal?.reason instanceof Error ? signal.reason : new Error("Provider request aborted"),
       );
+      // Without the cancel, a provider keeps the abandoned work and whatever it spawned (#10734).
+      if (connection.capabilities.includes("request.cancel")) {
+        void connection
+          .send({ type: "request.cancel", requestId: input.requestId })
+          .catch(() => undefined);
+      }
     };
     signal?.addEventListener("abort", abort, { once: true });
     try {
@@ -426,8 +583,10 @@ class ProviderRuntime {
   }
 
   private async establishConnection(generation: number): Promise<ProviderConnection> {
+    const launch = await this.resolveLaunch();
     const rawConnection = await this.registration.connect({
-      launch: await this.resolveLaunch(),
+      launch,
+      clientInfo: resolvePluginClientInfo(),
       versions: [PROVIDER_PROTOCOL_VERSION],
       capabilities: PROVIDER_CAPABILITIES,
     });
@@ -905,7 +1064,11 @@ function normalizeConnection(connection: ProviderConnection): ProviderConnection
     capabilities,
     send: (input) => connection.send(ProviderInputSchema.parse(input)),
     onEvent: (listener) =>
-      connection.onEvent((event) => listener(ProviderEventSchema.parse(event))),
+      connection.onEvent((event) => {
+        // An event kind this daemon does not know is dropped; the connection stays open.
+        const parsed = parseProviderEvent(event);
+        if (parsed) listener(parsed);
+      }),
     close: () => connection.close(),
   };
 }
@@ -989,9 +1152,13 @@ function createPluginProviderDefinition(
     description: registration.description ?? `Plugin provider ${registration.label}`,
     iconSvg: registration.icon,
     requiresConfiguration: registration.requiresConfiguration,
+    catalogRefresh: registration.catalogRefresh,
     defaultModeId: null,
     modes: [],
+    // Each connection negotiates permission.tool_policy, so the registry lets a policy through and
+    // ProviderRuntime.openSession refuses it with ToolPolicyUnsupportedError when it is not offered.
     supportsExactMcpPreapproval: true,
+    supportsLaunchWrap: registration.launchWrap === true,
     createClient,
   };
 }
@@ -1003,15 +1170,21 @@ interface PendingChild {
 
 class PluginAgentClient implements AgentClient {
   readonly provider: string;
+  private readonly label: string;
   private readonly runtime: ProviderRuntime;
   private readonly rootsBySession = new Map<string, PluginAgentSession>();
   private readonly pendingChildren: PendingChild[] = [];
 
+  readonly catalogRefresh?: ProviderCatalogRefreshMode;
   readonly getCatalogCacheKey?: AgentClient["getCatalogCacheKey"];
   readonly installation?: AgentClientInstallation;
+  readonly supportsLaunchWrap: boolean;
 
   constructor(registration: ProviderRegistration, runtimeSettings?: ProviderRuntimeSettings) {
     this.provider = registration.id;
+    this.label = registration.label;
+    this.catalogRefresh = registration.catalogRefresh;
+    this.supportsLaunchWrap = registration.launchWrap === true;
     this.runtime = new ProviderRuntime(registration, runtimeSettings);
     if (registration.getCatalogCacheKey)
       this.getCatalogCacheKey = (options) => this.runtime.catalogCacheKey(options);
@@ -1033,6 +1206,15 @@ class PluginAgentClient implements AgentClient {
 
   get capabilities(): AgentCapabilityFlags {
     return agentCapabilities(this.runtime.negotiatedCapabilities);
+  }
+
+  async requireLaunchWrap(): Promise<void> {
+    if (!(await this.runtime.connectedCapabilities()).includes("session.launch_wrap")) {
+      throw new LaunchWrapUnsupportedError(
+        this.provider,
+        `Provider '${this.provider}' declares launch wrap support, but its connection does not offer session.launch_wrap`,
+      );
+    }
   }
 
   async createSession(
@@ -1093,9 +1275,29 @@ class PluginAgentClient implements AgentClient {
     return await this.runtime.isAvailable();
   }
 
-  async getDiagnostic(): Promise<{ diagnostic: string }> {
-    const status = await this.runtime.status();
-    return { diagnostic: status.diagnostic ?? "Provider is available" };
+  async checkAvailability(signal?: AbortSignal): Promise<AgentClientAvailability> {
+    signal?.throwIfAborted();
+    return await this.runtime.checkAvailability();
+  }
+
+  async getCatalogBinaryFingerprint(): Promise<string | undefined> {
+    return await this.runtime.binaryFingerprint();
+  }
+
+  async getDiagnostic(context: AgentClientDiagnosticContext): Promise<{ diagnostic: string }> {
+    const [rows, status] = await Promise.all([
+      this.runtime.launchDiagnosticRows(context),
+      this.runtime.status(),
+    ]);
+    const report = [formatProviderDiagnostic(this.label, rows)];
+    if (!status.available) report.push(`  Error: ${status.diagnostic}`);
+    // An available provider adds its own rows, one per line.
+    else if (status.diagnostic) {
+      for (const line of status.diagnostic.split("\n")) {
+        if (line.trim()) report.push(`  ${line.trim()}`);
+      }
+    }
+    return { diagnostic: report.join("\n") };
   }
 
   async listImportableSessions(
@@ -2005,8 +2207,12 @@ function mapSessionConfig(
 ): ProviderSessionConfig {
   return {
     cwd: config.cwd,
-    env: createProviderEnv({ baseEnv: {}, overlays: [launchContext?.env] }),
-    systemPrompt: combineSystemPrompts(config.systemPrompt, config.daemonAppendSystemPrompt),
+    env: sanitizeProviderEnvOverlay(launchContext?.env),
+    systemPrompt: combineSystemPrompts(
+      config.systemPrompt,
+      config.daemonAppendSystemPrompt,
+      ...(config.pluginAppendSystemPrompt ?? []),
+    ),
     mcpServers: { ...config.mcpServers },
     toolPolicy: config.toolPolicy
       ? { preapproved: config.toolPolicy.preapproved.map((grant) => ({ ...grant })) }
@@ -2019,14 +2225,16 @@ function mapSessionConfig(
     providerOptions: config.providerOptions,
     title: config.title ?? undefined,
     persist,
+    ...(launchContext?.wrap ? { wrap: launchContext.wrap } : {}),
   };
 }
 
 function combineSystemPrompts(
   systemPrompt: string | undefined,
   daemonPrompt: string | undefined,
+  ...pluginPrompts: string[]
 ): string | undefined {
-  const parts = [systemPrompt, daemonPrompt].filter(
+  const parts = [systemPrompt, daemonPrompt, ...pluginPrompts].filter(
     (value): value is string => typeof value === "string" && value.trim().length > 0,
   );
   return parts.length > 0 ? parts.join("\n\n") : undefined;

@@ -38,7 +38,12 @@ export type PluginWorktreeCreateRequest = {
   slug: string;
   path: string;
 } & (
-  | { kind: "branch-off"; baseRef: string }
+  | {
+      kind: "branch-off";
+      baseRef: string;
+      /** Where the new branch starts when that is not `baseRef`, such as a fork's head. */
+      readonly startPoint?: string;
+    }
   | { kind: "checkout-branch" }
   | {
       kind: "checkout-change-request";
@@ -114,6 +119,8 @@ export interface PluginHookAgent {
   provider: string;
   cwd: string;
   title: string | null;
+  /** A helper hidden from tabs, lists and attention. Fixed at creation. */
+  readonly background: boolean;
   /** Data plugins stored on the agent. Paseo never reads a key. */
   metadata: Record<string, JsonValue>;
 }
@@ -126,8 +133,12 @@ export interface PluginSessionOpenRequest {
   reason: "create" | "resume" | "refresh" | "import";
   purpose: "interactive" | "history";
   readonly title: string | null;
+  /** A helper hidden from tabs, lists and attention. Fixed at creation. */
+  readonly background: boolean;
   readonly labels: Readonly<Record<string, string>>;
   readonly metadata: Readonly<Record<string, JsonValue>>;
+  /** Instructions appended for this open; not saved on the agent. */
+  appendSystemPrompt?: string[];
   tools: AgentToolDefinition[];
   env: Record<string, string>;
   mcpServers: NonNullable<AgentSessionConfig["mcpServers"]>;

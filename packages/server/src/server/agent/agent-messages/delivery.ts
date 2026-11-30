@@ -1,20 +1,44 @@
-import { AgentTurnBusyError, type PromptDispatchDisposition } from "../agent-prompt.js";
+import {
+  AgentTurnBusyError,
+  type PromptDispatchDisposition,
+  type PromptDispatchResult,
+} from "../agent-prompt.js";
 import { randomUUID } from "node:crypto";
+import type { UploadedImage } from "@getpaseo/protocol/agent-types";
 import type { AgentPromptInput, AgentPromptContentBlock } from "../agent-sdk-types.js";
 import type { AgentActiveTurnBehavior } from "@getpaseo/protocol/messages";
-import { prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
+import { envelopeMessage, prepareAgentMessage, type AgentPromptSource } from "./envelope.js";
 
 interface Message {
   recipientId: string;
   messageId?: string;
-  source: AgentPromptSource;
+  source?: AgentPromptSource;
   prompt: AgentPromptInput;
+  uploadedImages?: readonly UploadedImage[];
   sessionMode?: string;
   unarchive?: boolean;
   clearPendingPermissions?: boolean;
   activeTurnBehavior?: AgentActiveTurnBehavior;
   beforeDispatch?: () => void;
   onDispatch?: (disposition: PromptDispatchDisposition) => void;
+}
+/** A prompt that does not wait its turn: a person's, or the daemon's own. */
+interface DirectPrompt {
+  recipientId: string;
+  prompt: AgentPromptInput;
+  uploadedImages?: readonly UploadedImage[];
+  source?: AgentPromptSource;
+  messageId?: string;
+  sessionMode?: string;
+  unarchive?: boolean;
+}
+/** The provider prompt a direct prompt became. Unchanged when nothing was queued. */
+interface JoinedPrompt {
+  prompt: AgentPromptInput;
+  uploadedImages: readonly UploadedImage[];
+  messageId?: string;
+  sessionMode?: string;
+  unarchive: boolean;
 }
 interface Receipt {
   status: "queued";
@@ -33,6 +57,7 @@ interface DispatchRequest {
   recipientId: string;
   messageIds: readonly string[];
   prompt: AgentPromptInput;
+  uploadedImages: readonly UploadedImage[];
   activeTurnBehavior: "steer" | "interrupt";
   idleOnly: boolean;
   /** Claim this exact prompt at provider admission. A withdrawn message invalidates the batch. */
@@ -55,6 +80,15 @@ interface Dependencies {
 }
 export interface AgentMessageDelivery {
   enqueue(message: Message): Receipt;
+  /**
+   * Send a prompt that does not wait its turn. The messages admitted before it go ahead of it
+   * in the same provider prompt, so none starts a turn of its own afterwards. A command travels
+   * alone.
+   */
+  sendDirect<Result extends PromptDispatchResult>(
+    direct: DirectPrompt,
+    send: (joined: JoinedPrompt) => Promise<Result>,
+  ): Promise<Result>;
   /** Remove matching messages that the queue still owns before dispatcher handoff. */
   withdrawPending(recipientId: string, matches: (source: AgentPromptSource) => boolean): number;
   /** Queued messages and provider dispatches still owned by this recipient. */
@@ -68,6 +102,37 @@ export interface AgentMessageDelivery {
 /** A queued send waits for the turn to end; only an explicit interrupt replaces it. */
 function dispatchBehavior(behavior: AgentActiveTurnBehavior | undefined): "steer" | "interrupt" {
   return behavior === "interrupt" ? "interrupt" : "steer";
+}
+
+function combine(prompts: AgentPromptInput[]): AgentPromptInput {
+  return prompts.every((entry) => typeof entry === "string")
+    ? prompts.join("\n\n")
+    : prompts.flatMap((entry): AgentPromptContentBlock[] =>
+        typeof entry === "string" ? [{ type: "text", text: entry }] : entry,
+      );
+}
+
+function envelopeEntry(message: Admitted): AgentPromptInput {
+  return envelopeMessage(message.prompt, message.source ?? null, message.receipt.messageId).prompt;
+}
+
+function formatBatch(messages: Admitted[]): AgentPromptInput {
+  if (messages.length === 1) {
+    const [message] = messages;
+    return prepareAgentMessage(message!.prompt, message!.source, message!.receipt.messageId).prompt;
+  }
+  return combine(messages.map(envelopeEntry));
+}
+
+/**
+ * Providers read a command from the raw start of the prompt: a slash and a name with no
+ * second slash in it. A path such as `/tmp/build.log` is plain text.
+ */
+function isCommand(prompt: AgentPromptInput): boolean {
+  const first = typeof prompt === "string" ? prompt : prompt[0];
+  if (typeof first !== "string" && first?.type !== "text") return false;
+  const text = typeof first === "string" ? first : first.text;
+  return /^\/[^\s/]+(\s|$)/.test(text.trim());
 }
 
 /** Recipient-owned agent delivery. Human prompts never enter this module. */
@@ -88,15 +153,6 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
   const isWithdrawn = (message: Admitted): boolean => message.state === "withdrawn";
 
   function requestFor(recipientId: string, messages: Admitted[]): DispatchRequest {
-    const prompts = messages.map(
-      (message) =>
-        prepareAgentMessage(message.prompt, message.source, message.receipt.messageId).prompt,
-    );
-    const prompt: AgentPromptInput = prompts.every((entry) => typeof entry === "string")
-      ? prompts.join("\n\n")
-      : prompts.flatMap((entry): AgentPromptContentBlock[] =>
-          typeof entry === "string" ? [{ type: "text", text: entry }] : entry,
-        );
     return {
       recipientId,
       idleOnly: !closed && dispatchBehavior(messages[0]!.activeTurnBehavior) !== "interrupt",
@@ -106,7 +162,8 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
         return true;
       },
       messageIds: messages.map((message) => message.receipt.messageId),
-      prompt,
+      prompt: formatBatch(messages),
+      uploadedImages: messages.flatMap((message) => message.uploadedImages ?? []),
       activeTurnBehavior: dispatchBehavior(messages[0]!.activeTurnBehavior),
       sessionMode: messages.find((message) => message.sessionMode)?.sessionMode,
       clearPendingPermissions: messages.some((message) => message.clearPendingPermissions),
@@ -205,6 +262,58 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
     entry.messages.sort((a, b) => a.sequence - b.sequence);
     entry.cancel = schedule(2000, () => flush(recipientId));
     pending.set(recipientId, entry);
+  }
+
+  function join(queued: Admitted[], direct: DirectPrompt): JoinedPrompt {
+    if (!queued.length) {
+      const own = prepareAgentMessage(direct.prompt, direct.source, direct.messageId);
+      return {
+        prompt: own.prompt,
+        uploadedImages: direct.uploadedImages ?? [],
+        messageId: own.messageId,
+        sessionMode: direct.sessionMode,
+        unarchive: direct.unarchive !== false,
+      };
+    }
+    // Sharing a prompt with queued messages, each entry needs its own marker to stay a separate
+    // row with its own identity.
+    const own = envelopeMessage(direct.prompt, direct.source ?? null, direct.messageId);
+    return {
+      prompt: combine([...queued.map(envelopeEntry), own.prompt]),
+      uploadedImages: [
+        ...queued.flatMap((message) => message.uploadedImages ?? []),
+        ...(direct.uploadedImages ?? []),
+      ],
+      messageId: own.messageId,
+      sessionMode:
+        direct.sessionMode ?? queued.findLast((message) => message.sessionMode)?.sessionMode,
+      unarchive:
+        direct.unarchive !== false || queued.some((message) => message.unarchive !== false),
+    };
+  }
+
+  /** Messages that rode a direct prompt are delivered when the provider admits that prompt. */
+  async function ride(riders: Admitted[], result: PromptDispatchResult): Promise<void> {
+    if (!riders.length) return;
+    const { recipientId } = riders[0]!;
+    const started = result.disposition === "turn_started" ? result.started : undefined;
+    if (started) {
+      try {
+        await started;
+      } catch {
+        // The provider rejected the prompt that carried them. They go again, in their place.
+        requeue(recipientId, riders);
+        return;
+      }
+    }
+    for (const message of riders) {
+      try {
+        message.onDispatch?.(result.disposition);
+      } catch (error) {
+        dependencies.onError(error, requestFor(recipientId, [message]));
+      }
+      message.resolve(result.disposition);
+    }
   }
 
   function flush(recipientId: string): void {
@@ -316,7 +425,10 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
 
   return {
     withdrawPending: (recipientId, matches) =>
-      withdrawPending(recipientId, (message) => matches(message.source)),
+      withdrawPending(
+        recipientId,
+        (message) => message.source !== undefined && matches(message.source),
+      ),
     hasPending: (recipientId) => pending.has(recipientId) || dispatching.has(recipientId),
     enqueue(message) {
       if (closed) throw new Error("Agent message delivery is closed");
@@ -360,7 +472,37 @@ export function createAgentMessageDelivery(dependencies: Dependencies): AgentMes
       entry.messages.push(item);
       entry.cancel = schedule(2000, () => flush(message.recipientId));
       pending.set(message.recipientId, entry);
+      if (!message.source) {
+        // A non-agent queued message skips the coalescing quiet window: it starts a turn now if
+        // the recipient is idle, or waits for the running turn to end.
+        entry.ready = true;
+        flush(message.recipientId);
+      }
       return receipt;
+    },
+    sendDirect(direct, send) {
+      // Its place in line is decided now: what is queued goes with it, what comes later follows.
+      const ahead =
+        closed || isCommand(direct.prompt)
+          ? []
+          : [...(pending.get(direct.recipientId)?.messages ?? [])];
+      return new Promise((resolve, reject) => {
+        queueDispatch(direct.recipientId, async () => {
+          const riders = ahead.filter((message) => message.state === "queued");
+          for (const message of riders) message.state = "claimed";
+          let result;
+          try {
+            for (const message of riders) message.beforeDispatch?.();
+            result = await send(join(riders, direct));
+          } catch (error) {
+            requeue(direct.recipientId, riders);
+            reject(error);
+            return;
+          }
+          resolve(result);
+          await ride(riders, result);
+        });
+      });
     },
     async waitForDispatch(recipientId, signal) {
       signal.throwIfAborted();
