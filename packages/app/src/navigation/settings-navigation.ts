@@ -11,7 +11,8 @@ import {
 } from "@/utils/host-routes";
 
 export type SettingsView =
-  | { kind: "plugin"; serverId: string; pluginId: string; screenId: string }
+  | { kind: "plugin"; serverId: string; pluginId: string; screenId?: string }
+  | { kind: "pluginListing"; serverId: string; listingId: string }
   | { kind: "root" }
   | { kind: "section"; section: SettingsSectionSlug }
   | { kind: "host"; serverId: string; section: HostSectionSlug }
@@ -28,13 +29,17 @@ export function openProjectSettings(serverId: string, projectId: string): void {
 export function returnFromSettings(view: SettingsView): void {
   if (view.kind === "root") {
     if (!navigateToLastWorkspace()) {
+      // Detail pages such as a plugin's page are pushed onto Settings; replacing only the top
+      // entry would leave the rest of Settings mounted underneath.
+      if (router.canDismiss()) router.dismissAll();
       router.replace(buildOpenProjectRoute());
     }
     return;
   }
 
   let parent: Href = buildSettingsRoute();
-  if (view.kind === "plugin") parent = buildSettingsHostSectionRoute(view.serverId, "plugins");
+  if (view.kind === "plugin" || view.kind === "pluginListing")
+    parent = buildSettingsHostSectionRoute(view.serverId, "plugins");
   if (view.kind === "project") parent = buildProjectsSettingsRoute(view.serverId);
   router.dismissTo(parent as Href);
 }
