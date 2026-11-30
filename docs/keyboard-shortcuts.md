@@ -101,6 +101,10 @@ is checked for this; give a new Enter row a second modifier instead of narrowing
 check to one scope. The one exception is the dictation-confirm row, which hands plain
 Enter back to the composer when no dictation is running.
 
+Cmd/Ctrl+Shift+Enter toggles maximize for the focused pane. The row carries no
+`terminal: false`, so a focused terminal still takes it, and it deliberately preempts
+the composer's Shift+Mod+Enter newline path: Shift+Enter already inserts a newline.
+
 Shortcuts do not reach content inside sandboxed frames: the file pane's html and
 document previews, and any plugin surface that embeds a frame. A browser pane is not
 in that list — its guest preload runs in every frame and forwards the published policy.
