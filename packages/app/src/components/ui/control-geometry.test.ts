@@ -147,9 +147,18 @@ describe("toolbar glyphs and spacing", () => {
     expect(toolbarGlyphsFor("touch").label).toEqual({
       size: 20,
       strokeWidth: 1.5,
-      tone: "foreground",
+      tone: "muted",
     });
     expect(TOOLBAR_GLYPH_SIZES.label).toEqual({ xs: 20, md: 16 });
+  });
+
+  it("mutes a touch glyph paired with a label while keeping an icon-only touch glyph foreground", () => {
+    const { icon, label } = toolbarGlyphsFor("touch");
+    const colors = { foreground: "#fafafa", foregroundMuted: "#a1a5a4" };
+    const palette = { colors } as unknown as Theme;
+
+    expect(toolbarGlyphColor(palette, label.tone)).toBe(colors.foregroundMuted);
+    expect(toolbarGlyphColor(palette, icon.tone)).toBe(colors.foreground);
   });
 
   it("sizes the touch context ring to the toolbar glyph's ink and keeps the pointer ring", () => {
@@ -293,23 +302,23 @@ describe("control geometry", () => {
       trackHeight: 20,
       thumbSize: 16,
       thumbTravel: 14,
-      reservedHeight: 32,
+      hitHeight: 32,
     });
     expect(switchGeometryForLayout("md", true)).toEqual({
       trackWidth: 44,
       trackHeight: 26,
       thumbSize: 22,
       thumbTravel: 18,
-      reservedHeight: 44,
+      hitHeight: 44,
     });
-    // Tight chrome keeps the pointer-sized track on every layout and reserves its row's height.
+    // Tight chrome keeps the pointer-sized track on every layout and takes presses over its row's control height.
     expect(switchGeometryForLayout("sm", true)).toMatchObject({
       trackWidth: 34,
-      reservedHeight: 32,
+      hitHeight: 32,
     });
     expect(switchGeometryForLayout("sm", false)).toMatchObject({
       trackWidth: 34,
-      reservedHeight: 28,
+      hitHeight: 28,
     });
   });
 

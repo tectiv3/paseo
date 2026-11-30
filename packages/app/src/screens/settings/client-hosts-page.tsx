@@ -602,10 +602,9 @@ export function ClientHostDetailPage({
     (state) => state.sessions[serverId]?.serverInfo?.machineKind ?? null,
   );
 
-  const parent = useMemo(
+  const back = useMemo(
     () => ({
       label: t("settings.sections.hosts"),
-      accessibilityLabel: t("settings.clientHosts.backToHosts"),
       onPress: onBack,
       testID: "client-host-detail-back",
     }),
@@ -631,7 +630,12 @@ export function ClientHostDetailPage({
   if (!host) {
     return (
       <View testID="client-host-detail-page">
-        <SettingsDetailHeader parent={parent} titleTestID="client-host-detail-title" />
+        <SettingsDetailHeader
+          back={back}
+          icon={icon}
+          title={t("settings.host.notFound")}
+          titleTestID="client-host-detail-title"
+        />
         <View style={[settingsStyles.card, styles.emptyCard]}>
           <Text style={styles.emptyText}>{t("settings.host.notFound")}</Text>
         </View>
@@ -642,7 +646,7 @@ export function ClientHostDetailPage({
   return (
     <View testID="client-host-detail-page">
       <SettingsDetailHeader
-        parent={parent}
+        back={back}
         icon={icon}
         title={host.label}
         titleTestID="client-host-detail-title"

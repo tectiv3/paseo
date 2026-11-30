@@ -320,34 +320,6 @@ export function setupWindowStatePersistence(win: BrowserWindow, store: WindowSta
   });
 }
 
-// Chromium does not draw NSMenu's text-field menu, so the system entries are rebuilt from
-// Electron roles. Substitutions and inline predictions are NSTextView/NSTextInputClient
-// features that Chromium web content does not expose; they cannot be added here.
-function buildMacOsSystemContextMenuItems(
-  contents: WebContents,
-  params: Electron.ContextMenuParams,
-): MenuItemConstructorOptions[] {
-  const selection = params.selectionText.trim();
-  const items: MenuItemConstructorOptions[] = [];
-  if (selection.length > 0) {
-    const preview = selection.length > 24 ? `${selection.slice(0, 24)}…` : selection;
-    items.push({ type: "separator" });
-    items.push({
-      label: `Look Up “${preview}”`,
-      click: () => contents.showDefinitionForSelection(),
-    });
-  }
-  if (params.isEditable || selection.length > 0) {
-    items.push({ type: "separator" });
-    items.push({
-      label: "Speech",
-      submenu: [{ role: "startSpeaking" }, { role: "stopSpeaking" }],
-    });
-    items.push({ role: "services" });
-  }
-  return items;
-}
-
 export function buildStandardContextMenuItems(
   contents: WebContents,
   params: Electron.ContextMenuParams,
@@ -410,10 +382,6 @@ export function buildStandardContextMenuItems(
     items.push({ role: "paste" });
     items.push({ type: "separator" });
     items.push({ role: "selectAll" });
-  }
-
-  if (process.platform === "darwin") {
-    items.push(...buildMacOsSystemContextMenuItems(contents, params));
   }
 
   return items;

@@ -22,7 +22,7 @@ export function useWorkspaceRowPress({
       cancelled,
       native: isNative,
       selected,
-      sidebar: panel.leftSidebar,
+      sidebar: panel.layout.leftSidebar,
       target: panel.mobilePanel.target,
       // Paint on the native UI thread before navigation occupies JS; never wait for paint.
       acknowledge: () => {

@@ -17,6 +17,12 @@ import { hideDeveloperToasts } from "../../app/e2e/support/developer-ui.mjs";
 import { runAppearanceFontSizeRegression } from "./appearance-font-size.electron.mjs";
 import { runAdaptiveThemeRegression } from "./appearance-theme.electron.mjs";
 import { runSettingsScrollRegression } from "./settings-scroll.electron.mjs";
+import { buildFillFixture, verifyReactFormFill } from "./browser-fill.electron.mjs";
+import {
+  buildFocusFixture,
+  FOCUS_FIXTURE_PATH,
+  runBrowserFocusIsolationRegression,
+} from "./browser-focus.electron.mjs";
 import { runSettingsMemoryRegression } from "./settings-memory.electron.mjs";
 
 import { seedPluginLinks, runPluginLinksRegression } from "./plugin-links.electron.mjs";
@@ -213,8 +219,30 @@ async function settleDesktopStartup(page) {
   }
 }
 
+const CSP_PAGE_PATH = "/csp-no-eval";
+
 async function startTargetPage() {
-  const server = createServer((_request, response) => {
+  const fillFixture = await buildFillFixture();
+  const focusFixture = buildFocusFixture();
+  const server = createServer((request, response) => {
+    if (request.url === "/react-fill") {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(fillFixture);
+      return;
+    }
+    if (request.url === FOCUS_FIXTURE_PATH) {
+      response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
+      response.end(focusFixture);
+      return;
+    }
+    if (request.url === CSP_PAGE_PATH) {
+      response.writeHead(200, {
+        "content-type": "text/html; charset=utf-8",
+        "content-security-policy": "default-src 'self'; script-src 'self'",
+      });
+      response.end("<!doctype html><title>CSP page</title><h1>CSP page heading</h1>");
+      return;
+    }
     response.writeHead(200, { "content-type": "text/html; charset=utf-8" });
     response.end(`<!doctype html>
       <html>
@@ -244,6 +272,67 @@ async function startTargetPage() {
 
 async function closeServer(server) {
   await new Promise((resolve) => server.close(resolve));
+}
+
+// browser_logs must report what the server answered: a 404 may not look like a 200.
+async function verifyNetworkLogsReportStatus(client) {
+  const server = createServer((request, response) => {
+    response.writeHead(request.url === "/missing" ? 404 : 200, {
+      "content-type": "text/html; charset=utf-8",
+    });
+    response.end("<!doctype html><title>Status page</title><h1>Status page heading</h1>");
+  });
+  await new Promise((resolve, reject) => {
+    server.once("error", reject);
+    server.listen(0, "127.0.0.1", resolve);
+  });
+  const address = server.address();
+  assert(address && typeof address !== "string", "Status page did not bind a TCP port");
+  let browserId = null;
+  try {
+    const created = await callBrowserTool(client, "browser_new_tab", {
+      url: `http://127.0.0.1:${address.port}/`,
+    });
+    browserId = created.browserId;
+    assert(
+      typeof browserId === "string",
+      "browser_new_tab returned no browserId for the status page",
+    );
+    await callBrowserTool(client, "browser_wait", {
+      browserId,
+      text: "Status page heading",
+      timeoutMs: 15_000,
+    });
+    const fetched = await callBrowserTool(client, "browser_evaluate", {
+      browserId,
+      function:
+        "async () => { const response = await fetch('/missing'); await response.text(); return response.status; }",
+    });
+    assert(
+      JSON.parse(fetched.resultJson) === 404,
+      `The status page did not answer 404: ${fetched.resultJson}`,
+    );
+    // The browser records a request's timing entry a moment after the response completes.
+    const deadline = Date.now() + 5_000;
+    let seen = [];
+    while (Date.now() < deadline) {
+      const logs = await callBrowserTool(client, "browser_logs", { browserId });
+      seen = logs.network.map((entry) => ({
+        pathname: new URL(entry.url).pathname,
+        status: entry.status ?? null,
+      }));
+      const reported = (pathname, status) =>
+        seen.some((entry) => entry.pathname === pathname && entry.status === status);
+      if (reported("/missing", 404) && reported("/", 200)) return;
+      await delay(100);
+    }
+    throw new Error(
+      `browser_logs did not report 404 for /missing and 200 for the page: ${JSON.stringify(seen)}`,
+    );
+  } finally {
+    if (browserId) await callBrowserTool(client, "browser_close_tab", { browserId });
+    await closeServer(server);
+  }
 }
 
 function mcpPayload(result, command) {
@@ -368,6 +457,65 @@ async function waitForGuestActiveElement(client, browserId, elementId) {
     await delay(50);
   }
   return false;
+}
+
+// A wait whose condition never matches must say which condition expired, not blame the host.
+async function verifyExpiredWaitNamesItsCondition(client, targetUrl) {
+  const created = await callBrowserTool(client, "browser_new_tab", { url: targetUrl });
+  const browserId = created.browserId;
+  assert(typeof browserId === "string", "browser_new_tab returned no browserId for the wait page");
+  try {
+    await callBrowserTool(client, "browser_wait", { browserId, text: "Bridge target" });
+    // The page title is not body text, so this wait expires.
+    const response = await client.callTool({
+      name: "browser_wait",
+      args: { browserId, text: "Desktop browser target", timeoutMs: 1_000 },
+    });
+    const text = response.content?.[0]?.text;
+    assert(
+      response.structuredContent?.ok === false &&
+        text === "Timed out waiting for browser text: Desktop browser target",
+      `browser_wait did not name its expired condition: ${JSON.stringify(response.content)}`,
+    );
+  } finally {
+    await callBrowserTool(client, "browser_close_tab", { browserId });
+  }
+}
+
+// A page whose Content Security Policy omits 'unsafe-eval' refuses eval(); the tools must still work.
+async function verifyEvaluateOnPageWithoutUnsafeEval(client, targetUrl) {
+  const created = await callBrowserTool(client, "browser_new_tab", {
+    url: new URL(CSP_PAGE_PATH, targetUrl).href,
+  });
+  const browserId = created.browserId;
+  assert(typeof browserId === "string", "browser_new_tab returned no browserId for the CSP page");
+  try {
+    await callBrowserTool(client, "browser_wait", {
+      browserId,
+      text: "CSP page heading",
+      timeoutMs: 15_000,
+    });
+    const title = await callBrowserTool(client, "browser_evaluate", {
+      browserId,
+      function: "() => document.title",
+    });
+    assert(
+      JSON.parse(title.resultJson) === "CSP page",
+      `browser_evaluate on a page without 'unsafe-eval' returned ${title.resultJson}`,
+    );
+    // The control: the page itself really does refuse eval().
+    const probe = await callBrowserTool(client, "browser_evaluate", {
+      browserId,
+      function:
+        '() => { try { (0, eval)("1"); return "eval allowed"; } catch (error) { return error.message; } }',
+    });
+    assert(
+      /Content Security Policy/.test(JSON.parse(probe.resultJson)),
+      `The CSP page did not refuse eval(): ${probe.resultJson}`,
+    );
+  } finally {
+    await callBrowserTool(client, "browser_close_tab", { browserId });
+  }
 }
 
 async function createCallerAgent(daemonPort, workspaceId = workspaceIds[0]) {
@@ -755,6 +903,10 @@ async function runRegression({
     document.body.appendChild(overlayRoot);
   });
 
+  await verifyReactFormFill((name, args) => callBrowserTool(client, name, args), targetUrl);
+  await verifyEvaluateOnPageWithoutUnsafeEval(client, targetUrl);
+  await verifyExpiredWaitNamesItsCondition(client, targetUrl);
+
   const created = await callBrowserTool(client, "browser_new_tab", { url: targetUrl });
   const browserId = created.browserId;
   assert(typeof browserId === "string", "browser_new_tab returned no browserId");
@@ -1100,6 +1252,7 @@ async function runRegression({
     JSON.parse(readyStateResult.resultJson) === "complete",
     "Local browser document did not finish loading",
   );
+  await verifyNetworkLogsReportStatus(client);
   // Reproduce the report's mismatch: the guest is complete, but the pane's
   // last loading signal says it is not ready.
   await page.evaluate((id) => {
@@ -1186,6 +1339,7 @@ async function runRegression({
     snapshot: "passed",
     click: "passed",
     localPageSelectors: "passed",
+    evaluateWithoutUnsafeEval: "passed",
   };
 }
 
@@ -1218,20 +1372,8 @@ async function main() {
   let client = null;
 
   try {
-    // Observe the real Electron shell handoff without launching a user's browser.
-    const openerDirectory = path.join(runtimeDir, "url-handler");
-    const externalOpenLog = path.join(artifactDir, "external-opens.txt");
-    fs.mkdirSync(openerDirectory, { recursive: true });
-    fs.writeFileSync(externalOpenLog, "");
-    fs.writeFileSync(
-      path.join(openerDirectory, "xdg-open"),
-      '#!/bin/sh\nprintf "%s\\n" "$1" >> "$PASEO_TEST_EXTERNAL_OPEN_LOG"\n',
-      { mode: 0o755 },
-    );
     const commonEnv = {
       ...process.env,
-      PATH: `${openerDirectory}${path.delimiter}${process.env.PATH}`,
-      PASEO_TEST_EXTERNAL_OPEN_LOG: externalOpenLog,
       PASEO_HOME: paseoHome,
       PASEO_LISTEN: listen,
       PASEO_DAEMON_ENDPOINT: `localhost:${daemonPort}`,
@@ -1271,6 +1413,30 @@ async function main() {
     children.push(remoteDaemon.child);
     await waitForPort(remotePort, "remote daemon", remoteDaemon);
 
+    const desktopEnv = { ...commonEnv };
+    let externalOpenLog = null;
+    if (process.platform === "linux") {
+      // Observe Electron's shell handoff without launching the system browser.
+      const openerDirectory = path.join(runtimeDir, "url-handler");
+      externalOpenLog = path.join(artifactDir, "external-opens.txt");
+      fs.mkdirSync(openerDirectory, { recursive: true });
+      fs.writeFileSync(externalOpenLog, "");
+      fs.writeFileSync(
+        path.join(openerDirectory, "xdg-open"),
+        '#!/bin/sh\nprintf "%s\\n" "$1" >> "$PASEO_TEST_EXTERNAL_OPEN_LOG"\n',
+        { mode: 0o755 },
+      );
+
+      // Keep the test PATH when Electron imports its login shell environment.
+      const loginShell = path.join(runtimeDir, "login-shell");
+      fs.writeFileSync(loginShell, '#!/bin/sh\nexec /bin/bash --noprofile --norc "$@"\n', {
+        mode: 0o755,
+      });
+      desktopEnv.SHELL = loginShell;
+      desktopEnv.PATH = `${openerDirectory}${path.delimiter}${process.env.PATH}`;
+      desktopEnv.PASEO_TEST_EXTERNAL_OPEN_LOG = externalOpenLog;
+    }
+
     const desktopArgs = [
       process.execPath,
       devRunner,
@@ -1289,7 +1455,7 @@ async function main() {
       {
         cwd: rootDir,
         env: {
-          ...commonEnv,
+          ...desktopEnv,
           EXPO_UNSTABLE_HEADLESS: "1",
           EXPO_PORT: String(expoPort),
           EXPO_DEV_URL: `http://localhost:${expoPort}`,
@@ -1317,8 +1483,33 @@ async function main() {
         remoteWorkspaceId: workspaceIds[1],
         url: target.url,
         artifactDir,
-        externalOpenLog: process.platform === "linux" ? externalOpenLog : null,
+        externalOpenLog,
       });
+    const checkFocusIsolation = (browserClient, callerAgentId, typingAgent) =>
+      runBrowserFocusIsolationRegression({
+        page,
+        client: browserClient,
+        call: (name, args) => callBrowserTool(browserClient, name, args),
+        serverId: status.serverId,
+        targetUrl: target.url,
+        browserWorkspaceId: workspaceIds[0],
+        callerAgentId,
+        typingAgent,
+        resizeWindow: (size) => resizeDesktopWindow(inspectorPort, size),
+        evaluateMain: (expression) => evaluateDesktopWindow(inspectorPort, expression),
+      });
+    if (process.env.PASEO_DESKTOP_BROWSER_FOCUS_ONLY === "1") {
+      const callerAgentId = await createCallerAgent(daemonPort);
+      const typingAgent = {
+        workspaceId: workspaceIds.at(-1),
+        agentId: await createCallerAgent(daemonPort, workspaceIds.at(-1)),
+      };
+      client = await connectBrowserToolClient(daemonPort, callerAgentId);
+      const focusIsolation = await checkFocusIsolation(client, callerAgentId, typingAgent);
+      writeJson(path.join(artifactDir, "result.json"), { focusIsolation });
+      console.log("Desktop browser focus isolation regression passed.");
+      return;
+    }
     if (process.env.PASEO_DESKTOP_PLUGIN_LINKS_ONLY === "1") {
       const pluginLinks = await checkPluginLinks();
       writeJson(path.join(artifactDir, "result.json"), { pluginLinks });
@@ -1361,6 +1552,7 @@ async function main() {
       typingAgent,
       artifactDir,
     });
+    const focusIsolation = await checkFocusIsolation(client, callerAgentId, typingAgent);
     const pluginLinks = await checkPluginLinks();
     const routingClient = await connectBrowserToolClient(daemonPort, typingAgent.agentId);
     try {
@@ -1375,6 +1567,7 @@ async function main() {
     }
     writeJson(path.join(artifactDir, "result.json"), {
       ...report,
+      focusIsolation,
       settingsMemory,
       pluginLinks,
       adaptiveTheme,

@@ -2,7 +2,7 @@ import { createElement, type ElementType } from "react";
 import { lightHighlightColors } from "@getpaseo/highlight";
 import { lightTheme } from "../src/styles/theme";
 
-const testTheme = {
+const pinnedTheme = {
   colorScheme: "light",
   // The light theme's colours, so a `withUnistyles` mapping finds every key it reads, with the
   // values below pinned so a test can name the colour it expects.
@@ -91,6 +91,18 @@ const testTheme = {
       shadowRadius: 24,
       elevation: 8,
     },
+  },
+};
+
+// Tokens a test does not pin come from the real light theme, so a style or `uniProps` mapping
+// that reads one (the markdown renderer reads `colors.terminal`) gets a value instead of crashing.
+const testTheme = {
+  ...lightTheme,
+  ...pinnedTheme,
+  colors: {
+    ...lightTheme.colors,
+    ...pinnedTheme.colors,
+    palette: { ...lightTheme.colors.palette, ...pinnedTheme.colors.palette },
   },
 };
 

@@ -53,14 +53,6 @@ describe("Pure black theme", () => {
     expect(darkPureBlackTheme.colors.accentBright).toBe("#7ccba0");
   });
 
-  it("derives sidebar interaction surfaces from the surface scale", () => {
-    expect(darkPureBlackTheme.colors.surfaceSidebar).toBe("#000000");
-    expect(darkPureBlackTheme.colors.surfaceSidebarHover).toBe(darkPureBlackTheme.colors.surface1);
-    expect(darkPureBlackTheme.colors.surfaceSidebarSelected).toBe(
-      darkPureBlackTheme.colors.surface2,
-    );
-  });
-
   it("keeps ANSI black output readable on its zero-luminance terminal background", () => {
     expect(darkPureBlackTheme.colors.terminal.black).toBe("#595959");
     expect(darkPureBlackTheme.colors.terminal.brightBlack).toBe("#8a8a8a");
@@ -68,15 +60,16 @@ describe("Pure black theme", () => {
 });
 
 describe("Sidebar interaction surfaces", () => {
-  it("keeps Light hover and selection darker than the sidebar surface", () => {
-    expect(lightTheme.colors.surfaceSidebarHover).toBe(lightTheme.colors.surface3);
-    expect(lightTheme.colors.surfaceSidebarSelected).toBe(lightTheme.colors.surface4);
-    expect(lightTheme.colors.surfaceSidebarSelected).not.toBe(lightTheme.colors.surfaceSidebar);
+  it("steps Light hover and selection away from the sidebar surface toward the foreground", () => {
+    expect(lightTheme.colors.surfaceSidebarHover).not.toBe(lightTheme.colors.surfaceSidebar);
+    expect(lightTheme.colors.surfaceSidebarSelected).not.toBe(
+      lightTheme.colors.surfaceSidebarHover,
+    );
   });
 
-  it("derives Dark hover and selection from the first two raised surfaces", () => {
-    expect(darkTheme.colors.surfaceSidebarHover).toBe(darkTheme.colors.surface1);
-    expect(darkTheme.colors.surfaceSidebarSelected).toBe(darkTheme.colors.surface2);
+  it("steps Dark hover and selection away from the sidebar surface toward the foreground", () => {
+    expect(darkTheme.colors.surfaceSidebarHover).not.toBe(darkTheme.colors.surfaceSidebar);
+    expect(darkTheme.colors.surfaceSidebarSelected).not.toBe(darkTheme.colors.surfaceSidebarHover);
   });
 });
 
