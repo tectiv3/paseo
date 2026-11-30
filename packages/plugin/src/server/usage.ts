@@ -15,6 +15,8 @@ export interface UsageWindow {
   usedPct?: number | null;
   remainingPct?: number | null;
   resetsAt?: string | null;
+  /** Full length of the quota window when known. */
+  durationSeconds?: number;
   runsOutAt?: string | null;
   shortfallPct?: number | null;
   tone?: "default" | "ok" | "warning" | "danger";
@@ -47,6 +49,8 @@ export type UsageReport =
   | {
       status: "available";
       planLabel?: string;
+      /** When the provider measured the quota, if the report returns a previous reading. */
+      observedAt?: string;
       windows: UsageWindow[];
       balances?: UsageBalance[];
       details?: UsageDetail[];
@@ -92,6 +96,7 @@ export function windowFromUsedPct(input: {
   shortLabel?: string;
   summary?: boolean;
   utilizationPct: number | null | undefined;
+  durationSeconds?: number;
   resetsAt?: string | null;
   tone?: UsageWindow["tone"];
 }): UsageWindow {
@@ -103,6 +108,7 @@ export function windowFromUsedPct(input: {
     remainingPct: usedPct === null ? null : Math.max(0, 100 - usedPct),
     resetsAt: input.resetsAt ?? null,
   };
+  if (input.durationSeconds !== undefined) window.durationSeconds = input.durationSeconds;
   if (input.shortLabel !== undefined) window.shortLabel = input.shortLabel;
   if (input.summary) window.summary = true;
   if (input.tone) window.tone = input.tone;
@@ -125,11 +131,10 @@ export function windowFromReportedDuration(input: {
   summary?: boolean;
   tone?: UsageWindow["tone"];
 }): UsageWindow {
-  const duration = input.durationSeconds;
-  const name =
-    duration !== null && Number.isFinite(duration) && duration > 0
-      ? durationWindowName(duration)
-      : input.unknown;
+  const reported = input.durationSeconds;
+  const duration =
+    reported !== null && Number.isFinite(reported) && reported > 0 ? reported : undefined;
+  const name = duration === undefined ? input.unknown : durationWindowName(duration);
   const scope = input.scope;
   return windowFromUsedPct({
     id: scope ? `${scope.id}:${name.id}` : name.id,
@@ -138,6 +143,7 @@ export function windowFromReportedDuration(input: {
       ? `${scope.label}${name.shortLabel ? ` ${name.shortLabel}` : ""}`
       : name.shortLabel,
     utilizationPct: input.utilizationPct,
+    durationSeconds: duration,
     resetsAt: input.resetsAt,
     summary: input.summary,
     tone: input.tone,
