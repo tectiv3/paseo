@@ -88,7 +88,7 @@ export const en = {
       close: "Close menu",
     },
     commandCenter: {
-      placeholder: "Search commands, files, workspaces, and agents...",
+      placeholder: "Search workspaces, files, and actions...",
       placeholderWithoutFiles: "Search workspaces and actions...",
       filePlaceholder: "Search files...",
       workspacePlaceholder: "Search workspaces...",
@@ -98,7 +98,6 @@ export const en = {
       actions: "Actions",
       files: "Files",
       workspaces: "Workspaces",
-      agents: "Agents",
       recentWorkspaces: "Recent workspaces",
       tabs: {
         all: "All",

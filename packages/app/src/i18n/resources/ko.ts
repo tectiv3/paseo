@@ -90,7 +90,7 @@ export const ko: TranslationResources = {
       close: "메뉴 닫기",
     },
     commandCenter: {
-      placeholder: "명령, 파일, 워크스페이스 및 에이전트 검색...",
+      placeholder: "워크스페이스, 파일 및 작업 검색...",
       placeholderWithoutFiles: "워크스페이스 및 작업 검색...",
       filePlaceholder: "파일 검색...",
       workspacePlaceholder: "워크스페이스 검색...",
@@ -100,7 +100,6 @@ export const ko: TranslationResources = {
       actions: "작업",
       files: "파일",
       workspaces: "워크스페이스",
-      agents: "에이전트",
       recentWorkspaces: "최근 워크스페이스",
       tabs: {
         all: "전체",

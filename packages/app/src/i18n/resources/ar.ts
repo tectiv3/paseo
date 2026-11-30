@@ -90,7 +90,7 @@ export const ar: TranslationResources = {
       close: "إغلاق القائمة",
     },
     commandCenter: {
-      placeholder: "ابحث في الأوامر والملفات ومساحات العمل والوكلاء...",
+      placeholder: "البحث في مساحات العمل والملفات والإجراءات...",
       placeholderWithoutFiles: "البحث في مساحات العمل والإجراءات...",
       filePlaceholder: "البحث في الملفات...",
       workspacePlaceholder: "البحث في مساحات العمل...",
@@ -100,7 +100,6 @@ export const ar: TranslationResources = {
       actions: "الإجراءات",
       files: "الملفات",
       workspaces: "مساحات العمل",
-      agents: "الوكلاء",
       recentWorkspaces: "مساحات العمل الأخيرة",
       tabs: {
         all: "الكل",

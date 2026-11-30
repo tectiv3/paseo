@@ -90,7 +90,7 @@ export const zhCN: TranslationResources = {
       close: "关闭菜单",
     },
     commandCenter: {
-      placeholder: "搜索命令、文件、工作区和 Agent...",
+      placeholder: "搜索工作区、文件和操作...",
       placeholderWithoutFiles: "搜索工作区和操作...",
       filePlaceholder: "搜索文件...",
       workspacePlaceholder: "搜索工作区...",
@@ -100,7 +100,6 @@ export const zhCN: TranslationResources = {
       actions: "操作",
       files: "文件",
       workspaces: "工作区",
-      agents: "Agents",
       recentWorkspaces: "最近的工作区",
       tabs: {
         all: "全部",

@@ -91,7 +91,7 @@ export const ja: TranslationResources = {
       close: "メニューを閉じる",
     },
     commandCenter: {
-      placeholder: "コマンド、ファイル、ワークスペース、エージェントを検索...",
+      placeholder: "ワークスペース、ファイル、アクションを検索...",
       placeholderWithoutFiles: "ワークスペースとアクションを検索...",
       filePlaceholder: "ファイルを検索...",
       workspacePlaceholder: "ワークスペースを検索...",
@@ -101,7 +101,6 @@ export const ja: TranslationResources = {
       actions: "アクション",
       files: "ファイル",
       workspaces: "ワークスペース",
-      agents: "エージェント",
       recentWorkspaces: "最近のワークスペース",
       tabs: {
         all: "すべて",

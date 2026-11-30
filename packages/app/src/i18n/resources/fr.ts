@@ -91,7 +91,7 @@ export const fr: TranslationResources = {
       close: "Fermer le menu",
     },
     commandCenter: {
-      placeholder: "Rechercher des commandes, fichiers, espaces de travail et agents…",
+      placeholder: "Rechercher des espaces de travail, fichiers et actions…",
       placeholderWithoutFiles: "Rechercher des espaces de travail et des actions…",
       filePlaceholder: "Rechercher des fichiers…",
       workspacePlaceholder: "Rechercher des espaces de travail…",
@@ -101,7 +101,6 @@ export const fr: TranslationResources = {
       actions: "Actions",
       files: "Fichiers",
       workspaces: "Espaces de travail",
-      agents: "Agents",
       recentWorkspaces: "Espaces de travail récents",
       tabs: {
         all: "Tout",

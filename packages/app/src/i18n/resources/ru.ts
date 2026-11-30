@@ -91,7 +91,7 @@ export const ru: TranslationResources = {
       close: "Закрыть меню",
     },
     commandCenter: {
-      placeholder: "Поиск команд, файлов, рабочих пространств и агентов...",
+      placeholder: "Поиск рабочих пространств, файлов и действий...",
       placeholderWithoutFiles: "Поиск рабочих пространств и действий...",
       filePlaceholder: "Поиск файлов...",
       workspacePlaceholder: "Поиск рабочих пространств...",
@@ -101,7 +101,6 @@ export const ru: TranslationResources = {
       actions: "Действия",
       files: "Файлы",
       workspaces: "Рабочие пространства",
-      agents: "Агенты",
       recentWorkspaces: "Недавние рабочие пространства",
       tabs: {
         all: "Все",
