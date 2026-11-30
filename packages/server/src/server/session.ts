@@ -9091,10 +9091,9 @@ export class Session {
       const admitted = new Promise<void>((acceptAdmission) => {
         queued = acceptAdmission;
       });
-      // Queueing (agent messages waiting their turn) lands with the agent-sender wave; until
-      // then a queued send takes the interrupt path rather than a behavior no consumer models.
-      const activeTurnBehavior =
-        msg.activeTurnBehavior === "queue" ? "interrupt" : msg.activeTurnBehavior;
+      const requested = msg.activeTurnBehavior;
+      if (!msg.sourceAgentId && requested === "queue")
+        throw new Error('activeTurnBehavior "queue" needs an agent sender');
       let deliveryStatus: "queued" | undefined;
       const send = async () => {
         if (msg.sourceAgentId) {
@@ -9110,7 +9109,7 @@ export class Session {
                 ? (this.agentManager.getAgent(msg.sourceAgentId)?.config.title ?? undefined)
                 : undefined,
             },
-            activeTurnBehavior: activeTurnBehavior ?? "steer",
+            activeTurnBehavior: requested ?? "steer",
             sessionMode: msg.sessionMode,
             clearPendingPermissions: false,
           });
@@ -9125,7 +9124,7 @@ export class Session {
           agentId,
           prompt,
           messageId: msg.messageId,
-          activeTurnBehavior: activeTurnBehavior ?? "interrupt",
+          activeTurnBehavior: requested === "steer" ? "steer" : "interrupt",
           sessionMode: msg.sessionMode,
           clearPendingPermissions: true,
           logger: this.sessionLogger,
