@@ -1,0 +1,1818 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <title>Paseo fork sync — 309 commits between us and 0.17.4</title>
+    <style>
+      :root {
+        --bg: #0a0c10;
+        --panel: #11141a;
+        --panel2: #161a22;
+        --line: #242a36;
+        --line2: #323a4a;
+        --fg: #e8ebf1;
+        --muted: #8e99ac;
+        --dim: #5f6a7d;
+        --crucial: #ff7a45;
+        --risky: #a97bff;
+        --safe: #3ddc97;
+        --sup: #66a8d8;
+        --skip: #5f6a7d;
+        --amber: #ffc857;
+        --cyan: #38bdf8;
+        --mono: ui-monospace, SFMono-Regular, "SF Mono", Menlo, Consolas, monospace;
+        --sans:
+          -apple-system, BlinkMacSystemFont, "Segoe UI", Inter, Roboto, Helvetica, Arial, sans-serif;
+      }
+      * {
+        box-sizing: border-box;
+      }
+      html {
+        -webkit-text-size-adjust: 100%;
+      }
+      body {
+        margin: 0;
+        background: var(--bg);
+        color: var(--fg);
+        font-family: var(--sans);
+        font-size: 15px;
+        line-height: 1.45;
+        background-image:
+          radial-gradient(circle at 15% -10%, rgba(56, 189, 248, 0.1), transparent 45%),
+          radial-gradient(circle at 95% 0%, rgba(255, 122, 69, 0.08), transparent 40%);
+      }
+      .wrap {
+        max-width: 1180px;
+        margin: 0 auto;
+        padding: 44px 28px 90px;
+      }
+      code,
+      .mono {
+        font-family: var(--mono);
+      }
+      a {
+        color: var(--cyan);
+        text-decoration: none;
+        border-bottom: 1px dotted rgba(56, 189, 248, 0.4);
+      }
+      h1,
+      h2,
+      h3,
+      h4 {
+        margin: 0;
+        font-weight: 650;
+        letter-spacing: -0.015em;
+        line-height: 1.15;
+        overflow-wrap: anywhere;
+      }
+      h1 {
+        font-size: 40px;
+      }
+      h2 {
+        font-size: 22px;
+        letter-spacing: -0.01em;
+      }
+      h3 {
+        font-size: 15px;
+      }
+      p {
+        margin: 0 0 10px;
+      }
+      small {
+        font-size: 12px;
+      }
+      .kicker {
+        font-family: var(--mono);
+        font-size: 11px;
+        letter-spacing: 0.22em;
+        text-transform: uppercase;
+        color: var(--dim);
+      }
+
+      /* ---------- masthead ---------- */
+      header.top {
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 26px;
+        margin-bottom: 8px;
+      }
+      .top-grid {
+        display: grid;
+        grid-template-columns: 1fr auto;
+        gap: 28px;
+        align-items: end;
+      }
+      .sub {
+        color: var(--muted);
+        font-size: 15px;
+        max-width: 62ch;
+        margin-top: 12px;
+      }
+      .sub b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .syncstamp {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--dim);
+        text-align: right;
+        line-height: 1.7;
+        white-space: nowrap;
+      }
+      .syncstamp b {
+        color: var(--amber);
+        font-weight: 600;
+      }
+
+      .stats {
+        display: grid;
+        grid-template-columns: repeat(6, 1fr);
+        gap: 1px;
+        background: var(--line);
+        border: 1px solid var(--line);
+        margin: 0 0 6px;
+      }
+      .stat {
+        background: var(--panel);
+        padding: 16px 14px 14px;
+      }
+      .stat .n {
+        font-family: var(--mono);
+        font-size: 27px;
+        font-weight: 600;
+        letter-spacing: -0.03em;
+        line-height: 1;
+      }
+      .stat .l {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 7px;
+        letter-spacing: 0.02em;
+      }
+      .stat.bad .n {
+        color: var(--crucial);
+      }
+      .stat.warn .n {
+        color: var(--amber);
+      }
+      .stat.good .n {
+        color: var(--safe);
+      }
+      .stat.cool .n {
+        color: var(--cyan);
+      }
+      .stat.vio .n {
+        color: var(--risky);
+      }
+
+      /* ---------- generic section ---------- */
+      section {
+        margin-top: 46px;
+      }
+      .sec-head {
+        display: flex;
+        align-items: baseline;
+        gap: 14px;
+        border-bottom: 1px solid var(--line);
+        padding-bottom: 10px;
+        margin-bottom: 20px;
+      }
+      .sec-head .idx {
+        font-family: var(--mono);
+        font-size: 11px;
+        color: var(--dim);
+        letter-spacing: 0.14em;
+      }
+      .sec-head .note {
+        margin-left: auto;
+        font-size: 12px;
+        color: var(--dim);
+        font-family: var(--mono);
+      }
+      .part {
+        display: inline-block;
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0.2em;
+        text-transform: uppercase;
+        padding: 3px 8px;
+        border: 1px solid var(--line2);
+        color: var(--muted);
+        margin-bottom: 10px;
+      }
+
+      /* ---------- timeline ---------- */
+      .tl {
+        position: relative;
+        padding: 26px 0 8px;
+        margin-top: 8px;
+      }
+      .tl-line {
+        position: absolute;
+        left: 0;
+        right: 0;
+        top: 56px;
+        height: 2px;
+        background: linear-gradient(90deg, #2a3140, #3a4459 18%, var(--amber) 34%, #2f3746 100%);
+      }
+      .tl-items {
+        display: flex;
+        justify-content: space-between;
+        position: relative;
+      }
+      .tl-item {
+        width: 15%;
+        text-align: left;
+        position: relative;
+      }
+      .tl-item .dot {
+        width: 11px;
+        height: 11px;
+        border-radius: 50%;
+        background: var(--panel2);
+        border: 2px solid var(--line2);
+        margin-bottom: 14px;
+      }
+      .tl-item .d {
+        font-family: var(--mono);
+        font-size: 10px;
+        color: var(--dim);
+      }
+      .tl-item .t {
+        font-size: 12.5px;
+        font-weight: 600;
+        margin-top: 3px;
+      }
+      .tl-item .m {
+        font-size: 11px;
+        color: var(--muted);
+        margin-top: 2px;
+      }
+      .tl-item.sync .dot {
+        background: var(--amber);
+        border-color: var(--amber);
+        box-shadow: 0 0 0 5px rgba(255, 200, 87, 0.14);
+      }
+      .tl-item.sync .d {
+        color: var(--amber);
+      }
+      .tl-item.now .dot {
+        background: var(--crucial);
+        border-color: var(--crucial);
+      }
+      .tl-item.release .dot {
+        background: #1b2029;
+        border-color: var(--risky);
+      }
+
+      /* ---------- release bars ---------- */
+      .bars {
+        display: grid;
+        gap: 7px;
+      }
+      .barrow {
+        display: grid;
+        grid-template-columns: 112px 1fr 54px;
+        align-items: center;
+        gap: 12px;
+      }
+      .barrow .lab {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+      .barrow .track {
+        height: 16px;
+        background: var(--panel2);
+        border: 1px solid var(--line);
+        position: relative;
+      }
+      .barrow .fill {
+        height: 100%;
+        background: linear-gradient(90deg, rgba(169, 123, 255, 0.75), rgba(169, 123, 255, 0.35));
+        border-right: 1px solid var(--risky);
+      }
+      .barrow .val {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--fg);
+        text-align: right;
+      }
+
+      /* ---------- cards ---------- */
+      .cards {
+        display: grid;
+        grid-template-columns: repeat(3, 1fr);
+        gap: 14px;
+      }
+      .card {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        padding: 16px 16px 14px;
+        position: relative;
+      }
+      .card:before {
+        content: "";
+        position: absolute;
+        left: 0;
+        top: 0;
+        bottom: 0;
+        width: 2px;
+        background: var(--line2);
+      }
+      .card.c-crucial:before {
+        background: var(--crucial);
+      }
+      .card.c-risky:before {
+        background: var(--risky);
+      }
+      .card.c-safe:before {
+        background: var(--safe);
+      }
+      .card.c-sup:before {
+        background: var(--sup);
+      }
+      .card h4 {
+        font-size: 14px;
+        margin-bottom: 6px;
+      }
+      .card .size {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--dim);
+        margin-bottom: 9px;
+      }
+      .card p {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin: 0 0 8px;
+      }
+      .card .tags {
+        margin-top: auto;
+      }
+      .tag {
+        display: inline-block;
+        font-family: var(--mono);
+        font-size: 10px;
+        padding: 2px 6px;
+        border: 1px solid var(--line2);
+        color: var(--muted);
+        margin: 0 4px 4px 0;
+        overflow-wrap: anywhere;
+      }
+      .tag.t-crucial {
+        border-color: rgba(255, 122, 69, 0.5);
+        color: var(--crucial);
+      }
+      .tag.t-risky {
+        border-color: rgba(169, 123, 255, 0.5);
+        color: var(--risky);
+      }
+      .tag.t-safe {
+        border-color: rgba(61, 220, 151, 0.45);
+        color: var(--safe);
+      }
+      .tag.t-sup {
+        border-color: rgba(102, 168, 216, 0.45);
+        color: var(--sup);
+      }
+      .tag.t-skip {
+        border-color: #39404e;
+        color: var(--dim);
+      }
+
+      /* ---------- matrix ---------- */
+      .matrix {
+        position: relative;
+        height: 430px;
+        background:
+          linear-gradient(90deg, rgba(255, 255, 255, 0.02) 1px, transparent 1px) 0 0/10% 100%,
+          linear-gradient(rgba(255, 255, 255, 0.02) 1px, transparent 1px) 0 0/100% 10%;
+        border: 1px solid var(--line);
+        margin-top: 6px;
+      }
+      .matrix .q {
+        position: absolute;
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0.16em;
+        color: #3d4657;
+        text-transform: uppercase;
+      }
+      .matrix .q.tl {
+        top: 10px;
+        left: 12px;
+      }
+      .matrix .q.tr {
+        top: 10px;
+        right: 12px;
+      }
+      .matrix .q.bl {
+        bottom: 10px;
+        left: 12px;
+      }
+      .matrix .q.br {
+        bottom: 10px;
+        right: 12px;
+      }
+      .matrix .cross {
+        position: absolute;
+        background: rgba(255, 255, 255, 0.1);
+      }
+      .matrix .cross.v {
+        left: 50%;
+        top: 0;
+        bottom: 0;
+        width: 1px;
+      }
+      .matrix .cross.h {
+        top: 50%;
+        left: 0;
+        right: 0;
+        height: 1px;
+      }
+      .chip {
+        position: absolute;
+        transform: translate(-50%, -50%);
+        font-family: var(--mono);
+        font-size: 10.5px;
+        padding: 3px 7px;
+        background: #151a23;
+        border: 1px solid var(--line2);
+        color: var(--fg);
+        white-space: nowrap;
+      }
+      .chip.k-c {
+        border-color: rgba(255, 122, 69, 0.65);
+        color: #ffb08a;
+        background: #1d1512;
+      }
+      .chip.k-r {
+        border-color: rgba(169, 123, 255, 0.6);
+        color: #c9aeff;
+        background: #181322;
+      }
+      .chip.k-s {
+        border-color: rgba(61, 220, 151, 0.55);
+        color: #8ff0c4;
+        background: #0f1a16;
+      }
+      .chip.k-x {
+        border-color: #39404e;
+        color: var(--dim);
+        background: #12151b;
+      }
+      .axis {
+        font-family: var(--mono);
+        font-size: 10.5px;
+        color: var(--dim);
+        letter-spacing: 0.12em;
+        text-transform: uppercase;
+      }
+      .axis.y {
+        writing-mode: vertical-rl;
+        transform: rotate(180deg);
+        position: absolute;
+        left: -34px;
+        top: 50%;
+        translate: 0 -50%;
+      }
+      .axwrap {
+        position: relative;
+        padding-left: 34px;
+      }
+      .axis.x {
+        text-align: center;
+        margin-top: 8px;
+      }
+
+      /* ---------- waves ---------- */
+      .waves {
+        display: grid;
+        gap: 12px;
+      }
+      .wave {
+        display: grid;
+        grid-template-columns: 88px minmax(0, 1fr);
+        gap: 0;
+        background: var(--panel);
+        border: 1px solid var(--line);
+      }
+      .wave .wtag {
+        padding: 14px 12px;
+        border-right: 1px solid var(--line);
+        background: var(--panel2);
+      }
+      .wave .wtag .wn {
+        font-family: var(--mono);
+        font-size: 20px;
+        font-weight: 600;
+        line-height: 1;
+      }
+      .wave .wtag .wt {
+        font-size: 10px;
+        color: var(--dim);
+        font-family: var(--mono);
+        margin-top: 5px;
+        letter-spacing: 0.1em;
+      }
+      .wave .wbody {
+        padding: 13px 16px;
+      }
+      .wave .wbody h4 {
+        font-size: 13.5px;
+        margin-bottom: 5px;
+      }
+      .wave .wbody p {
+        font-size: 12.5px;
+        color: var(--muted);
+        margin: 0 0 7px;
+      }
+      .wave.w0 .wn {
+        color: var(--safe);
+      }
+      .wave.w1 .wn {
+        color: var(--crucial);
+      }
+      .wave.w2 .wn {
+        color: var(--cyan);
+      }
+      .wave.w3 .wn {
+        color: var(--amber);
+      }
+      .wave.w4 .wn {
+        color: var(--risky);
+      }
+      .wave.w5 .wn {
+        color: var(--skip);
+      }
+
+      /* ---------- tables ---------- */
+      table {
+        width: 100%;
+        border-collapse: collapse;
+        font-size: 12.5px;
+      }
+      th {
+        text-align: left;
+        font-family: var(--mono);
+        font-size: 10px;
+        letter-spacing: 0.13em;
+        text-transform: uppercase;
+        color: var(--dim);
+        font-weight: 500;
+        padding: 7px 9px;
+        border-bottom: 1px solid var(--line2);
+      }
+      td {
+        padding: 7px 9px;
+        border-bottom: 1px solid var(--line);
+        vertical-align: top;
+      }
+      tr:last-child td {
+        border-bottom: none;
+      }
+      td.mono,
+      th.mono {
+        font-family: var(--mono);
+        font-size: 11.5px;
+      }
+      .tbl {
+        background: var(--panel);
+        border: 1px solid var(--line);
+      }
+      .num {
+        text-align: right;
+        font-family: var(--mono);
+        font-variant-numeric: tabular-nums;
+      }
+      .pill {
+        display: inline-block;
+        font-family: var(--mono);
+        font-size: 9.5px;
+        padding: 1px 5px;
+        border: 1px solid;
+        letter-spacing: 0.05em;
+      }
+      .pill.h {
+        border-color: rgba(255, 122, 69, 0.55);
+        color: var(--crucial);
+      }
+      .pill.m {
+        border-color: rgba(255, 200, 87, 0.5);
+        color: var(--amber);
+      }
+      .pill.l {
+        border-color: rgba(61, 220, 151, 0.4);
+        color: var(--safe);
+      }
+
+      /* ---------- heat ---------- */
+      .heat {
+        display: grid;
+        gap: 8px;
+        margin-top: 4px;
+      }
+      .hrow {
+        display: grid;
+        grid-template-columns: 190px minmax(0, 1fr) 44px;
+        gap: 10px;
+        align-items: center;
+        font-size: 12px;
+      }
+      .hrow .hl {
+        font-family: var(--mono);
+        font-size: 11.5px;
+        color: var(--muted);
+      }
+      .hrow .ht {
+        height: 14px;
+        background: #12151b;
+        border: 1px solid var(--line);
+        display: flex;
+        align-items: center;
+      }
+      .hrow .hf {
+        height: 100%;
+        background: linear-gradient(90deg, rgba(255, 122, 69, 0.85), rgba(255, 122, 69, 0.4));
+      }
+      .hrow .hv {
+        font-family: var(--mono);
+        font-size: 11px;
+        text-align: right;
+        color: var(--fg);
+      }
+      .hrow.minor .hf {
+        background: linear-gradient(90deg, rgba(102, 168, 216, 0.75), rgba(102, 168, 216, 0.3));
+      }
+
+      /* ---------- callouts ---------- */
+      .cols {
+        display: grid;
+        grid-template-columns: 1fr 1fr;
+        gap: 14px;
+      }
+      .cols > * {
+        min-width: 0;
+      }
+      .cols-wide {
+        grid-template-columns: 1.05fr 0.95fr;
+      }
+      .note {
+        background: var(--panel);
+        border: 1px solid var(--line);
+        border-left: 2px solid var(--line2);
+        padding: 14px 16px;
+      }
+      .note.danger {
+        border-left-color: var(--crucial);
+      }
+      .note.warn {
+        border-left-color: var(--amber);
+      }
+      .note.info {
+        border-left-color: var(--cyan);
+      }
+      .note.ok {
+        border-left-color: var(--safe);
+      }
+      .note h4 {
+        font-size: 13px;
+        margin-bottom: 6px;
+      }
+      .note p,
+      .note li {
+        font-size: 12.5px;
+        color: var(--muted);
+      }
+      .note ul {
+        margin: 6px 0 0;
+        padding-left: 16px;
+      }
+      .note li {
+        margin-bottom: 5px;
+      }
+      .note b {
+        color: var(--fg);
+        font-weight: 600;
+      }
+      .note code {
+        font-size: 11.5px;
+        color: #b9c6d8;
+        background: #0e1116;
+        padding: 1px 4px;
+        border: 1px solid var(--line);
+      }
+      .wbody code,
+      .card code,
+      .note code {
+        overflow-wrap: anywhere;
+      }
+
+      .legend {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 14px;
+        margin-top: 16px;
+        font-size: 11px;
+        color: var(--muted);
+        font-family: var(--mono);
+      }
+      .legend span {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .legend i {
+        width: 9px;
+        height: 9px;
+        display: inline-block;
+      }
+      footer {
+        margin-top: 56px;
+        border-top: 1px solid var(--line);
+        padding-top: 16px;
+        font-size: 11.5px;
+        color: var(--dim);
+        font-family: var(--mono);
+        line-height: 1.8;
+      }
+
+      @media (max-width: 960px) {
+        .stats {
+          grid-template-columns: repeat(3, 1fr);
+        }
+        .cards {
+          grid-template-columns: 1fr 1fr;
+        }
+        .cols {
+          grid-template-columns: 1fr;
+        }
+        .cols-wide {
+          grid-template-columns: 1fr;
+        }
+        .top-grid {
+          grid-template-columns: 1fr;
+        }
+        .syncstamp {
+          text-align: left;
+        }
+        /* keep the chart's geometry; pan instead of letting chips collide */
+        .axwrap {
+          overflow-x: auto;
+          padding-bottom: 4px;
+        }
+        .matrix {
+          min-width: 1000px;
+          height: 470px;
+        }
+      }
+      @media (max-width: 640px) {
+        h1 {
+          font-size: 29px;
+        }
+        .wrap {
+          padding: 26px 16px 60px;
+        }
+        .stats {
+          grid-template-columns: repeat(2, 1fr);
+        }
+        .cards {
+          grid-template-columns: 1fr;
+        }
+        .tl-items {
+          display: block;
+        }
+        .tl-item {
+          width: 100%;
+          margin-bottom: 14px;
+        }
+        .tl-line {
+          display: none;
+        }
+        /* the chart keeps its geometry and pans instead of collapsing into overlap */
+        .axwrap {
+          overflow-x: auto;
+        }
+        .matrix {
+          min-width: 1000px;
+          height: 470px;
+        }
+        .tbl {
+          overflow-x: auto;
+        }
+        td.mono {
+          white-space: nowrap;
+        }
+        .wave {
+          grid-template-columns: 64px minmax(0, 1fr);
+        }
+        .barrow {
+          grid-template-columns: 88px 1fr 40px;
+        }
+        .hrow {
+          grid-template-columns: 120px minmax(0, 1fr) 32px;
+          gap: 6px;
+        }
+        .hrow .hl {
+          font-size: 10.5px;
+        }
+      }
+      @media print {
+        body {
+          background: #fff;
+          color: #111;
+          background-image: none;
+        }
+        .card,
+        .tbl,
+        .wave,
+        .note,
+        .stat,
+        .matrix {
+          background: #fff;
+          border-color: #bbb;
+        }
+        .chip {
+          background: #fff;
+          color: #111;
+        }
+        .muted,
+        .sub,
+        .card p,
+        .note p,
+        .note li,
+        .wave .wbody p {
+          color: #333;
+        }
+        a {
+          color: #0a58a8;
+        }
+      }
+    </style>
+  </head>
+  <body>
+    <div class="wrap">
+      <!-- ======================= MASTHEAD ======================= -->
+      <header class="top">
+        <div class="top-grid">
+          <div>
+            <div class="kicker">
+              Fork sync analysis &middot; getpaseo/paseo &rarr; tectiv3/paseo
+            </div>
+            <h1>309 commits between us<br />and 0.17.4</h1>
+            <div class="sub">
+              One batched release epoch, not a patch increment. <b>0.16.0</b> alone carries 132
+              changelog lines and swaps out two entire settings surfaces. The protocol cost is
+              trivial (+833/&minus;24 lines); the cost is in
+              <b>seven worktree/archive data-loss fixes</b> that land on files this fork has already
+              rewritten.
+            </div>
+          </div>
+          <div class="syncstamp">
+            LAST SYNC<b>2026-11-11 08:21Z</b><br />
+            fork HEAD <b>87d08ff14</b><br />
+            target <b>v0.17.4</b> &middot; 2b3559b10<br />
+            released 2026-11-23
+          </div>
+        </div>
+      </header>
+
+      <div class="stats">
+        <div class="stat cool">
+          <div class="n">309</div>
+          <div class="l">commits in window</div>
+        </div>
+        <div class="stat vio">
+          <div class="n">8</div>
+          <div class="l">releases, 0.16.0 &rarr; 0.17.4</div>
+        </div>
+        <div class="stat warn">
+          <div class="n">264</div>
+          <div class="l">changelog lines not yet carried</div>
+        </div>
+        <div class="stat">
+          <div class="n">14</div>
+          <div class="l">new RPCs &middot; 8 feature flags</div>
+        </div>
+        <div class="stat bad">
+          <div class="n">1</div>
+          <div class="l">breaking change (#9573)</div>
+        </div>
+        <div class="stat bad">
+          <div class="n">34</div>
+          <div class="l">conflicts that are actually ours (69 total)</div>
+        </div>
+      </div>
+
+      <!-- ======================= 01 WINDOW ======================= -->
+      <section id="window">
+        <div class="sec-head">
+          <span class="idx">01</span>
+          <h2>The window, precisely</h2>
+          <span class="note">patch-id verified, not date-guessed</span>
+        </div>
+
+        <div class="tl">
+          <div class="tl-line"></div>
+          <div class="tl-items">
+            <div class="tl-item">
+              <div class="dot"></div>
+              <div class="d">11-05</div>
+              <div class="t">branch point</div>
+              <div class="m">
+                cdd7800fe &middot; v0.15.2<br /><span style="color: var(--dim)"
+                  >not the sync point</span
+                >
+              </div>
+            </div>
+            <div class="tl-item release">
+              <div class="dot"></div>
+              <div class="d">11-10</div>
+              <div class="t">0.15.4 + 0.16.0-beta.1</div>
+              <div class="m">we were mid-beta when we stopped</div>
+            </div>
+            <div class="tl-item sync">
+              <div class="dot"></div>
+              <div class="d">11-11 08:21Z</div>
+              <div class="t">last sync</div>
+              <div class="m">65 upstream PRs cherry-picked<br />boundary #9285</div>
+            </div>
+            <div class="tl-item release">
+              <div class="dot"></div>
+              <div class="d">11-16 &rarr; 11-23</div>
+              <div class="t">0.16.0 &rarr; 0.17.4</div>
+              <div class="m">the epoch, eight tags</div>
+            </div>
+            <div class="tl-item now">
+              <div class="dot"></div>
+              <div class="d">11-25</div>
+              <div class="t">14-commit tail</div>
+              <div class="m">unreleased after v0.17.4<br />deferred, not in this sync</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="cols" style="margin-top: 26px">
+          <div class="note info">
+            <h4>Why the naive diff lies</h4>
+            <p>
+              <code>git diff HEAD...upstream/main</code> reports
+              <b>2,120 files, +144,578/&minus;27,038</b>. That is not the work.
+            </p>
+            <ul>
+              <li>
+                <b>428</b> commits appear in the range; <b>77</b> are patch-equivalent to what we
+                already have (<code>git cherry</code>).
+              </li>
+              <li><b>351</b> are patch-absent; <b>309</b> of those are dated after the sync.</li>
+              <li>
+                <b>42</b> are older: patch-id mismatches on carried PRs, plus
+                <b>16 real leakage</b> from the previous sync.
+              </li>
+            </ul>
+          </div>
+          <div class="note warn">
+            <h4>Leakage from the last sync</h4>
+            <p>
+              Six substantive items slipped through when we stopped mid-beta. Cheap now, annoying
+              later:
+            </p>
+            <ul>
+              <li><b>#8818</b> terminal workers without process-identity queries</li>
+              <li><b>#8956</b> browser_logs reports per-request HTTP status</li>
+              <li><b>#8973</b> browser eval on strict-policy pages</li>
+              <li><b>#9022</b> fill controlled form fields through browser tools</li>
+              <li><b>#9088</b> one workspace header above split panes</li>
+              <li><b>#9160</b> fx provider in the catalog</li>
+            </ul>
+          </div>
+        </div>
+
+        <h3
+          style="
+            margin: 26px 0 10px;
+            color: var(--muted);
+            font-family: var(--mono);
+            font-size: 11px;
+            letter-spacing: 0.14em;
+          "
+        >
+          CHANGELOG LINES BY RELEASE &mdash; 0.16.0 IS THE EPOCH
+        </h3>
+        <div class="bars">
+          <div class="barrow">
+            <span class="lab">0.16.0</span>
+            <div class="track"><div class="fill" style="width: 100%"></div></div>
+            <span class="val">132</span>
+          </div>
+          <div class="barrow">
+            <span class="lab">0.17.1</span>
+            <div class="track"><div class="fill" style="width: 56.8%"></div></div>
+            <span class="val">75</span>
+          </div>
+          <div class="barrow">
+            <span class="lab">0.16.2</span>
+            <div class="track"><div class="fill" style="width: 12.1%"></div></div>
+            <span class="val">16</span>
+          </div>
+          <div class="barrow">
+            <span class="lab">0.17.4</span>
+            <div class="track"><div class="fill" style="width: 11.4%"></div></div>
+            <span class="val">15</span>
+          </div>
+          <div class="barrow">
+            <span class="lab">0.17.2</span>
+            <div class="track"><div class="fill" style="width: 9.1%"></div></div>
+            <span class="val">12</span>
+          </div>
+          <div class="barrow">
+            <span class="lab">0.16.1</span>
+            <div class="track"><div class="fill" style="width: 7.6%"></div></div>
+            <span class="val">10</span>
+          </div>
+          <div class="barrow">
+            <span class="lab">0.17.3</span>
+            <div class="track"><div class="fill" style="width: 2.3%"></div></div>
+            <span class="val">3</span>
+          </div>
+          <div class="barrow">
+            <span class="lab">0.15.4</span>
+            <div class="track"><div class="fill" style="width: 0.8%"></div></div>
+            <span class="val">1</span>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================= PART I ======================= -->
+      <section id="part1">
+        <span class="part">Part I &mdash; capability diff</span>
+        <div class="sec-head">
+          <span class="idx">02</span>
+          <h2>What upstream actually gained</h2>
+          <span class="note">window-scoped; carried work excluded</span>
+        </div>
+
+        <div class="cards">
+          <div class="card c-crucial">
+            <h4>Plugins become a product</h4>
+            <div class="size">
+              gallery 19 files +3,053 &middot; provider-settings 18 files +2,442 &middot; 6 new RPCs
+            </div>
+            <p>
+              A built-in gallery replaces a single settings page. Provider version inspect/update
+              becomes a first-class surface. Plugins can append agent instructions. Two settings
+              surfaces are deleted wholesale: <code>screens/settings</code> loses
+              <b>2,180 lines / 15 files</b>.
+            </p>
+            <div class="tags">
+              <span class="tag t-crucial">#9752</span><span class="tag t-crucial">#9568</span>
+              <span class="tag t-crucial">#9661</span><span class="tag t-safe">#9781</span
+              ><span class="tag t-safe">#7645</span> <span class="tag t-safe">#10049</span
+              ><span class="tag t-risky">#7677</span>
+            </div>
+          </div>
+
+          <div class="card c-crucial">
+            <h4>Worktree integrity &mdash; the invisible crux</h4>
+            <div class="size">7 fixes &middot; all in files this fork already rewrote</div>
+            <p>
+              Archiving silently dropped detached commits. A wedged teardown destroyed worktrees
+              until a 60&nbsp;s bound. A restored checkout kept serving its cached &ldquo;not a git
+              repo&rdquo; answer. Same-size edits vanished from Changes.
+            </p>
+            <div class="tags">
+              <span class="tag t-crucial">#10009</span><span class="tag t-crucial">#9852</span>
+              <span class="tag t-crucial">#9625</span><span class="tag t-crucial">#9753</span
+              ><span class="tag t-crucial">#10224</span> <span class="tag t-crucial">#10304</span
+              ><span class="tag t-crucial">#9584</span><span class="tag t-crucial">#9854</span>
+            </div>
+          </div>
+
+          <div class="card c-safe">
+            <h4>Existing worktrees &amp; refs</h4>
+            <div class="size">51 app files &middot; 1 new RPC &middot; 2 feature flags</div>
+            <p>
+              Start a workspace in a worktree you already have, or branch off / check out any branch
+              or pull request. Rewrites <code>utils/worktree.ts</code> &mdash; a file our fork has
+              <b>never touched</b>. Cheap now, expensive later.
+            </p>
+            <div class="tags">
+              <span class="tag t-safe">#10190</span><span class="tag t-crucial">flags</span>
+            </div>
+          </div>
+
+          <div class="card c-risky">
+            <h4>Watched change requests</h4>
+            <div class="size">~9.4k lines &middot; mostly unreleased after beta.1</div>
+            <p>
+              Agents watch a PR/MR and wake on checks, reviews or comments. Forge-resolver across
+              GitHub, GitLab, Gitea, Forgejo, Codeberg. The largest single new subsystem in the
+              window and the least settled.
+            </p>
+            <div class="tags">
+              <span class="tag t-risky">#10148</span><span class="tag t-risky">#10279</span>
+              <span class="tag t-risky">#10280</span>
+            </div>
+          </div>
+
+          <div class="card c-safe">
+            <h4>Provider fleet breadth</h4>
+            <div class="size">
+              goose new &middot; antigravity rewrite &minus;3,458 &middot; 4 usage sources
+            </div>
+            <p>
+              Antigravity is not vendored code: 228 deleted NDJSON fixtures and 7 deleted
+              hand-rolled transport modules, rebuilt on the ACP substrate with a v1-session COMPAT
+              shim. goose arrives on the same substrate.
+            </p>
+            <div class="tags">
+              <span class="tag t-safe">#9719</span><span class="tag t-risky">#10193</span>
+              <span class="tag t-safe">#10232</span><span class="tag t-safe">#10269</span
+              ><span class="tag t-safe">#10289</span>
+            </div>
+          </div>
+
+          <div class="card c-safe">
+            <h4>Chat, but not the rebuild</h4>
+            <div class="size">13 agent-stream files +570 &middot; 7 timeline files +475</div>
+            <p>
+              Six correctness fixes plus a new <code>chat-rail/</code> that aligns composer and chat
+              column. Reading position, reconnect mid-reply, upstream wheel, re-render elimination
+              one layer up.
+            </p>
+            <div class="tags">
+              <span class="tag t-crucial">#9664</span><span class="tag t-crucial">#9723</span>
+              <span class="tag t-crucial">#9497</span><span class="tag t-safe">#9570</span
+              ><span class="tag t-risky">#10277</span>
+            </div>
+          </div>
+
+          <div class="card c-safe">
+            <h4>Command Center becomes tabbed</h4>
+            <div class="size">16 files +1,476/&minus;435</div>
+            <p>
+              All / Workspaces / Files / Actions, recent workspaces first, archived workspaces
+              searchable. Replaces the flat untabbed list. Later CM entries (#10144, #10182, #9777)
+              all build on it.
+            </p>
+            <div class="tags">
+              <span class="tag t-crucial">#9689</span><span class="tag t-safe">#10182</span>
+              <span class="tag t-safe">#10144</span>
+            </div>
+          </div>
+
+          <div class="card c-safe">
+            <h4>Device correctness</h4>
+            <div class="size">2 new native modules &middot; 26 usage files +1,399</div>
+            <p>
+              Samsung DeX text density gets its own metrics module. Controls size by the
+              <em>primary</em> pointer, not the presence of any touch screen. Usage cards become
+              draggable, with a quota-runout forecast.
+            </p>
+            <div class="tags">
+              <span class="tag t-crucial">#9995</span><span class="tag t-safe">#9909</span>
+              <span class="tag t-safe">#9660</span><span class="tag t-safe">#10289</span>
+            </div>
+          </div>
+
+          <div class="card c-sup">
+            <h4>Wire surface: small and disciplined</h4>
+            <div class="size">protocol +833/&minus;24 &middot; 14 new RPCs &middot; 0 removals</div>
+            <p>
+              Three isolated clusters: <code>plugin.registry.*</code>,
+              <code>provider.installation.*</code>, <code>checkout.worktrees.list</code>. Two
+              deliberate widenings, no narrowing, no protocol version bump, artifact schema kept
+              open on purpose.
+            </p>
+            <div class="tags">
+              <span class="tag t-safe">additive</span><span class="tag t-crucial">5 flags</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="note ok" style="margin-top: 16px">
+          <h4>The anti-double-count box &mdash; things this window does <em>not</em> contain</h4>
+          <p>
+            Checked against our tree and rejected. If a sync estimate includes these, it is
+            double-budgeting work we already did:
+          </p>
+          <p class="mono" style="font-size: 11.5px; color: var(--muted); line-height: 2">
+            rebuilt mobile chat &amp; turn summaries &middot; todo cards &middot; disclosure hold /
+            virtualization policy &middot; the #8916 re-render elimination &middot; turn-footer work
+            &middot; <code>workspace/archive-undo/</code> &middot;
+            <code>workspace-rename/</code> &middot; <code>plugins/sidebar-view/</code> &middot;
+            <code>plugins/composer-items/</code> &middot;
+            <code>plugins/new-workspace-items/</code> &middot; <code>background-work/</code> package
+            &middot; iPhone Duo layout &middot; HCL/Terraform highlighting
+          </p>
+        </div>
+      </section>
+
+      <!-- ======================= 03 MATRIX ======================= -->
+      <section id="matrix">
+        <div class="sec-head">
+          <span class="idx">03</span>
+          <h2>Value against merge cost</h2>
+          <span class="note">position is judgement, size/colour is bucket</span>
+        </div>
+        <div class="axwrap">
+          <div class="axis y">criticality &rarr;</div>
+          <div class="matrix">
+            <div class="cross v"></div>
+            <div class="cross h"></div>
+            <div class="q tl">take first &mdash; decisive, cheap</div>
+            <div class="q tr">pay the price &mdash; decisive, contested</div>
+            <div class="q bl">batch &mdash; noise, cheap</div>
+            <div class="q br">defer or skip</div>
+
+            <span class="chip k-c" style="left: 34%; top: 16%">#9568 provider install</span>
+            <span class="chip k-c" style="left: 58%; top: 16%">#10009 archive commits</span>
+            <span class="chip k-c" style="left: 79%; top: 16%">#9573 SDK break</span>
+
+            <span class="chip k-c" style="left: 20%; top: 27%">#9752 gallery</span>
+            <span class="chip k-c" style="left: 44%; top: 27%">#9625 fresh-state warn</span>
+            <span class="chip k-c" style="left: 65%; top: 27%">#9852 teardown bound</span>
+            <span class="chip k-c" style="left: 87%; top: 27%">#10190 worktrees</span>
+
+            <span class="chip k-c" style="left: 25%; top: 39%">#9689 CM tabs</span>
+            <span class="chip k-c" style="left: 45%; top: 39%">#10224/#10304 restore</span>
+            <span class="chip k-c" style="left: 66%; top: 39%">#9584/#9854 staleness</span>
+
+            <span class="chip k-c" style="left: 14%; top: 51%">#9664 reading pos</span>
+            <span class="chip k-r" style="left: 40%; top: 51%">#10148/79/80 watches</span>
+            <span class="chip k-c" style="left: 76%; top: 51%">#9757 msg queueing</span>
+
+            <span class="chip k-s" style="left: 9%; top: 62%">#10289 forecast</span>
+            <span class="chip k-s" style="left: 27%; top: 62%">#9909 primary pointer</span>
+            <span class="chip k-r" style="left: 66%; top: 62%">#10277 chat rail</span>
+            <span class="chip k-r" style="left: 89%; top: 62%">#9661 settings swap</span>
+
+            <span class="chip k-s" style="left: 8%; top: 74%">#10178 highlight</span>
+            <span class="chip k-s" style="left: 24%; top: 74%">#10076 ls --json</span>
+            <span class="chip k-s" style="left: 39%; top: 74%">#9660 usage cards</span>
+            <span class="chip k-s" style="left: 56%; top: 74%">#9719 goose</span>
+
+            <span class="chip k-r" style="left: 64%; top: 86%">#10193 antigravity</span>
+
+            <span class="chip k-x" style="left: 26%; top: 92%">~30 test-only</span>
+            <span class="chip k-x" style="left: 43%; top: 92%">website / fastlane</span>
+            <span class="chip k-x" style="left: 61%; top: 92%">release reconciles</span>
+            <span class="chip k-x" style="left: 79%; top: 92%">16 leakage commits</span>
+          </div>
+          <div class="axis x">merge cost with this fork &rarr;</div>
+        </div>
+        <div class="legend">
+          <span><i style="background: var(--crucial)"></i>crucial</span>
+          <span><i style="background: var(--risky)"></i>risky / defer</span>
+          <span><i style="background: var(--safe)"></i>safe to pull</span>
+          <span><i style="background: var(--dim)"></i>superficial / skip</span>
+        </div>
+      </section>
+
+      <!-- ======================= PART II ======================= -->
+      <section id="part2">
+        <span class="part">Part II &mdash; pull plan</span>
+        <div class="sec-head">
+          <span class="idx">04</span>
+          <h2>Order of work</h2>
+          <span class="note">each wave is a checkpoint, not a branch</span>
+        </div>
+
+        <div class="waves">
+          <div class="wave w0">
+            <div class="wtag">
+              <div class="wn">W0</div>
+              <div class="wt">HOURS</div>
+            </div>
+            <div class="wbody">
+              <h4>Gate the wire, clear the clean files</h4>
+              <p>
+                <b>Step zero, and the cheapest thing in this document:</b> record ancestry once with
+                <code>git merge --no-ff -s ours v0.17.4</code>. It touches no file and converts
+                every future sync from a 213-conflict merge into a 69-conflict one.
+              </p>
+              <p>
+                Then land the additive protocol cluster and the files upstream owns where we have no
+                divergence: the 7 RPC pairs, 5 feature flags,
+                <code>packages/highlight</code> parsers, CLI correctness
+                (#9680/#9731/#9782/#9726/#10076/#10010), ~30 test-only commits,
+                <code>public-docs/supported-providers/</code>, and the 15 manifest / lockfile /
+                nix-hash conflicts &mdash; regenerated, never merged.
+              </p>
+              <div class="tags">
+                <span class="tag t-safe">no app+daemon pairing yet</span
+                ><span class="tag t-safe">0 migrations</span>
+                <span class="tag t-crucial"
+                  >#9573 + #7677 &mdash; two tiny SDK breaks, take them here</span
+                >
+              </div>
+            </div>
+          </div>
+
+          <div class="wave w1">
+            <div class="wtag">
+              <div class="wn">W1</div>
+              <div class="wt">1&ndash;2 DAYS</div>
+            </div>
+            <div class="wbody">
+              <h4>Data loss &mdash; hand-merge, deliberate</h4>
+              <p>
+                This is the only reason a sync is urgent. Seven fixes in
+                <code>workspace-archive-operations.ts</code>, <code>workspace-git-service.ts</code>,
+                <code>checkout-diff-manager.ts</code>, <code>diff/git.ts</code>,
+                <code>file-observer</code> &mdash; every one a file we rewrote. Budget a real merge
+                per file, not a cherry-pick.
+              </p>
+              <div class="tags">
+                <span class="tag t-crucial">#10009</span><span class="tag t-crucial">#9852</span>
+                <span class="tag t-crucial">#9625</span><span class="tag t-crucial">#9753</span
+                ><span class="tag t-crucial">#10224</span> <span class="tag t-crucial">#10304</span
+                ><span class="tag t-crucial">#9584</span><span class="tag t-crucial">#9854</span>
+                <span class="tag t-crucial"
+                  >new config key <code>worktree.teardownTimeoutMs</code></span
+                >
+              </div>
+            </div>
+          </div>
+
+          <div class="wave w2">
+            <div class="wtag">
+              <div class="wn">W2</div>
+              <div class="wt">2&ndash;4 DAYS</div>
+            </div>
+            <div class="wbody">
+              <h4>New-file islands, then their daemon halves</h4>
+              <p>
+                Each arrives as additions <em>plus</em> a settings swap:
+                <code>screens/settings</code> loses 15 files and 2,180 lines. The good news is that
+                only <code>plugins-page.test.tsx</code> of that set was edited by us, so the swap is
+                nearly clean. The real content fight is <code>providers-section.tsx</code> (+622
+                upstream) and the host settings page.
+              </p>
+              <div class="tags">
+                <span class="tag t-crucial">#9752 gallery +3,053</span
+                ><span class="tag t-crucial">#9568 + #9661 provider settings +2,442</span>
+                <span class="tag t-safe">#9660 usage +1,399</span
+                ><span class="tag t-safe">drag-reorder primitives</span>
+                <span class="tag t-safe">#9995 DeX module</span
+                ><span class="tag t-safe">#9909 press-feedback</span>
+                <span class="tag t-risky">#9689 CM tabs (+410/&minus;293 rewrite)</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="wave w3">
+            <div class="wtag">
+              <div class="wn">W3</div>
+              <div class="wt">1&ndash;2 WEEKS</div>
+            </div>
+            <div class="wbody">
+              <h4>Hot files where two designs now exist</h4>
+              <p>
+                Ten app files are simultaneously fork-modified and window-modified in the
+                composer/timeline/sidebar core. Eleven backend files carry &gt;380 lines of upstream
+                churn each. These are design reconciliations with git's conflicts as a side effect.
+              </p>
+              <div class="tags">
+                <span class="tag t-risky">composer/{index,session,tracks}</span
+                ><span class="tag t-risky">agent-controls ×9</span>
+                <span class="tag t-risky">agent-stream/strategy-*</span
+                ><span class="tag t-risky">left-sidebar</span>
+                <span class="tag t-risky">agent-panel</span
+                ><span class="tag t-risky">background-work/index</span>
+                <span class="tag t-risky">keyboard/*</span><span class="tag t-risky">i18n ×9</span>
+                <span class="tag t-risky">#9723 #9664 #9570 #9497</span>
+              </div>
+            </div>
+          </div>
+
+          <div class="wave w4">
+            <div class="wtag">
+              <div class="wn">W4</div>
+              <div class="wt">DECIDE</div>
+            </div>
+            <div class="wbody">
+              <h4>Directional, not corrective</h4>
+              <p>
+                These change what the product <em>is</em>. Take them only as a decision, never as a
+                merge side effect.
+              </p>
+              <div class="tags">
+                <span class="tag t-risky"
+                  >#10190 existing worktrees &mdash; rewrites utils/worktree.ts</span
+                >
+                <span class="tag t-risky">#10148/79/80 forge watches ~9.4k</span>
+                <span class="tag t-risky">#9757 messages wait their turn</span>
+                <span class="tag t-risky">#10193 antigravity ACP rewrite</span>
+                <span class="tag t-risky">#10189 browser host register</span>
+                <span class="tag t-risky">#10231 width presets vs our full-width option</span>
+                <span class="tag t-risky"
+                  >#10171 codex subagent status &mdash; lands on our subagents track</span
+                >
+              </div>
+            </div>
+          </div>
+
+          <div class="wave w5">
+            <div class="wtag">
+              <div class="wn">W5</div>
+              <div class="wt">SKIP</div>
+            </div>
+            <div class="wbody">
+              <h4>Surface with no behavioural content</h4>
+              <p>
+                <code>packages/website</code> (57 files), <code>fastlane/metadata</code> (20),
+                <code>assets/brand</code> (16), release reconciles
+                (#9422/#9833/#9945/#10132/#10233), copy-only fixes, the 16 leakage commits (cheap,
+                but they are a separate job), and every 0.15.3/0.15.4 item &mdash; all already ours.
+              </p>
+              <div class="tags">
+                <span class="tag t-skip">excluded by scope choice</span
+                ><span class="tag t-skip">revisit as a one-evening task</span>
+              </div>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================= 05 CONFLICT ======================= -->
+      <section id="conflict">
+        <div class="sec-head">
+          <span class="idx">05</span>
+          <h2>Where it will hurt</h2>
+          <span class="note">measured with git merge-tree, git 2.55</span>
+        </div>
+
+        <div class="cols cols-wide">
+          <div>
+            <h3
+              style="
+                margin-bottom: 10px;
+                color: var(--muted);
+                font-family: var(--mono);
+                font-size: 11px;
+                letter-spacing: 0.14em;
+              "
+            >
+              GENUINE DISAGREEMENT &mdash; 107 FILES
+            </h3>
+            <p style="font-size: 12.5px; color: var(--muted); margin-bottom: 12px">
+              Files touched by our <b>fork-original</b> commits (59 of them, excluding cherry-picks)
+              that upstream also changed. This &mdash; not the 881-file headline &mdash; is the real
+              overlap.
+            </p>
+            <div class="heat">
+              <div class="hrow">
+                <span class="hl">packages/app</span>
+                <div class="ht"><div class="hf" style="width: 100%"></div></div>
+                <span class="hv">54</span>
+              </div>
+              <div class="hrow">
+                <span class="hl">packages/server</span>
+                <div class="ht"><div class="hf" style="width: 59.3%"></div></div>
+                <span class="hv">32</span>
+              </div>
+              <div class="hrow minor">
+                <span class="hl">docs / CI / root</span>
+                <div class="ht"><div class="hf" style="width: 25.9%"></div></div>
+                <span class="hv">14</span>
+              </div>
+              <div class="hrow minor">
+                <span class="hl">packages/desktop</span>
+                <div class="ht"><div class="hf" style="width: 7.4%"></div></div>
+                <span class="hv">4</span>
+              </div>
+              <div class="hrow minor">
+                <span class="hl">packages/protocol</span>
+                <div class="ht"><div class="hf" style="width: 5.6%"></div></div>
+                <span class="hv">3</span>
+              </div>
+            </div>
+
+            <div class="note danger" style="margin-top: 16px">
+              <h4>The merge-base you pass decides the cost</h4>
+              <p>
+                <code>merge-tree --merge-base=ee6a2bba7 HEAD v0.17.4</code> (the real sync boundary)
+                &rarr; <b>69 conflicted paths</b>: <b>34</b> touch fork-original files,
+                <b>35</b> are carried-patch drift.
+              </p>
+              <p style="margin-top: 8px">
+                The stale-base form <code>merge-tree HEAD v0.17.4</code> reports <b>213</b>.
+                <b>144 of those are phantoms</b> conjured by the 77 patches we already re-applied.
+                Resolving against 213 instead of 69 is the largest avoidable cost in this sync.
+              </p>
+            </div>
+            <div class="note info" style="margin-top: 14px">
+              <h4>The 69 split</h4>
+              <p class="mono" style="font-size: 11.5px; line-height: 1.9; color: var(--muted)">
+                app/src 19 &middot; server/src 15 &middot; app/e2e 3 &middot; protocol/src 2
+                &middot; plugin/src 2 &middot; public-docs 2 &middot; website 2 &middot; plugins 2
+                &middot;
+                <b style="color: var(--amber)"
+                  >14 workspace manifests + package-lock + nix/npm-deps.hash</b
+                >
+              </p>
+              <p style="margin-top: 6px">
+                Those last 14 are version strings and a nix hash. Regenerate them &mdash; the
+                cheapest large win in the plan.
+              </p>
+            </div>
+          </div>
+
+          <div>
+            <h3
+              style="
+                margin-bottom: 10px;
+                color: var(--muted);
+                font-family: var(--mono);
+                font-size: 11px;
+                letter-spacing: 0.14em;
+              "
+            >
+              MOST CONTESTED FILES &mdash; UPSTREAM CHURN SINCE BRANCH POINT
+            </h3>
+            <div class="tbl">
+              <table>
+                <thead>
+                  <tr>
+                    <th>file</th>
+                    <th class="num">churn</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">server/agent/agent-manager.ts</td>
+                    <td class="num">1,143</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">server/agent/providers/codex-app-server-agent.ts</td>
+                    <td class="num">1,102</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">client/src/daemon-client.ts</td>
+                    <td class="num">777</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">server/src/server/session.ts</td>
+                    <td class="num">745</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">protocol/src/messages.ts</td>
+                    <td class="num">634</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">server/agent/providers/claude/agent.ts</td>
+                    <td class="num">552</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">server/diff/git.ts</td>
+                    <td class="num">527</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">server/diff/index.ts</td>
+                    <td class="num">496</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">server/checkout-diff-manager.ts</td>
+                    <td class="num">491</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">server/workspace-git-service.ts</td>
+                    <td class="num">383</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">app/composer/agent-controls/</td>
+                    <td class="num">+360/&minus;133</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">server/plugins/runtime.ts</td>
+                    <td class="num">~164</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            <h3
+              style="
+                margin: 18px 0 10px;
+                color: var(--muted);
+                font-family: var(--mono);
+                font-size: 11px;
+                letter-spacing: 0.14em;
+              "
+            >
+              RESIDUAL DIVERGENCE HEAD &rarr; UPSTREAM &mdash; 1,712 FILES +84,953/&minus;28,239
+            </h3>
+            <div class="tbl">
+              <table>
+                <thead>
+                  <tr>
+                    <th>package</th>
+                    <th class="num">files</th>
+                    <th class="num">+</th>
+                    <th class="num">&minus;</th>
+                  </tr>
+                </thead>
+                <tbody>
+                  <tr>
+                    <td class="mono">packages/app</td>
+                    <td class="num">791</td>
+                    <td class="num">37,693</td>
+                    <td class="num">12,988</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">packages/server</td>
+                    <td class="num">321</td>
+                    <td class="num">32,825</td>
+                    <td class="num">8,968</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">plugins/antigravity-provider</td>
+                    <td class="num">244</td>
+                    <td class="num">613</td>
+                    <td class="num">3,458</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">packages/website</td>
+                    <td class="num">57</td>
+                    <td class="num">3,146</td>
+                    <td class="num">318</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">packages/plugin</td>
+                    <td class="num">14</td>
+                    <td class="num">1,363</td>
+                    <td class="num">145</td>
+                  </tr>
+                  <tr>
+                    <td class="mono">packages/protocol</td>
+                    <td class="num">21</td>
+                    <td class="num">580</td>
+                    <td class="num">195</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================= 06 TRAPS ======================= -->
+      <section id="traps">
+        <div class="sec-head">
+          <span class="idx">06</span>
+          <h2>Nine traps</h2>
+          <span class="note">ordered by how quietly they fail</span>
+        </div>
+
+        <div class="cols">
+          <div class="note danger">
+            <h4>1 &middot; 266 files go dead upstream and survive here</h4>
+            <p>
+              Upstream deletes <b>266 files in this window</b>; all still exist in our tree. By the
+              conservative classifier <b>none</b> of them are fork-original &mdash; but two
+              candidates (<code>retry-agent-request.ts</code>, <code>plugins-page.test.tsx</code>)
+              were touched by commits that cite carried PRs, so check those by hand. The rest
+              <b>compile, are unmaintained upstream, and nothing in the merge flags them</b>.
+            </p>
+            <p style="margin-top: 6px">
+              Plus one rename: <code>ui/autocomplete-popover.tsx</code> &rarr; a directory. A patch
+              apply resurrects the flat file as an orphan that still builds.
+            </p>
+          </div>
+          <div class="note danger">
+            <h4>2 &middot; #9573 is a published-SDK break</h4>
+            <p>
+              <code>agent.turn.after</code> loses <code>timeline</code> (always empty). Our fork
+              diverged <code>packages/plugin/src/server/lifecycle.ts</code>, so this is a hand-merge
+              behind <code>COMPAT(pluginTurnTimeline)</code>. Replacement path is
+              <code>timeline.refetch({direction:"tail",limit:1,wholeTurns:true})</code> plus
+              filtering on <code>event.turnId</code>.
+            </p>
+          </div>
+          <div class="note warn">
+            <h4>3 &middot; #7677 turns silent plugin writes into failures</h4>
+            <p>
+              The daemon now rejects timeline kinds the app cannot register. Anything a plugin
+              emitted and we quietly accepted starts erroring. Ten lines, easy to miss, breaks at
+              runtime not at compile.
+            </p>
+          </div>
+          <div class="note danger">
+            <h4>4 &middot; Provider installers collide with our Seatbelt</h4>
+            <p>
+              <code>ProviderInstallation.update()</code> runs with <b>no deadline</b> until the
+              daemon's abort signal, and executes a provider-supplied installer. Our sandbox policy
+              requires declared state and binary dirs. Without declarations hoplite/muse updates
+              fail <em>inside</em> the sandbox and look like provider bugs.
+            </p>
+          </div>
+          <div class="note warn">
+            <h4>5 &middot; Versions are pinned exactly across workspaces</h4>
+            <p>
+              All 13 workspaces move <code>0.15.2 &rarr; 0.17.4</code> with internal deps pinned to
+              the exact string &mdash; and a 13th,
+              <code>packages/react-native-enriched-markdown</code>, appears in the window with 913
+              files and a <code>postinstall</code>. A partial bump breaks installs. The fork needs
+              its own version scheme before it takes any of this.
+            </p>
+          </div>
+          <div class="note warn">
+            <h4>6 &middot; i18n is a 1,570-line textual conflict zone</h4>
+            <p>
+              <code>en.ts</code> gains ~2,038 lines across 9 fork-modified files. Do not hand-merge
+              these: take upstream's keys and regenerate, then re-apply local strings. Same rule for
+              the 8 other locales.
+            </p>
+          </div>
+          <div class="note danger">
+            <h4>7 &middot; Our protocol validators are generated &mdash; the quiet one</h4>
+            <p>
+              <code>messages.ts</code> gains ~305 upstream lines and conflicts. Validators are
+              generated from those schemas at build time (<code>97566fe40</code>). Hand-merge the
+              schema without regenerating and
+              <b>typecheck passes while the daemon validates the pre-merge frames</b>. Nothing else
+              in this list fails that quietly.
+            </p>
+          </div>
+          <div class="note warn">
+            <h4>8 &middot; Our Claude SDK pin is behind the code the window assumes</h4>
+            <p>
+              Our <code>packages/server</code> pins <code>@anthropic-ai/claude-agent-sdk</code>
+              <b>0.3.246</b>; upstream is at <b>0.3.326</b>. The line is identical on both sides of
+              the window, so applying the window will <em>not</em> move it &mdash; while 11 upstream
+              commits to <code>providers/claude/agent.ts</code> and
+              <code>runtime-safety.ts</code> assume the newer surface. Check with
+              <code>npm ls</code> after merge; not verified beyond the version strings.
+            </p>
+          </div>
+          <div class="note info">
+            <h4>9 &middot; &ldquo;Carried&rdquo; does not mean &ldquo;reconciled&rdquo;</h4>
+            <p>
+              49 of the 65 carried PRs still appear in <code>HEAD..upstream/main</code>. Our
+              cherry-picks were adapted, not copied. Re-pulling one replays the same decision with a
+              different answer.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <!-- ======================= 07 VERDICT ======================= -->
+      <section id="verdict">
+        <div class="sec-head">
+          <span class="idx">07</span>
+          <h2>Verdict</h2>
+          <span class="note">what the numbers actually recommend</span>
+        </div>
+        <div class="cols">
+          <div class="note ok">
+            <h4>Take the sync. It is smaller than it looks.</h4>
+            <p>
+              The window is <b>four releases and one big batch</b>, half of it surface we already
+              own. Protocol &mdash; normally the expensive part &mdash; is 588 lines total and
+              purely additive. There is <b>one</b> breaking change, it is documented, and it is
+              backed by a COMPAT shim. A wave-based pull gets the whole corrective set (data loss,
+              staleness, host-list loss, reading position) without ever touching the 9.4k-line forge
+              subsystem or the composer rewrites.
+            </p>
+          </div>
+          <div class="note warn">
+            <h4>But do not call it a merge.</h4>
+            <p>
+              A full merge against the wrong base produces <b>213</b> conflicts, 144 of them
+              imaginary, plus 266 files that quietly stop existing upstream, and it forces every
+              directional decision at once. Wave it, checkpoint after each wave, and let W4 items
+              wait for a separate decision. The one thing that should not wait is <b>W1</b>: commits
+              are being lost on archive today, and that has nothing to do with 0.17.4.
+            </p>
+          </div>
+        </div>
+      </section>
+
+      <footer>
+        METHOD &mdash; git only, no PR bodies read. Baseline
+        <span style="color: var(--amber)">2026-11-11T08:21:19Z</span> (last sync); target tag
+        <code>v0.17.4</code> (2b3559b10, 2026-11-23); fork HEAD 87d08ff14. &ldquo;Already
+        carried&rdquo; = PR number cited by a fork commit AND patch-present via
+        <code>git cherry</code>. &ldquo;Fork-original overlap&rdquo; = files touched by the 59 fork
+        commits that do not cite a carried PR, intersected with upstream-changed files. Conflict
+        count from <code>git merge-tree --write-tree --merge-base=ee6a2bba7</code> (git 2.55.0); the
+        stale-base form is quoted only to retire it.
+        <br />
+        NOT VERIFIED &mdash; runtime behaviour of any item; that sandbox declarations are sufficient
+        for provider installers (inferred from the declaration policy, not executed); per-PR
+        upstream intent beyond commit subjects and the changelog; whether the fork's adapted
+        cherry-picks already include the spirit of a listed fix. Measurement that would settle the
+        last one: diff each carried PR's fork commit against its upstream commit and inspect the
+        residue.
+        <br />
+        SCOPE &mdash; 264 not-yet-carried changelog items; the 38 carried items and the 16 leakage
+        commits are named but excluded from the plan, per request. The 14 commits after
+        <code>v0.17.4</code> are excluded too. A plan companion exists at
+        <code>upstream-sync-plan.md</code>.
+      </footer>
+    </div>
+  </body>
+</html>

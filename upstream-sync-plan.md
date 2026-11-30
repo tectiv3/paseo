@@ -1,0 +1,300 @@
+# Upstream sync plan — fork → v0.17.4
+
+Numbers in this plan are measured, not estimated. Every count was produced with `git` on
+2026-11-25 against `v0.17.4`; the commands are inline so they can be re-run.
+
+---
+
+## 0. Target and invariants
+
+|                                   |                                                                                                  |
+| --------------------------------- | ------------------------------------------------------------------------------------------------ |
+| **Target**                        | tag **`v0.17.4`** (`2b3559b10`, released 2026-11-23) — not `upstream/main`                       |
+| Sync boundary (last sync)         | `ee6a2bba7` (#9285), 2026-11-11T05:53:39Z                                                        |
+| Fork baseline                     | `87d08ff14` on `main` (2026-11-25)                                                               |
+| Branch point                      | `cdd7800fe` (v0.15.2, 2026-11-05)                                                                |
+| Window                            | **309 commits**, 8 releases: 0.16.0, 0.16.1, 0.16.2, 0.17.0, 0.17.1, 0.17.2, 0.17.3, 0.17.4      |
+| Deferred tail                     | **14 commits** between `v0.17.4` and `upstream/main` — not in this sync                          |
+| Actionable changelog lines        | **264** (302 total, 38 already carried)                                                          |
+| Fork-original commits             | **61** of 163 non-merge commits since the branch point                                           |
+| True overlap                      | **107 files** (app 54, server 32, desktop 4, protocol 3, docs/root 14)                           |
+| Conflicted paths, real merge base | **69**                                                                                           |
+| New workspace package             | **`packages/react-native-enriched-markdown`** — 913 files, +122,824 lines, ships a `postinstall` |
+
+Why a tag and not the tip: `v0.17.4` is tagged, changelogged and was cut deliberately. The 14
+commits after it are unannounced and still moving. Syncing to a moving branch makes "done"
+unfalsifiable.
+
+**One scope surprise worth naming up front**: `v0.17.4` adds a **13th workspace package**,
+`packages/react-native-enriched-markdown` — a vendored React Native rich-text/Markdown library
+(291 `src` files plus committed build output). It is not a merge conflict, it is an _addition_: the
+workspaces array, the lockfile and a `postinstall` all move with it, and it changes how chat markdown
+is rendered. Our fork renders agent message bodies as Markdown, so this is the one new package that
+touches fork behaviour rather than sitting beside it.
+
+**Classifier caveat**: "fork-original" here means _a commit that does not cite an already-carried PR_.
+That undercounts: some commits cite a carried PR yet are the fork's own implementation of it
+(e.g. `81981ad93`, the plugin agent-options API). Reconciling by citation **or** patch-id gives 64–98
+original commits instead of 61, and 153 overlapping files instead of 107. Treat 61/107 as the
+conservative floor and re-derive after any change to the carried list.
+
+**Invariants**
+
+1. `main` stays deployable to casa for the whole job. All work happens on `sync/0.17.4`.
+2. Never push to `origin`. `casa` receives `main` only, after merge.
+3. The protocol contract stays intact: old app + new daemon must parse. New fields optional,
+   nothing narrowed, nothing removed except the one documented SDK break.
+4. Version target is `0.17.4` (you chose "adopt as-is"). Note the gating consequence: antigravity
+   now requires `>=0.16.2`, so a 0.15.2 daemon would be rejected by the provider it ships with.
+
+---
+
+## 1. Phase 0 — settle the strategy with a spike (timebox: 1 day)
+
+You asked for **rebase if easy, cherry-pick if not**. "Easy" needs a number, and the first trial
+produced an invalid one (its resolver staged fixes but never committed them, so conflicts
+cascaded — the 96 figure is an artifact). Re-run it correctly.
+
+**Spike**: worktree from `v0.17.4`, then
+
+```sh
+git worktree add /tmp/spike-0174 --detach v0.17.4
+git -C /tmp/spike-0174 switch -c spike/rebase
+git -C /tmp/spike-0174 rebase --onto v0.17.4 cdd7800fe main
+```
+
+The 102 commits that merely re-apply upstream patches go empty; `rebase` drops them. What remains
+to replay is the 61 originals.
+
+For each stop, record: commit SHA, subject, conflicted paths, and classify the conflict
+
+- **MECHANICAL** — duplicate drift, version strings, lockfile, `nix/npm-deps.hash`, i18n key lists,
+  test-only files.
+- **SEMANTIC** — two different designs of the same code (these are the real cost).
+
+**Pass criteria — all five, or it is a wave sync:**
+
+| #   | Criterion                             | Command                                        |
+| --- | ------------------------------------- | ---------------------------------------------- |
+| 1   | typecheck clean                       | `npm run typecheck`                            |
+| 2   | lint clean                            | `npm run lint`                                 |
+| 3   | both halves build                     | `npm run build:client && npm run build:server` |
+| 4   | fork subsystems intact by **content** | see §4 checklist                               |
+| 5   | ≤ 25 semantic conflict resolutions    | count from the spike log                       |
+
+Timebox is hard. If the spike stalls for a day, abandon it and take waves — no sunk-cost
+continuation. The spike branch is disposable either way.
+
+**Expected shape**: 61 replays against a base that already contains ~40 of the same ideas;
+26 of the 70 conflicted paths are mechanism, not meaning. I expect it to pass, but the number
+above is what decides it, not the expectation.
+
+---
+
+## 2. Phase 1 — pre-flight (half a day)
+
+```sh
+git switch -c sync/0.17.4 main
+npm run typecheck && npm run lint        # must be clean BEFORE anything moves
+```
+
+Then:
+
+- [ ] **Versions need no phase of their own.** `0.17.4` arrives with the sync — it is what
+      upstream's 13 manifests already say. The job is to _verify_ it, not to set it: after Phase 2
+      every workspace `package.json` reads `0.17.4` and internal deps pin `0.17.4`. Do **not** hand-merge
+      the manifests; take upstream's, then `npm install --workspaces --include-workspace-root` to
+      regenerate `package-lock.json`, then `nix-update-hash`-equivalent for `nix/npm-deps.hash`.
+- [ ] **Never run an `npm run release:*` script.** They are wired to `npm publish` and
+      `push-current-release-tag.mjs`. This fork never publishes.
+
+- [ ] Regenerate the protocol validators on a clean tree and confirm the generator is a no-op.
+      If it is not, fix that first — every later review depends on it.
+- [ ] Record the pre-sync state of casa for rollback: worker pid, `dist` mtime, `daemonVersion`.
+- [ ] Confirm the lockfile and `nix/npm-deps.hash` regenerate cleanly from upstream's manifests
+      (`nix/npm-deps.hash` changes with the lockfile; `nix-update-hash.yml` normally does this).
+- [ ] Note the claude SDK pin: ours `0.3.246`, upstream `0.3.326`, and the line is identical on
+      both sides of the window, so the merge will **not** move it. Decide before Phase 3, not after.
+
+---
+
+## 3. Phase 2 — the sync
+
+### Path A — rebase (if Phase 0 passes)
+
+Waves become **review checkpoints on one branch**, not separate integrations. The rebase is
+atomic; you review the result in dependency order:
+
+1. `packages/protocol` + generated validators → `npm run typecheck`
+2. `packages/server` data-loss cluster → targeted vitest for `server`
+3. new-file islands (`plugins/gallery`, `provider-settings`, `usage`, `chat-rail`, native modules)
+4. semantic merges (§4)
+5. `packages/app` build + e2e subset
+
+### Path B — apply waves (if Phase 0 fails)
+
+Record ancestry first, because it is free and permanently cheaper:
+
+```sh
+git merge --no-ff -s ours v0.17.4      # touches no file, records the merge
+git apply -3 <patch>                    # then apply per wave, commit per wave
+```
+
+| Wave   | Content                                                                                                                                                                                                                             | Gate                   |
+| ------ | ----------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- | ---------------------- |
+| **W0** | protocol cluster, feature flags, `highlight`, CLI fixes, ~30 test-only, **the new `react-native-enriched-markdown` workspace package** (workspaces array + lockfile + `postinstall`), manifests + `nix/npm-deps.hash` (regenerated) | typecheck + lint       |
+| **W1** | the 7 data-loss fixes: `#10009 #9852 #9625 #9753 #10224 #10304 #9584 #9854`                                                                                                                                                         | `server` vitest        |
+| **W2** | new-file islands: `#9752` gallery, `#9568`+`#9661` provider settings, `#9660` usage, `#10277` chat-rail, `#9995` DeX, `#9909` press-feedback                                                                                        | app build + e2e subset |
+| **W3** | hot files: composer, `agent-stream`, `left-sidebar`, `agent-panel`, `background-work`, `keyboard`, diff, i18n                                                                                                                       | app build + e2e subset |
+| **W4** | the epoch's behavioural features: `#10190` existing worktrees, `#10148/#10279/#10280` forge watches, `#9757` message queueing, `#10193` antigravity rewrite, `#10189` browser host register, `#10231` width presets                 | full §5                |
+
+You chose **all of W0–W4**, so W4 is in scope. It is last because it changes behaviour, not
+because it is optional.
+
+---
+
+## 4. Phase 3 — semantic reconciliations
+
+107 files are ours and upstream's. Twelve carry the design decisions; the rest follow:
+
+| File                                                      | Fork owns                           | Decision needed                                                       |
+| --------------------------------------------------------- | ----------------------------------- | --------------------------------------------------------------------- |
+| `server/agent/agent-manager.ts`                           | background work, provider subagents | upstream adds 399 lines across 17 commits; keep both, order the hooks |
+| `server/agent/providers/codex-app-server-agent.ts`        | sandbox args, spawn split           | +734 upstream; our spawn shape wins, take their status/cancel fixes   |
+| `server/agent/providers/claude/agent.ts`                  | effort change, idle cron            | +386 upstream; take theirs, re-apply our two behaviours               |
+| `protocol/src/messages.ts`                                | validator generation                | take upstream, regenerate — never hand-merge                          |
+| `server/workspace-git-service.ts`                         | streaming diff                      | +383 upstream; take theirs then re-add the stream                     |
+| `server/diff/{git,index}.ts`, `checkout-diff-manager.ts`  | streaming revisions                 | semantic: two designs of the same path                                |
+| `agent-stream/{strategy-native,view}.tsx`                 | turn folding, subagents track       | our layout wins; take their correctness fixes                         |
+| `composer/{index,session,tracks}.tsx`, `agent-controls/*` | plugin items, toolbar, mode control | our chrome wins; take their control-geometry work                     |
+| `background-work/index.tsx`                               | our provider background UI          | upstream only adds heartbeat kinds — take, don't replace              |
+| `keyboard/*`                                              | Cmd+Shift+Enter, composer shortcuts | merge binding tables, keep ours last                                  |
+| `i18n/resources/*.ts` (9 files)                           | local strings                       | take upstream keys, regenerate, re-apply local                        |
+
+**Fork subsystems to verify by content after the merge** (not by file existence — the first trial
+confirmed all of these are absent upstream, so they cannot be silently deleted, but they _can_ be
+silently broken):
+
+- [ ] `packages/server/src/sandbox/*` + `native/macos-ps.c` + `scripts/build-native.mjs` — sandbox still launches
+- [ ] root-commit project keys (`root-commit-project-key` merge) — project keys stable across clones
+- [ ] `packages/app/src/subagents/*` — subagents track renders, stop/background controls work
+- [ ] `agent-stream/chat-backdrop.tsx` + device-stored chat background
+- [ ] **Markdown rendering** — the new `react-native-enriched-markdown` package vs our "agent message
+      bodies as Markdown" work and `docs/markdown-renderer.md`. Decide which renderer owns chat markdown
+      before W3, not during it
+- [ ] `stores/workspace-pane-maximize-store.ts` — Cmd+Shift+Enter
+- [ ] `desktop/src/features/app-updates-disabled.ts` — updater stays off
+- [ ] browser upload staging (`upload-staging.ts`) — inode-verified copies still used
+- [ ] **provider installer vs Seatbelt**: `ProviderInstallation.update()` runs with no deadline and
+      executes a provider-supplied installer. Declare its install dir and state dir, or hoplite/muse
+      updates fail inside the sandbox and look like provider bugs. This is the one W2 item that can
+      regress a fork invariant.
+
+---
+
+## 5. Phase 4 — verification gates
+
+Evidence, not presence-of-log-line. Never restart the 6767 daemon.
+
+| Gate            | Command / check                                                                                                      | Passes only if                                       |
+| --------------- | -------------------------------------------------------------------------------------------------------------------- | ---------------------------------------------------- |
+| Types           | `npm run typecheck`                                                                                                  | exit 0                                               |
+| Lint            | `npm run lint`                                                                                                       | exit 0                                               |
+| Unit            | `npx vitest run <file> --bail=1` per touched package                                                                 | exit 0 — never the full suite locally                |
+| Build           | `npm run build:client && npm run build:server`                                                                       | exit 0, `dist` regenerated                           |
+| Validators      | regenerate, `git diff --stat`                                                                                        | no diff beyond expected schema change                |
+| Isolated daemon | `docs/ad-hoc-daemon-testing.md` harness                                                                              | daemon starts, socket accepts, agent lifecycle works |
+| New RPCs        | exercise `plugin.registry.list`, `provider.installation.inspect`, `checkout.worktrees.list`, `browser.host.register` | each answers with real data                          |
+| CLI             | `paseo ls --json`                                                                                                    | includes `labels` + `workspaceId`                    |
+| App             | e2e subset + `docs/qa.md` matrix                                                                                     | platform matrix covered                              |
+| Protocol compat | old app against new daemon                                                                                           | parses; feature-gated UI degrades                    |
+
+Casa deploy (only after merge to `main`):
+
+```sh
+git push casa main
+ssh ubuntu@casa.tail386db.ts.net 'cd ~/code/paseo && git pull --ff-only'
+ssh ubuntu@casa.tail386db.ts.net 'cd ~/code/paseo && nix shell nixpkgs#nodejs_22 -c npm run build:server'
+ssh ubuntu@casa.tail386db.ts.net 'XDG_RUNTIME_DIR=/run/user/1000 systemctl --user restart paseo'
+```
+
+Discriminating checks (per `.serena/memories/deploy/casa-paseo-daemon.md`):
+
+- `dist/scripts/supervisor-entrypoint.js` mtime < worker start time
+- a symbol introduced by the sync present in freshly built `dist`
+- `"Worker ready"` + `listen 0.0.0.0:6767` in `daemon.log`
+- app ws connections resume against the new worker pid
+- **`daemonVersion` now discriminates** — it reads `0.15.2` today and will read `0.17.4` after. This
+  is the first sync where that check is usable instead of misleading.
+
+---
+
+## 6. Phase 5 — land
+
+### If you took Path A (rebase), the land step is a choice with a cost
+
+The rebase happens on a scratch branch, so `main` is untouched until here. Then either:
+
+| Variant             | Command                         | Cost                                                                                                                                                                                                                                   |
+| ------------------- | ------------------------------- | -------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------- |
+| **Merge** (default) | `git merge --no-ff sync/0.17.4` | History keeps both lineages: the old 163 commits and their rebased twins. Ugly, but `main` stays fast-forwardable, so casa's `git pull --ff-only` keeps working unchanged.                                                             |
+| **Reset** (clean)   | `git reset --hard sync/0.17.4`  | Single clean lineage. Breaks casa: it needs `git push --force casa main`, then `git -C ~/code/paseo fetch && git reset --hard origin/main` on the host — not a pull. Also means any other clone of this fork needs the same treatment. |
+
+Take merge unless the history matters enough to pay for it on every machine that holds a clone.
+
+### Steps
+
+1. Land `sync/0.17.4` per the table above.
+2. Push `casa`, deploy, run the checks above.
+3. Remove the spike worktrees and branches (`/tmp/spike-0174`, `/tmp/paseo-rebase-trial`,
+   `trial/upstream-rebase`).
+4. Do not tag the fork unless you want a version scheme; `daemonVersion` stays `0.17.4`, which will
+   be ambiguous in bug reports against upstream. That is the cost you accepted in §0.
+
+**Rollback**: `main` at `87d08ff14` is the ref. On casa: `git reset --hard <prev>` +
+`build:server` + `systemctl --user restart paseo`. Old app against restored old daemon is the
+pre-sync state, so no protocol cleanup is needed. Under a rebase-with-merge, rollback is a plain
+`git revert -m 1 <merge>`, which is the other reason to prefer it.
+
+---
+
+## 7. Explicitly out of scope
+
+| Item                                                                        | Why                                                                              |
+| --------------------------------------------------------------------------- | -------------------------------------------------------------------------------- |
+| 14 commits `v0.17.4..upstream/main`                                         | unannounced, still moving; separate job after this lands                         |
+| 16 pre-window leakage commits (#8818, #8956, #8973, #9022, #9088, #9160, …) | separate one-evening job; #9160 fx provider is the only substantive one          |
+| 251 files dead upstream but alive here                                      | do not delete during the sync — that is a cleanup decision, not a merge decision |
+
+---
+
+## 8. Risk register
+
+| Risk                                          | Trigger                                       | Mitigation                                                                                                    |
+| --------------------------------------------- | --------------------------------------------- | ------------------------------------------------------------------------------------------------------------- |
+| Protocol validators describe pre-merge frames | hand-merged `messages.ts`                     | regenerate, diff, fail the gate on any unexplained validator change                                           |
+| Provider installer blocked by Seatbelt        | `#9568` update path                           | declare install + state dirs; test an update inside the sandbox before W4                                     |
+| Claude SDK pin too old for merged code        | second `providers/claude/agent.ts` conflicts  | bump to `0.3.326` in Phase 1 and typecheck, not after                                                         |
+| Fork subsystem silently broken, not deleted   | merge resolves in upstream's favour           | §4 checklist by content + behaviour test per subsystem                                                        |
+| Conflict cascade mistaken for real work       | trial resolving without committing            | always commit or abort per step; a dirty index invalidates the count                                          |
+| Scope undercounted by the classifier          | "61 original commits" is a floor, not a count | re-derive original/overlap after any carried-list change; watch for commits that cite a PR and are still ours |
+| `main`/casa broken mid-sync                   | working on main                               | branch discipline; `main` untouched until §6                                                                  |
+
+---
+
+## 9. Effort
+
+| Phase                      | Estimate | Parallelisable                      |
+| -------------------------- | -------- | ----------------------------------- |
+| 0 spike                    | 1 day    | no                                  |
+| 1 pre-flight               | 0.5 day  | no                                  |
+| 2 sync                     | 2–5 days | yes, by package                     |
+| 3 semantic reconciliations | 3–5 days | partly — 12 files, some independent |
+| 4 verification             | 1–2 days | yes                                 |
+| 5 land + casa              | 0.5 day  | no                                  |
+
+≈ 9–14 days single-threaded. Dispatch one subagent per wave or per package group; the main thread
+owns the gates, the merges into `sync/0.17.4`, and the casa deploy.
+
+Two things to do first, regardless of path: **the spike (Phase 0)** and the counters this plan
+depends on being re-run after any upstream fetch.
