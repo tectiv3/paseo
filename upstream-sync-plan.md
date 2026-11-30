@@ -462,3 +462,34 @@ code.
 - i18n: 2,528 keys × 9 locales, missing=0 extra=0, re-verified after each i18n-touching wave.
 - Not proved: any of the six behaviours above, any native build, any Electron/desktop flow, and
   whether the sandbox declarations that provider updates need are sufficient.
+
+### Deploy to casa — 2026-11-30
+
+Performed with explicit permission (the restart kills agents on that host).
+
+| step                                 | result                                                                                         |
+| ------------------------------------ | ---------------------------------------------------------------------------------------------- |
+| merge `sync/0.17.4` → `main`         | `4a6dabece`, no ancestry claim, tree clean                                                     |
+| push + pull                          | casa moved `8d6075598` → `4a6dabece`                                                           |
+| `npm ci`                             | exit 0, 4m43s, requires `bash -s` (casa's login shell is fish, which makes `$?` a parse error) |
+| `npm run build:server` under Node 22 | exit 0, `@getpaseo/server@0.17.4`                                                              |
+| restart                              | `systemctl --user restart paseo`, new pid, `startedAt 09:23:17Z`                               |
+
+Discriminating checks (not `is-active`):
+
+- entrypoint mtime `09:21` < worker start `09:23` — the fresh build is what runs.
+- `change-request-watches/index.js` present in `dist` — a 0.17.4-only symbol.
+- `paseo daemon status` → `pid 1535436`, `listen 0.0.0.0:6767`, `localDaemon: running`.
+- log records carry `"daemonVersion":"0.17.4"` — the check that finally discriminates, because every previous rebuild reported `0.15.2`.
+- 17 builtin plugins present in `dist/server/builtin-plugins`, including `fx-provider`, `goose-provider`, `hermes-provider`, the rebuilt `antigravity-provider`.
+
+Post-restart health, first ~7 minutes: **10 slow requests and zero expired leases / send failures / emit failures**,
+all 10 in the reconnect burst (`agent.provider_subagents.list.request` and `fetch_agent_timeline_request`, ~8 s each),
+and **zero slow requests in the following 5 minutes**. Do not read the pre-restart counts (1,049 slow / 244 leases /
+632 send failures) as a before/after improvement: that window is much longer and not rate-normalised. It does establish
+that the old daemon was degraded, not that this sync fixed it.
+
+### Still unverified after deploy
+
+The six behaviour changes above, all of them UI. Casa is Linux, so it cannot answer the Seatbelt/provider-installer
+question either — that one needs this Mac. Nothing in this sync has been exercised through the app's interface.
