@@ -72,15 +72,31 @@ For each stop, record: commit SHA, subject, conflicted paths, and classify the c
   test-only files.
 - **SEMANTIC** — two different designs of the same code (these are the real cost).
 
-**Pass criteria — all five, or it is a wave sync:**
+**Pass criteria — measurable at spike time, or it is a wave sync:**
 
-| #   | Criterion                             | Command                                        |
-| --- | ------------------------------------- | ---------------------------------------------- |
-| 1   | typecheck clean                       | `npm run typecheck`                            |
-| 2   | lint clean                            | `npm run lint`                                 |
-| 3   | both halves build                     | `npm run build:client && npm run build:server` |
-| 4   | fork subsystems intact by **content** | see §4 checklist                               |
-| 5   | ≤ 25 semantic conflict resolutions    | count from the spike log                       |
+| #   | Criterion                              | How                                                                     |
+| --- | -------------------------------------- | ----------------------------------------------------------------------- |
+| 1   | A complete candidate branch exists     | every fork-original commit either replayed or provably empty, none lost |
+| 2   | **≤ 25 semantic conflict resolutions** | census from the spike log; stop and fail at 26                          |
+| 3   | Fork subsystems intact **by content**  | §4 checklist: symbols and behaviour present, not just files             |
+| 4   | Every resolution is auditable          | one commit per resolution; no dirty index or stale cherry-pick at end   |
+| 5   | Resolutions follow the rule table      | path-class → side, no improvised judgement                              |
+
+**Resolution rules** — a rebase inverts the usual sides: `HEAD`/`ours` is the _new base_ (upstream),
+`theirs` is the _fork commit being applied_:
+
+| Path class                                                                                     | Take                                                   |
+| ---------------------------------------------------------------------------------------------- | ------------------------------------------------------ |
+| `package.json`, `package-lock.json`, `nix/npm-deps.hash`, `fastlane/**`, `packages/website/**` | upstream (`--ours`)                                    |
+| `packages/app/src/i18n/resources/*`                                                            | upstream (`--ours`); log "local keys to re-apply"      |
+| fork-only paths (sandbox, subagents, chat-backdrop, macos-ps, app-updates-disabled, maximize)  | fork (`--theirs`)                                      |
+| anything else                                                                                  | fork (`--theirs`), counted as **semantic**, and logged |
+
+**Typecheck, lint and builds are deliberately not spike criteria.** A fork-wins replay of 34 contested
+files cannot typecheck — upstream's call sites expect upstream's APIs until Phase 3 reconciles them.
+Requiring green at spike time would fail every rebase by construction and force waves for the wrong
+reason. Those three gates move to the **end of Phase 3** on Path A; the spike's job is to prove the
+replay is completable and cheap, not that it is already correct.
 
 Timebox is hard. If the spike stalls for a day, abandon it and take waves — no sunk-cost
 continuation. The spike branch is disposable either way.
