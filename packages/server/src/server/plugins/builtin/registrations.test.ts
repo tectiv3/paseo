@@ -56,6 +56,9 @@ test("bundled provider and usage-source plugins register through the loader", as
       "muse-provider",
       "goose-provider",
       "hermes-provider",
+      "antigravity-provider",
+      "claude-usage-source",
+      "codex-usage-source",
       "openrouter-host-usage-source",
     ] as const) {
       expect(builtinPlugins).toContain(id);
@@ -93,6 +96,12 @@ test("bundled provider and usage-source plugins register through the loader", as
     expect(runtime.getUsageSourceRegistrations("openrouter-host-usage-source")).toEqual([
       expect.objectContaining({ id: "openrouter-host", label: "OpenRouter" }),
     ]);
+    // Each usage source registers under its own id; two plugins sharing one id would collide.
+    expect(
+      ["antigravity-provider", "claude-usage-source", "codex-usage-source"].map((plugin) =>
+        runtime.getUsageSourceRegistrations(plugin).map((source) => source.id),
+      ),
+    ).toEqual([["antigravity"], ["claude"], ["codex"]]);
   } finally {
     await runtime.stopAll();
     await rm(settingsDirectory, { recursive: true, force: true });
