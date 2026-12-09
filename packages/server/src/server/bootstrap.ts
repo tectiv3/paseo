@@ -195,6 +195,8 @@ import { deleteLocalCredential, writeLocalCredential } from "./local-credential.
 import { createWebUiMiddleware } from "./web-ui.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
 import { TurnSpeedService } from "./agent/turn-speed/turn-speed-service.js";
+import { TitleStyleService } from "./agent/title-style/service.js";
+import { isTitleStyleEnabled, type TitleStyleConfig } from "./agent/title-style/settings.js";
 import { createGitMutationService } from "./session/git-mutation/git-mutation-service.js";
 import { workspaceIdsOnCheckout } from "./workspace-directory.js";
 import { configureGitProcessPolicy } from "../utils/run-git-command.js";
@@ -406,6 +408,7 @@ export interface PaseoDaemonConfig {
     }>;
     instructions?: string;
   };
+  titleStyle?: TitleStyleConfig;
   providerOverrides?: Record<string, ProviderOverride>;
   log?: PersistedConfig["log"];
   onLifecycleIntent?: (intent: DaemonLifecycleIntent) => void;
@@ -542,6 +545,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     browserTools: { enabled: config.browserToolsEnabled ?? false },
     providers,
     metadataGeneration: createInitialMetadataGenerationConfig(config),
+    ...(config.titleStyle ? { titleStyle: { ...config.titleStyle } } : {}),
     autoArchiveAfterMerge: config.autoArchiveAfterMerge ?? false,
     enableTerminalAgentHooks: config.enableTerminalAgentHooks ?? false,
     idleRuntimeCleanup: config.idleRuntimeCleanup !== false,
@@ -1035,6 +1039,16 @@ export async function createPaseoDaemon(
   const unsubscribeTurnSpeed = agentManager.onAgentStream((agent, event) =>
     turnSpeed.handleStreamEvent(agent, event),
   );
+  const titleStyle = new TitleStyleService({
+    agentManager,
+    workspaceRegistry,
+    providerSnapshotManager,
+    readDaemonConfig: () => daemonConfigStore.get(),
+    logger,
+  });
+  const unsubscribeTitleStyle = agentManager.onAgentCreated((agent) =>
+    titleStyle.handleAgentCreated(agent),
+  );
 
   const detachAgentStoragePersistence = attachAgentStoragePersistence(
     logger,
@@ -1202,6 +1216,7 @@ export async function createPaseoDaemon(
     workspaceGitService,
     providerSnapshotManager,
     readDaemonConfig: () => ({ metadataGeneration: daemonConfigStore.get().metadataGeneration }),
+    isTitleStyleEnabled: () => isTitleStyleEnabled(daemonConfigStore.get()),
     gitMutation: createGitMutationService({
       workspaceGitService,
       logger,
@@ -2096,6 +2111,8 @@ export async function createPaseoDaemon(
     // Stop the pending log reads and their backoff sleeps before the agents they measure go away.
     unsubscribeTurnSpeed();
     turnSpeed.dispose();
+    unsubscribeTitleStyle();
+    titleStyle.dispose();
     await restartRecovery.captureRunningAgents();
     await closeAllAgents(logger, agentManager);
     await withTimeout({

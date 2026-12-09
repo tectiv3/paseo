@@ -607,6 +607,24 @@
           },
           "additionalProperties": false
         },
+        "titleStyle": {
+          "type": "object",
+          "properties": {
+            "enabled": {
+              "description": "Rename new workspaces with an LLM-generated title. When on, the daemon's English workspace auto-namer leaves the title alone.",
+              "type": "boolean"
+            },
+            "instructions": {
+              "description": "Title instructions for the model. Defaults to: 用简体中文生成一个简短的任务型标题（不超过 30 个字）：请求的操作 + 具体对象 + 关键标识符。直接输出标题文本，不要解释、引号或前后缀。",
+              "type": "string"
+            },
+            "model": {
+              "description": "Provider/model override such as claude/haiku. Empty follows agents.metadataGeneration.providers.",
+              "type": "string"
+            }
+          },
+          "additionalProperties": false
+        },
         "skills": {
           "type": "object",
           "properties": {

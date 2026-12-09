@@ -627,6 +627,7 @@ export type ResolvedDaemonSettings = Pick<
   | "resumePrompt"
   | "providerCatalogRefreshTimeoutMs"
   | "metadataGeneration"
+  | "titleStyle"
   | "providerOverrides"
 >;
 
@@ -713,6 +714,7 @@ export function resolveReloadableConfig(
     relayRequireProtectedSecurity: relay.requireProtectedSecurity,
     idleRuntimeCleanup: persisted.agents?.idleRuntimeCleanup ?? true,
     ...resolveRestartRecoveryConfig(persisted.agents),
+    ...resolveTitleStyleConfig(persisted.agents),
     providerCatalogRefreshTimeoutMs: persisted.agents?.catalogRefreshTimeoutMs,
     metadataGeneration: persisted.agents?.metadataGeneration,
     providerOverrides: extractProviderOverrides(
@@ -861,4 +863,10 @@ function resolveRestartRecoveryConfig(agents: PersistedConfig["agents"]) {
     resumeOnStartup: agents?.resumeOnStartup ?? false,
     resumePrompt: agents?.resumePrompt ?? "Resume working.",
   };
+}
+
+function resolveTitleStyleConfig(
+  agents: PersistedConfig["agents"],
+): Pick<ResolvedDaemonSettings, "titleStyle"> {
+  return { titleStyle: agents?.titleStyle };
 }

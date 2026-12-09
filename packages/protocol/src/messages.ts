@@ -239,6 +239,15 @@ const MutableBrowserToolsConfigSchema = z
     enabled: z.boolean().default(false),
   })
   .passthrough();
+
+const MutableTitleStyleConfigSchema = z
+  .object({
+    enabled: z.boolean().optional(),
+    instructions: z.string().optional(),
+    model: z.string().optional(),
+  })
+  .passthrough();
+
 const MutableRelayConfigSchema = z
   .object({
     enabled: z.boolean(),
@@ -279,6 +288,8 @@ export const MutableDaemonConfigSchema = z
     browserTools: MutableBrowserToolsConfigSchema.default({ enabled: false }),
     providers: z.record(z.string(), MutableDaemonProviderConfigSchema).default({}),
     metadataGeneration: MutableMetadataGenerationConfigSchema.default({ providers: [] }),
+    // COMPAT(titleStyleSetting): added in v0.21.0, keep optional while older daemons are supported.
+    titleStyle: MutableTitleStyleConfigSchema.optional(),
     autoArchiveAfterMerge: z.boolean().default(false),
     enableTerminalAgentHooks: z.boolean().default(false),
     // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, keep optional while old daemons are supported.
@@ -310,6 +321,7 @@ export const MutableDaemonConfigPatchSchema = z
       .optional(),
     removeProviders: z.array(z.string().min(1)).optional(),
     metadataGeneration: MutableMetadataGenerationConfigPatchSchema.optional(),
+    titleStyle: MutableTitleStyleConfigSchema.optional(),
     autoArchiveAfterMerge: z.boolean().optional(),
     enableTerminalAgentHooks: z.boolean().optional(),
     idleRuntimeCleanup: z.boolean().optional(),

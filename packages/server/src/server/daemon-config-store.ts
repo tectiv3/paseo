@@ -36,6 +36,7 @@ interface SupportedMutableConfigPatch {
   providers?: MutableDaemonConfig["providers"];
   removeProviders?: string[];
   metadataGeneration?: Partial<MutableDaemonConfig["metadataGeneration"]>;
+  titleStyle?: MutableDaemonConfig["titleStyle"];
   autoArchiveAfterMerge?: boolean;
   enableTerminalAgentHooks?: boolean;
   idleRuntimeCleanup?: boolean;
@@ -308,6 +309,7 @@ const RELOADABLE_PATHS = [
   "agents.providers",
   "agents.catalogRefreshTimeoutMs",
   "agents.metadataGeneration",
+  "agents.titleStyle",
   "agents.skills.selection",
   "pluginsEnabled",
 ] as const;
@@ -336,6 +338,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["agents.providers", "providers"],
   ["agents.catalogRefreshTimeoutMs", "catalogRefreshTimeoutMs"],
   ["agents.metadataGeneration", "metadataGeneration"],
+  ["agents.titleStyle", "titleStyle"],
   ["agents.skills.selection", "skills.selection"],
   ["pluginsEnabled", "pluginsEnabled"],
 ]);
@@ -414,6 +417,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
     ...(patch.providers !== undefined ? { providers: patch.providers } : {}),
     ...(patch.removeProviders !== undefined ? { removeProviders: patch.removeProviders } : {}),
     ...pickMetadataGenerationPatch(patch.metadataGeneration),
+    ...(patch.titleStyle !== undefined ? { titleStyle: patch.titleStyle } : {}),
     ...(patch.autoArchiveAfterMerge !== undefined
       ? { autoArchiveAfterMerge: patch.autoArchiveAfterMerge }
       : {}),
@@ -580,10 +584,12 @@ export class DaemonConfigStore {
     }
     if (parsedPatch.plugins !== undefined) merged.plugins = parsedPatch.plugins;
     const next = MutableDaemonConfigSchema.parse(
-      normalizeMetadataGeneration(
-        omitMetadataGenerationProvidersFromConfig(
-          omitProvidersFromConfig(merged, removedProviders),
-          removedProviders,
+      normalizeTitleStyle(
+        normalizeMetadataGeneration(
+          omitMetadataGenerationProvidersFromConfig(
+            omitProvidersFromConfig(merged, removedProviders),
+            removedProviders,
+          ),
         ),
       ),
     );
@@ -924,6 +930,7 @@ function mergeMutableAgentPatch(
     patch.providers === undefined &&
     patch.metadataGeneration === undefined &&
     patch.skills === undefined &&
+    patch.titleStyle === undefined &&
     !hasRestartRecoveryPatch(patch) &&
     patch.idleRuntimeCleanup === undefined &&
     removeProviders.length === 0
@@ -954,6 +961,10 @@ function mergeMutableAgentPatch(
   if (patch.skills?.selection !== undefined) {
     next["skills"] = { selection: patch.skills.selection };
   }
+
+  const nextTitleStyle = mergeTitleStylePatch(persistedAgents?.titleStyle, patch.titleStyle);
+  if (nextTitleStyle) next["titleStyle"] = nextTitleStyle;
+  else delete next["titleStyle"];
 
   Object.assign(next, restartRecoveryPatch(patch));
   if (patch.idleRuntimeCleanup !== undefined) {
@@ -1023,6 +1034,38 @@ function mergeMetadataGenerationPatch(
   }
 
   return Object.keys(next).length > 0 ? next : undefined;
+}
+
+/** A blank instructions or model value clears the override so the built-in default applies again. */
+function normalizeTitleStyle<
+  T extends { titleStyle?: NonNullable<MutableDaemonConfig["titleStyle"]> },
+>(config: T): T {
+  const titleStyle = config.titleStyle;
+  if (!titleStyle) return config;
+
+  const next: Record<string, unknown> = { ...titleStyle };
+  for (const key of ["instructions", "model"] as const) {
+    const value = next[key];
+    if (typeof value !== "string") continue;
+    const trimmed = value.trim();
+    if (trimmed.length > 0) next[key] = trimmed;
+    else delete next[key];
+  }
+
+  const { titleStyle: _replaced, ...rest } = config;
+  return (Object.keys(next).length > 0 ? { ...rest, titleStyle: next } : rest) as unknown as T;
+}
+
+function mergeTitleStylePatch(
+  persisted: NonNullable<PersistedConfig["agents"]>["titleStyle"],
+  patch: SupportedMutableConfigPatch["titleStyle"],
+): NonNullable<PersistedConfig["agents"]>["titleStyle"] {
+  if (!persisted && !patch) {
+    return undefined;
+  }
+  return normalizeTitleStyle({ titleStyle: { ...persisted, ...patch } }).titleStyle as
+    | NonNullable<PersistedConfig["agents"]>["titleStyle"]
+    | undefined;
 }
 
 function hasRestartRecoveryPatch(patch: SupportedMutableConfigPatch) {

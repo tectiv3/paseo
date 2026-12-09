@@ -10,6 +10,7 @@ import {
   ProviderOverridesSchema,
 } from "./agent/provider-launch-config.js";
 import type { AgentProviderRuntimeSettingsMap } from "./agent/provider-launch-config.js";
+import { TitleStyleConfigSchema } from "./agent/title-style/settings.js";
 import {
   ensurePrivateFile,
   ensurePrivateFileAsync,
@@ -401,6 +402,7 @@ export const PersistedConfigSchema = z
         resumePrompt: z.string().optional(),
         catalogRefreshTimeoutMs: z.number().int().positive().max(2_147_483_647).optional(),
         metadataGeneration: AgentMetadataGenerationSchema.optional(),
+        titleStyle: TitleStyleConfigSchema.optional(),
         skills: z
           .object({ selection: ConfigAgentSkillSelectionSchema.optional() })
           .strict()

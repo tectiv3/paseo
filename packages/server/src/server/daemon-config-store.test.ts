@@ -175,6 +175,38 @@ describe("DaemonConfigStore", () => {
     expect(loadPersistedConfig(paseoHome).daemon?.relay?.requireProtectedSecurity).toBe(false);
   });
 
+  test("patch persists agents.titleStyle and applies it to the live config", async () => {
+    const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
+    tempDirs.push(paseoHome);
+    const store = new DaemonConfigStore(paseoHome, {
+      relay: { enabled: true },
+      mcp: { injectIntoAgents: false },
+      browserTools: { enabled: false },
+      providers: {},
+      metadataGeneration: { providers: [] },
+      autoArchiveAfterMerge: false,
+      enableTerminalAgentHooks: false,
+      appendSystemPrompt: "",
+    });
+
+    await store.patch({
+      titleStyle: { enabled: true, instructions: "  用日语  ", model: " claude/haiku " },
+    });
+
+    const expected = { enabled: true, instructions: "用日语", model: "claude/haiku" };
+    expect(store.get().titleStyle).toEqual(expected);
+    expect(loadPersistedConfig(paseoHome).agents?.titleStyle).toEqual(expected);
+
+    // A blank instructions value clears the override so the built-in default applies again.
+    await store.patch({ titleStyle: { instructions: "   " } });
+
+    expect(store.get().titleStyle).toEqual({ enabled: true, model: "claude/haiku" });
+    expect(loadPersistedConfig(paseoHome).agents?.titleStyle).toEqual({
+      enabled: true,
+      model: "claude/haiku",
+    });
+  });
+
   test("reload defaults requireProtectedSecurity to true when omitted and applies explicit false", async () => {
     const paseoHome = mkdtempSync(path.join(tmpdir(), "paseo-daemon-config-store-"));
     tempDirs.push(paseoHome);

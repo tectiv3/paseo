@@ -15,7 +15,7 @@ import {
 import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import { describeHookAgent, publishAgentStream } from "../plugins/lifecycle/index.js";
 import { applyRecordPatch } from "../record-patch.js";
-import type { PluginSessionOpenRequest } from "@getpaseo/plugin/server";
+import type { PluginHookAgent, PluginSessionOpenRequest } from "@getpaseo/plugin/server";
 import { randomUUID } from "node:crypto";
 import { basename, resolve } from "node:path";
 import { stat } from "node:fs/promises";
@@ -343,6 +343,8 @@ export type AgentStreamListener = (
   context: AgentStreamListenerContext,
   event: AgentStreamEvent,
 ) => void;
+
+export type AgentCreatedListener = (agent: PluginHookAgent) => void;
 
 export type AgentManagerEvent =
   | { type: "agent_state"; agent: ManagedAgent }
@@ -999,6 +1001,7 @@ export class AgentManager {
   private readonly stopListeners = new Set<(agentId: string) => void>();
   private readonly usageListeners = new Set<UsageObservedListener>();
   private readonly streamListeners = new Set<AgentStreamListener>();
+  private readonly agentCreatedListeners = new Set<AgentCreatedListener>();
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
   private readonly durableTimelineStore?: AgentTimelineStore;
@@ -1343,6 +1346,15 @@ export class AgentManager {
   onAgentStream(listener: AgentStreamListener): () => void {
     this.streamListeners.add(listener);
     return () => this.streamListeners.delete(listener);
+  }
+
+  /**
+   * Observe non-internal agent creation in-process, at the same point the plugin runtime emits
+   * `agent.create.after` — which only reaches plugin child processes.
+   */
+  onAgentCreated(listener: AgentCreatedListener): () => void {
+    this.agentCreatedListeners.add(listener);
+    return () => this.agentCreatedListeners.delete(listener);
   }
 
   subscribe(callback: AgentSubscriber, options?: SubscribeOptions): () => void {
@@ -1934,9 +1946,17 @@ export class AgentManager {
       historyPrimed: true,
     });
     if (!agent.internal) {
+      const hookAgent = describeHookAgent({ ...agent, title: agent.config.title });
       this.pluginLifecycle?.emit("agent.create.after", {
-        agent: describeHookAgent({ ...agent, title: agent.config.title }),
+        agent: hookAgent,
       });
+      for (const listener of this.agentCreatedListeners) {
+        try {
+          listener(hookAgent);
+        } catch (error) {
+          this.logger.warn({ err: error }, "Agent created listener failed");
+        }
+      }
     }
     return agent;
   }
