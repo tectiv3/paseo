@@ -42,6 +42,21 @@ npm run build:desktop:app
 
 Use it when you need the `.app` and not the installers. It is also the only form that completes inside the Paseo sandbox; see [sandbox.md](sandbox.md#debugging).
 
+`npm run build:desktop:local` is the same build with Apple's notary step disabled and Developer ID signing kept:
+
+```bash
+npm run build:desktop:local
+```
+
+Most of a packaged build's wall clock is not compiling. `electron-builder.yml` sets `notarize: true` and `hardenedRuntime: true`, so the bundle's 4 frameworks, 6 dylibs, 3 native modules and 5 helper apps are each signed with a timestamp fetched from Apple's TSA (~20 network calls), and then the whole app is uploaded to Apple's notary service and polled until accepted. That queue is typically 1–10 minutes and nothing local makes it faster. A `.app` you run on the same machine gains nothing from notarization, which only matters for Gatekeeper on another Mac.
+
+Notarize only for artifacts you hand to someone else:
+
+| command               | signed | notarized | typical       |
+| --------------------- | ------ | --------- | ------------- |
+| `build:desktop:app`   | yes    | yes       | ~15 min       |
+| `build:desktop:local` | yes    | no        | a few minutes |
+
 Extra electron-builder flags still pass through `npm run build:desktop -- <flags>`.
 
 ## Nix desktop package
