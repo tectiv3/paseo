@@ -23,6 +23,11 @@ Baseline: `v0.18.2` = `7762ce063` (2026-11-30). Target: `v0.20.2` = `6d9c2f71d` 
 
 Two feature releases (0.19.0, 0.20.0) with everything between them as patch clusters. No release is a pure revert or a protocol bump.
 
+The commit column is pairwise (`prev..tag`) and sums to **439**, which is not the delta: 22 of those
+commits left `v0.20.2`'s history when the 0.19 tags moved (`git merge-base --is-ancestor v0.19.2
+v0.20.2` fails; `git rev-list --count v0.20.2..v0.19.2` = 15). The authoritative figure is
+`git rev-list --count v0.18.2..v0.20.2` = **417**.
+
 Per-tag churn:
 
 ```
@@ -211,6 +216,8 @@ Top 20 by upstream churn — `(upstream churn, fork churn on main, path)`:
 
 **Basis B — the operative branch.** `sync/0.18.2` (`69c0ebdb1`) diverges from `v0.18.2` on only **548 files / +20,027 −30,811**, and only **2089 files** separate `main` from `sync/0.18.2`. On this basis the overlap is **241 files**, and the ranking shifts: the clients stop mattering and the server agent stack dominates.
 
+> Both numbers move with the head, which is now `e5d8b4b1e`: **558 files** divergent and **248** contested there, so 2,303 delta files are clean rather than 2,310. `69c0ebdb1` is where this section was measured; use 558/248/2,303 for the branch as it stands (`bash upstream-sync-0.20-manifest/generate.sh`).
+
 ```
 3651    585  packages/server/src/server/agent/agent-manager.ts
 2953   1691  packages/server/src/server/agent/agent-manager.test.ts
@@ -232,9 +239,9 @@ Top 20 by upstream churn — `(upstream churn, fork churn on main, path)`:
 Two files deserve separate mention regardless of basis:
 
 - `packages/client/src/daemon-client-core.ts` — upstream rewrote 859 lines; our fork rewrote **8,543**. This is a genuine rewrite-versus-rewrite collision, not a merge.
-- `packages/app/src/keyboard/keyboard-shortcuts.ts` — upstream +1,880 (plugin shortcuts + Command Center sub-lists) against 31 lines of fork churn. Nearly all of it is upstream-new, so it is a _take theirs, re-apply our 31 lines_ file.
+- `packages/app/src/keyboard/keyboard-shortcuts.ts` — upstream +1,880 (plugin shortcuts + Command Center sub-lists) against 31 lines of fork churn. The file **does not exist at `v0.20.2`**: the action model moved to `core-actions/internal/` (`bindings.ts`, `sections.ts`, `actions.ts`) behind a rewritten `keyboard/` tree, so the fork's 31 lines are four separate re-homes rather than a re-apply (see `upstream-sync-0.20-plan.md` §4.5).
 
-**Ancestry note.** `v0.18.2` is **not** an ancestor of `sync/0.18.2`: 653 upstream commits are missing from the sync branch and it carries 237 fork commits of its own. Prior syncs were squash/replay, not merges. The next one will be too — `git merge v0.20.2` is not available as a strategy.
+**Ancestry note.** `v0.18.2` is **not** an ancestor of `sync/0.18.2`: 653 upstream commits are missing from the sync branch and it carries **248** fork commits of its own (`git rev-list --count v0.18.2..HEAD` at `e5d8b4b1e`; an earlier draft of this note read 237, measured at an older head). Prior syncs were squash/replay, not merges. The next one will be too — `git merge v0.20.2` is not available as a strategy.
 
 ## 7. What is cheap
 
@@ -244,10 +251,10 @@ Measured against `main` (the brief's basis):
 
 Measured against `sync/0.18.2` (the branch that will actually do the work):
 
-- **2310 of 2551 delta files (91%) are byte-identical** to `v0.18.2` — clean apply.
-- **241 files** are the real work.
+- **2,303 of 2,551 delta files (90%) are byte-identical** to `v0.18.2` at `e5d8b4b1e` — clean apply. (At `69c0ebdb1`: 2,310 and 91%.)
+- **248 files** are the real work at `e5d8b4b1e` (241 at `69c0ebdb1`).
 
-The gap between 62% and 91% is the point: `main` is a 290k-line divergence from the sync base, but the sync branch is only 548 files / ~51k lines away from `v0.18.2`. Cost should be estimated on the sync branch, not on `main`.
+The gap between 62% and 90% is the point: `main` is a 290k-line divergence from the sync base, but the sync branch is only 558 files / ~51k lines away from `v0.18.2` at `e5d8b4b1e`. Cost should be estimated on the sync branch, not on `main`.
 
 ## 8. Unreleased tail (`v0.20.2..upstream/main`)
 
@@ -280,13 +287,13 @@ Batch structure: website/UI polish, plugin API growth, and a permission-model ti
 
 Three things make it urgent:
 
-1. **The cost is still small and it is measured on the right branch.** `sync/0.18.2` is 548 files from `v0.18.2`; 2,310 of 2,551 delta files apply byte-clean. That 91% clean-apply rate is a wasting asset — every fork feature added before the sync converts a cheap file into an overlap file. Only 241 files are real work today.
+1. **The cost is still small and it is measured on the right branch.** `sync/0.18.2` is 558 files from `v0.18.2` at `e5d8b4b1e`; 2,303 of 2,551 delta files apply byte-clean. That ~90% clean-apply rate is a wasting asset — every fork feature added before the sync converts a cheap file into an overlap file. Only 248 files are real work today.
 2. **0.19.0 changed where state lives, and our divergence compounds against it.** Host-side chat history, host-side message queue, and mid-chat provider switching (#11410, #11424, #11566, #11740) move persistence into the daemon under the file-based JSON model with no migrations (`docs/data-model.md`). The longer the fork carries its own `session.ts` / `agent-manager.ts` / `delivery.ts` divergence, the more fork-authored state has to be reconciled against a persistence layer that did not exist at 0.18.2. Those three files are already top-3 on the danger list.
 3. **Two version floors need work anyway, independent of feature work.** Node ≥ 22.16.0 (0.19.0) and Claude Code ≥ 2.1.326 (0.20.0) are hard rejections with no shim. They land in the nix flake and in host provisioning whether we sync this month or next, and they block nothing else once done.
 
 Two reasons to hesitate, both weak:
 
-- The unreleased tail adds a schema-affecting security change (`#12599` per-agent capability tokens) and removes the History page. Syncing to v0.20.2 means syncing again soon for those. That is a second sync against a 91%-clean tree, not a blocker.
+- The unreleased tail adds a schema-affecting security change (`#12599` per-agent capability tokens) and removes the History page. Syncing to v0.20.2 means syncing again soon for those. That is a second sync against a ~90%-clean tree, not a blocker — and that rate is unmeasured for the 83-commit tail (`upstream-sync-0.20-plan.md` §8).
 - The `main`-basis danger list looks catastrophic (961 overlap files, 290k fork churn). It is not the number that governs. Re-run the estimate on `sync/0.18.2`.
 
 The one thing to decide before starting: **ancestry.** `v0.18.2` is not an ancestor of `sync/0.18.2`, so this is a third replay, not a merge. If the sync is going to stay a replay forever, the danger list above is a permanent tax that grows with every fork commit. Establishing ancestry (land upstream history, replay fork work as a small patch series) costs more up front and stops the tax from compounding.
