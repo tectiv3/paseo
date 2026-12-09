@@ -113,6 +113,7 @@ import { runDesktopStartup } from "./desktop-startup.js";
 import { registerBrowserAutomationIpc } from "./features/browser-automation/ipc.js";
 import { BrowserKeyboard } from "./features/browser-keyboard/index.js";
 import { installAppUpdateOnQuit, startAppUpdatePacing } from "./features/auto-updater.js";
+import { APP_UPDATES_DISABLED } from "./features/app-updates-disabled.js";
 import {
   buildAgentDeepLinkRoute,
   parseAgentDeepLink,
@@ -961,7 +962,11 @@ async function bootstrap(): Promise<void> {
   }
 
   await app.whenReady();
-  void startAppUpdatePacing();
+  // Fork guard, restored after the v0.18.2 merge dropped it: this fork is not published to the
+  // upstream feed, so update checks would offer upstream builds and replace it.
+  if (!APP_UPDATES_DISABLED) {
+    void startAppUpdatePacing();
+  }
 
   const appDistDir = getAppDistDir();
   protocol.handle(APP_SCHEME, (request) => {
@@ -1081,6 +1086,7 @@ const quitLifecycle = createQuitLifecycle({
       showShutdownFeedback: showDaemonShutdownDialog,
     }),
   installAppUpdateOnQuit: async (signal) => {
+    if (APP_UPDATES_DISABLED) return false;
     let releaseChannel: "stable" | "beta" = "stable";
     try {
       releaseChannel = (await getDesktopSettingsStore().get()).releaseChannel;

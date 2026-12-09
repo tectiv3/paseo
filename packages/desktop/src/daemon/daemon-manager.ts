@@ -26,6 +26,7 @@ import {
   type AppUpdateCheckIntent,
   type AppReleaseChannel,
 } from "../features/auto-updater.js";
+import { APP_UPDATES_DISABLED } from "../features/app-updates-disabled.js";
 import {
   getBundledCliShimPath,
   getCliInstallStatus,
@@ -551,6 +552,18 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     },
     check_app_update: async (args) => {
       const currentVersion = resolveDesktopAppVersion();
+      // Fork guard, restored after the v0.18.2 merge dropped it. See features/app-updates-disabled.ts.
+      if (APP_UPDATES_DISABLED) {
+        return {
+          hasUpdate: false,
+          readyToInstall: false,
+          currentVersion,
+          latestVersion: currentVersion,
+          body: null,
+          date: null,
+          errorMessage: null,
+        };
+      }
       const releaseChannel = await resolveRequestedReleaseChannel(args);
       const intent = parseAppUpdateCheckIntent(args);
       return checkForAppUpdate({
@@ -561,6 +574,13 @@ export function createDaemonCommandHandlers(): Record<string, DesktopCommandHand
     },
     install_app_update: async (args) => {
       const currentVersion = resolveDesktopAppVersion();
+      if (APP_UPDATES_DISABLED) {
+        return {
+          installed: false,
+          version: null,
+          message: "App updates are disabled in this build.",
+        };
+      }
       return downloadAndInstallUpdate(
         { currentVersion, releaseChannel: await resolveRequestedReleaseChannel(args) },
         async () => {
