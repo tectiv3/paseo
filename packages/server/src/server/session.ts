@@ -3324,7 +3324,13 @@ export class Session {
         this.emitForSource(
           {
             type: "session.events.set_subscription.response",
-            payload: { requestId: msg.requestId, subscriptionId: owner.responseId },
+            payload: {
+              requestId: msg.requestId,
+              subscriptionId: owner.responseId,
+              // Tells clients (and plugins) that this daemon reports its own push decision on
+              // agent_attention_required, so they must not guess from presence.
+              notificationDecision: "official-v1",
+            },
           },
           source,
         );

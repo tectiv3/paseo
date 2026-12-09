@@ -3135,13 +3135,15 @@ export class VoiceAssistantWebSocketServer {
     const allStates = notificationEntries.map((e) => e.state);
     const nowMs = Date.now();
     const assistantMessage = await this.agentManager.getLastAssistantMessage(params.agentId);
+    const permissionRequest = findLatestPermissionRequest(agent.pendingPermissions);
+    const permissionRequestId = permissionRequest?.id;
     const notification = buildAgentAttentionNotificationPayload({
       reason: params.reason,
       serverId: this.serverId,
       workspaceId: agent.workspaceId,
       agentId: params.agentId,
       assistantMessage,
-      permissionRequest: findLatestPermissionRequest(agent.pendingPermissions),
+      permissionRequest,
     });
 
     const plan = computeNotificationPlan({
@@ -3170,6 +3172,8 @@ export class VoiceAssistantWebSocketServer {
         reason: params.reason,
         timestamp,
         shouldNotify,
+        shouldPush: plan.shouldPush,
+        permissionRequestId,
         notification,
       };
       const message = wrapSessionMessage(
@@ -3189,6 +3193,8 @@ export class VoiceAssistantWebSocketServer {
                   reason: params.reason,
                   timestamp,
                   shouldNotify,
+                  shouldPush: plan.shouldPush,
+                  permissionRequestId,
                   notification,
                 },
                 timestamp,

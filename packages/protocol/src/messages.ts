@@ -921,6 +921,9 @@ export const AgentStreamEventPayloadSchema = z.discriminatedUnion("type", [
     reason: z.enum(["finished", "error", "permission"]),
     timestamp: z.string(),
     shouldNotify: z.boolean(),
+    // COMPAT(notificationDecision): added in v0.18.2, always optional so older clients ignore it.
+    shouldPush: z.boolean().optional(),
+    permissionRequestId: z.string().optional(),
     notification: z
       .object({
         title: z.string(),
@@ -3633,7 +3636,13 @@ export const SessionEventsSetSubscriptionRequestSchema = z.object({
 });
 export const SessionEventsSetSubscriptionResponseSchema = z.object({
   type: z.literal("session.events.set_subscription.response"),
-  payload: z.object({ requestId: z.string(), subscriptionId: z.string().optional() }),
+  payload: z.object({
+    requestId: z.string(),
+    subscriptionId: z.string().optional(),
+    // COMPAT(notificationDecision): added in v0.18.2. Clients must treat this as the only daemon
+    // that decides push vs in-app itself; without it they fall back to presence guessing.
+    notificationDecision: z.literal("official-v1").optional(),
+  }),
 });
 
 export const BrowserHostRegisterRequestSchema = z.object({
@@ -5542,6 +5551,9 @@ export const AgentAttentionRequiredMessageSchema = z.object({
     reason: z.enum(["finished", "error", "permission"]),
     timestamp: z.string(),
     shouldNotify: z.boolean(),
+    // COMPAT(notificationDecision): added in v0.18.2, always optional so older clients ignore it.
+    shouldPush: z.boolean().optional(),
+    permissionRequestId: z.string().optional(),
     notification: z
       .object({
         title: z.string(),
