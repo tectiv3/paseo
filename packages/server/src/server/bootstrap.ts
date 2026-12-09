@@ -194,6 +194,7 @@ import {
 import { deleteLocalCredential, writeLocalCredential } from "./local-credential.js";
 import { createWebUiMiddleware } from "./web-ui.js";
 import { WorkspaceAutoName } from "./workspace-auto-name.js";
+import { TurnSpeedService } from "./agent/turn-speed/turn-speed-service.js";
 import { createGitMutationService } from "./session/git-mutation/git-mutation-service.js";
 import { workspaceIdsOnCheckout } from "./workspace-directory.js";
 import { configureGitProcessPolicy } from "../utils/run-git-command.js";
@@ -1026,6 +1027,13 @@ export async function createPaseoDaemon(
     pluginRuntime.subscribeProviderRegistrations(syncPluginProviders);
   const unsubscribeObservedUsage = agentManager.onUsageObserved((agentId, observation) =>
     pluginRuntime.observeUsage(agentId, observation),
+  );
+  const turnSpeed = new TurnSpeedService({
+    appendTimelineItem: (agentId, item) => agentManager.appendTimelineItem(agentId, item),
+    logger,
+  });
+  const unsubscribeTurnSpeed = agentManager.onAgentStream((agent, event) =>
+    turnSpeed.handleStreamEvent(agent, event),
   );
 
   const detachAgentStoragePersistence = attachAgentStoragePersistence(
@@ -2085,6 +2093,9 @@ export async function createPaseoDaemon(
     await finishSubscriptions.close();
     await wsServer?.agentMessages.close();
     agentManager.prepareForShutdown();
+    // Stop the pending log reads and their backoff sleeps before the agents they measure go away.
+    unsubscribeTurnSpeed();
+    turnSpeed.dispose();
     await restartRecovery.captureRunningAgents();
     await closeAllAgents(logger, agentManager);
     await withTimeout({

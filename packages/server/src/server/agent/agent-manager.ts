@@ -327,6 +327,23 @@ export type UsageObservedListener = (
   observation: Extract<AgentStreamEvent, { type: "usage_observed" }>,
 ) => void;
 
+/** What an in-process stream listener sees about the agent the events belong to. */
+export interface AgentStreamListenerContext {
+  agentId: string;
+  provider: AgentProvider;
+  cwd: string;
+  sessionId: string | null;
+}
+
+/**
+ * An in-daemon feature observing the same events plugin child processes get. The event is the
+ * one dispatched, so listeners must not mutate it.
+ */
+export type AgentStreamListener = (
+  context: AgentStreamListenerContext,
+  event: AgentStreamEvent,
+) => void;
+
 export type AgentManagerEvent =
   | { type: "agent_state"; agent: ManagedAgent }
   | { type: "agent_removed"; agentId: string; workspaceId?: string; internal: boolean }
@@ -981,6 +998,7 @@ export class AgentManager {
   private readonly subscribers = new Set<SubscriptionRecord>();
   private readonly stopListeners = new Set<(agentId: string) => void>();
   private readonly usageListeners = new Set<UsageObservedListener>();
+  private readonly streamListeners = new Set<AgentStreamListener>();
   private readonly idFactory: () => string;
   private readonly registry?: AgentStorage;
   private readonly durableTimelineStore?: AgentTimelineStore;
@@ -1315,6 +1333,16 @@ export class AgentManager {
   onUsageObserved(listener: UsageObservedListener): () => void {
     this.usageListeners.add(listener);
     return () => this.usageListeners.delete(listener);
+  }
+
+  /**
+   * Observe the agent stream in-process, with the same visibility plugins have: non-timeline
+   * events of non-internal agents. Plugin events only reach plugin child processes, so a feature
+   * that lives in the daemon subscribes here instead of going through the plugin runtime.
+   */
+  onAgentStream(listener: AgentStreamListener): () => void {
+    this.streamListeners.add(listener);
+    return () => this.streamListeners.delete(listener);
   }
 
   subscribe(callback: AgentSubscriber, options?: SubscribeOptions): () => void {
@@ -6543,12 +6571,32 @@ export class AgentManager {
       "agent.manager.dispatch_stream",
     );
     this.dispatch({ type: "agent_stream", agentId, event, ...metadata });
-    if (this.pluginLifecycle && agent && !agent.internal && event.type !== "timeline") {
-      publishAgentStream(
-        this.pluginLifecycle,
-        describeHookAgent({ ...agent, title: agent.config.title }),
-        event,
-      );
+    if (agent && !agent.internal && event.type !== "timeline") {
+      if (this.pluginLifecycle) {
+        publishAgentStream(
+          this.pluginLifecycle,
+          describeHookAgent({ ...agent, title: agent.config.title }),
+          event,
+        );
+      }
+      this.notifyStreamListeners(agent, event);
+    }
+  }
+
+  private notifyStreamListeners(agent: LiveManagedAgent, event: AgentStreamEvent): void {
+    if (this.streamListeners.size === 0) return;
+    const context: AgentStreamListenerContext = {
+      agentId: agent.id,
+      provider: agent.provider,
+      cwd: agent.cwd,
+      sessionId: agent.persistence?.sessionId ?? null,
+    };
+    for (const listener of this.streamListeners) {
+      try {
+        listener(context, event);
+      } catch (error) {
+        this.logger.debug({ err: error, agentId: agent.id }, "Agent stream listener failed");
+      }
     }
   }
 
