@@ -1,0 +1,17 @@
+# knip 5.86.0 — node_modules/knip/dist/plugins/expo/helpers.js
+# The expo plugin maps every config.plugins entry through getPackageNameFromModuleSpecifier();
+# packages/app/app.config.js passes plugin functions, so it throws "specifier.charCodeAt is not a function".
+# Same plugin array and same knip.json blob (7d8b822) at HEAD and v0.20.2: upstream's bug, survives the sync.
+# Apply from the repo root: git apply upstream-sync-0.20-manifest/baselines/knip-expo-guard.patch
+# node_modules is gitignored and `npm ci` wipes it — re-apply before the post-W20g run.
+--- a/node_modules/knip/dist/plugins/expo/helpers.js
++++ b/node_modules/knip/dist/plugins/expo/helpers.js
+@@ -20,7 +20,7 @@
+     const pluginPackages = config.plugins
+         ?.map(plugin => {
+         const pluginName = Array.isArray(plugin) ? plugin[0] : plugin;
+-        return getPackageNameFromModuleSpecifier(pluginName);
++        return typeof pluginName === "string" ? getPackageNameFromModuleSpecifier(pluginName) : undefined;
+     })
+         .filter(Boolean) ?? [];
+     const inputs = new Set(pluginPackages.map(id => toDependency(id)));

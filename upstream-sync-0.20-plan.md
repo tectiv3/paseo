@@ -281,6 +281,7 @@ pre-sync knip report; `/tmp` does not survive long enough to be evidence.
 ```bash
 M=upstream-sync-0.20-manifest
 mkdir -p $M/baselines
+git apply $M/baselines/knip-expo-guard.patch        # without this the run dies in the expo plugin; §5.1
 NO_COLOR=1 npm run knip > $M/baselines/knip-head.txt 2>&1 || true   # report is the artifact, not the exit code
 awk '/^[[:space:]]*id: "/{match($0, /"[^"]*"/); id=substr($0,RSTART+1,RLENGTH-2); next} \
      /^[[:space:]]*(action|actionId): "/{if(id!=""){print id; id=""}}' \
@@ -291,6 +292,9 @@ git add $M/baselines && git commit -m "Record pre-sync knip and binding-id basel
 
 The `action|actionId` alternation is what lets one dump read both sides of the rewrite: HEAD's
 bindings say `action:`, `v0.20.2`'s `core-actions/internal/bindings.ts` says `actionId:`.
+
+Step 0 lands as its own commit: 2,331 guarded lines, 86 binding ids, 0 resolutions rows. The guard
+stays applied to the gitignored `node_modules` file; re-apply it after any `npm ci` (§5.1).
 
 **Step 1 — the apply itself.**
 
@@ -883,6 +887,17 @@ A prefix that reads 0 has lost its production consumer even where its own test s
 that is the reading the knip diff cannot produce. **Only this half fails closed.** Both knip runs are
 `|| true`: a knip crash on both sides writes two identical reports and diffs clean, and a crash on one
 side is a diff no prefix matches. Read the report for shape; the count is the gate.
+
+**knip 5.86.0 does not run on this tree unflagged.** `NO_COLOR=1 npm run knip` dies with
+`TypeError: specifier.charCodeAt is not a function` out of
+`node_modules/knip/dist/plugins/expo/helpers.js:23`: the expo plugin maps every entry of
+`config.plugins` through `getPackageNameFromModuleSpecifier`, and `packages/app/app.config.js` passes
+plugin functions (`withPasteInput`, `withAndroidScroll`, `[withAndroidAsyncStorageSize, 64]`, …)
+beside the string plugins. `knip.json` is blob `7d8b822` at HEAD and at `v0.20.2`, and the plugin array
+is the same at both, so the crash is upstream's and survives the sync. Step 0 captures the baseline
+with the one-line guard in `upstream-sync-0.20-manifest/baselines/knip-expo-guard.patch`, applied with
+`git apply` from the repo root; `node_modules` is gitignored and `npm ci` overwrites the file, so
+re-apply the patch before the post-W20g run. The guarded report reads 2,331 lines over 11 sections.
 
 **5.2 Every workspace dependency resolves into the repo.** Method: for each workspace package, for
 each dependency whose name matches a workspace's `name`, resolve the link npm installs for it:
@@ -1487,6 +1502,7 @@ bash upstream-sync-0.20-manifest/generate.sh      # prints base/target/head and 
 | `checkout` with one unknown pathspec                     | aborts, applies nothing                                                                                                                                                    | scratch repo: one unknown path among a valid one, exit 1, valid path unchanged                                                                                                                                                                     |
 | wave split of the 248                                    | 8 / 5 / 49 / 80 / 6 / 65 / 35, 0 unowned, 0 duplicated                                                                                                                     | `awk -F'\t' -f upstream-sync-0.20-manifest/wave.awk upstream-sync-0.20-manifest/contested.tsv`, bucketed by column 2 (§4.1)                                                                                                                        |
 | fork-only module non-test importers at HEAD              | 2, 2, 1, 9, 12 over the five prefixes                                                                                                                                      | the two `rg -l` forms in §5.1, `-g '!*.test.*' -g '!*.spec.*'`, directory prefixes filtered to outside themselves (§5.1)                                                                                                                           |
+| knip baseline at HEAD, guarded                           | 2,331 lines, 11 sections: 54 unused files, 8 unused deps, 5 unused devDeps, 614 unused exports, 1,504 unused exported types                                                | `NO_COLOR=1 npm run knip > upstream-sync-0.20-manifest/baselines/knip-head.txt 2>&1 \|\| true`, after `git apply upstream-sync-0.20-manifest/baselines/knip-expo-guard.patch`; `wc -l` and `grep -cE '^[A-Z][A-Za-z ()]+ \([0-9]+\)$'` (§5.1)      |
 | §6 audit, third-category members                         | 4 paths, `apply=1 contested=0` each                                                                                                                                        | `grep -cx <path> upstream-sync-0.20-manifest/{apply,contested}.txt`; `git diff --name-status v0.20.2 -- packages/app/src/core-actions/internal` (§6)                                                                                               |
 | workspace dep edges resolving in-repo                    | 22 edges over 9 dep names; 8 of 15 manifests carry one                                                                                                                     | per-manifest scan of `dependencies`+`devDependencies` (+2 `peerDependencies` duplicates in `packages/plugin`, so 24 lines) (§5.2)                                                                                                                  |
 | `npm ci` postinstall failure paths                       | 2 (`removed … did not apply`, `failed to spawn`)                                                                                                                           | `rg -n 'console\.error' scripts/postinstall-patches.mjs`; lines 123, 151 at HEAD (179, 208 at `v0.20.2`)                                                                                                                                           |
