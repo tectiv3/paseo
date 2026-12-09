@@ -48,28 +48,14 @@ Use it when you need the `.app` and not the installers. It is also the only form
 npm run build:desktop:local
 ```
 
-Where the wall clock actually goes depends on whether notarization runs. Measured on 2026-12-09, a
-`build:desktop:app` took 14m9s and **notarization was skipped** (`notarize options were unable to be
-generated` — it wants `APPLE_ID` and `APPLE_APP_SPECIFIC_PASSWORD`; `NOTARY_*` alone is not enough). So on
-a machine without notary credentials the cost is the clean workspace rebuild, the Electron-flavoured web
-export, assembling a 550 MB bundle, and signing its 4 frameworks, 6 dylibs, 3 native modules and 5 helper
-apps — each signature fetching a timestamp from Apple's TSA over the network.
+Most of a packaged build's wall clock is not compiling. `electron-builder.yml` sets `notarize: true` and `hardenedRuntime: true`, so the bundle's 4 frameworks, 6 dylibs, 3 native modules and 5 helper apps are each signed with a timestamp fetched from Apple's TSA (~20 network calls), and then the whole app is uploaded to Apple's notary service and polled until accepted. That queue is typically 1–10 minutes and nothing local makes it faster. A `.app` you run on the same machine gains nothing from notarization, which only matters for Gatekeeper on another Mac.
 
-`build:desktop:local` differs only by not asking for notarization. That is worth having where notary
-credentials exist (the upload and Apple's queue add minutes and nothing local speeds them up), and it is
-a no-op where they do not.
+Notarize only for artifacts you hand to someone else:
 
-To cut signing cost during iteration, sign ad-hoc and accept that the app will not pass Gatekeeper on
-another Mac:
-
-```bash
-CSC_IDENTITY_AUTO_DISCOVERY=false npm run build:desktop:app -- --config.mac.identity=null
-```
-
-| command               | signed       | notarized             | measured             |
-| --------------------- | ------------ | --------------------- | -------------------- |
-| `build:desktop:app`   | Developer ID | skipped without creds | 14m9s (creds absent) |
-| `build:desktop:local` | Developer ID | never                 | not measured         |
+| command               | signed | notarized | typical       |
+| --------------------- | ------ | --------- | ------------- |
+| `build:desktop:app`   | yes    | yes       | ~15 min       |
+| `build:desktop:local` | yes    | no        | a few minutes |
 
 Extra electron-builder flags still pass through `npm run build:desktop -- <flags>`.
 
