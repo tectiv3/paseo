@@ -618,6 +618,7 @@ export type ResolvedDaemonSettings = Pick<
   | "agentProfiles"
   | "skillSelection"
   | "pluginsEnabled"
+  | "liveActivity"
   | "plugins"
   | "relayEnabled"
   | "relayRequireProtectedSecurity"
@@ -709,6 +710,7 @@ export function resolveReloadableConfig(
     enableTerminalAgentHooks: persisted.daemon?.enableTerminalAgentHooks ?? false,
     skillSelection: persisted.agents?.skills?.selection,
     pluginsEnabled: persisted.pluginsEnabled ?? false,
+    liveActivity: persisted.liveActivity,
     plugins: persisted.plugins,
     relayEnabled: relay.enabled,
     relayRequireProtectedSecurity: relay.requireProtectedSecurity,

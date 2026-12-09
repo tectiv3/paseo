@@ -392,6 +392,15 @@ export const PersistedConfigSchema = z
     providers: ProvidersSchema.optional(),
     pluginRegistries: PluginRegistriesSchema.optional(),
     pluginsEnabled: z.boolean().optional(),
+    // Daemon-owned live-activity settings. The APNs .p8 signing key is deliberately absent: it stays
+    // in <PASEO_HOME>/live-activity/apns-key.json (0600, via private-files.ts), never in config.json.
+    liveActivity: z
+      .object({
+        enabled: z.boolean().optional(),
+        notifyOnFinish: z.boolean().optional(),
+      })
+      .strict()
+      .optional(),
     plugins: z.record(PluginIdSchema, ConfigPluginSourceSchema).optional(),
     worktrees: WorktreesConfigSchema.optional(),
     agents: z

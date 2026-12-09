@@ -125,7 +125,10 @@ import {
   type WorkspaceArchiveContext,
 } from "./workspace-registry.js";
 import { CheckoutDiffManager } from "./checkout-diff-manager.js";
-import { ScheduleService } from "./schedule/service.js";
+import { ScheduleNotFoundError, ScheduleService } from "./schedule/service.js";
+import { createLiveActivity } from "./live-activity/index.js";
+import { readLocalSnapshot } from "./live-activity/local-source.js";
+import { LiveActivityRpcHandlers, registerLiveActivityHandlers } from "./live-activity/rpc.js";
 import { DaemonConfigStore, type MutableDaemonConfig } from "./daemon-config-store.js";
 import { createOrchestrationSkills } from "./orchestration-skills/index.js";
 import {
@@ -363,6 +366,10 @@ export interface PaseoDaemonConfig {
   agentProfiles?: AgentProfile[];
   skillSelection?: AgentSkillSelection;
   pluginsEnabled?: boolean;
+  liveActivity?: {
+    enabled?: boolean;
+    notifyOnFinish?: boolean;
+  };
   plugins?: Record<string, PluginSource>;
   pluginRegistries?: PluginRegistries;
   pluginRegistryUrl?: string;
@@ -553,6 +560,7 @@ function createInitialMutableDaemonConfig(config: ResolvedDaemonSettings): Mutab
     resumePrompt: config.resumePrompt ?? "Resume working.",
     appendSystemPrompt: config.appendSystemPrompt ?? "",
     pluginsEnabled: config.pluginsEnabled ?? false,
+    ...(config.liveActivity ? { liveActivity: { ...config.liveActivity } } : {}),
     plugins: config.plugins ?? {},
     skills: { selection: config.skillSelection },
   };
@@ -1505,6 +1513,28 @@ export async function createPaseoDaemon(
   });
   await scheduleService.start();
 
+  // Live activity reads this daemon's own registry and schedules; the push path never depends on
+  // pluginsEnabled, and the APNs key stays in the 0600 key file rather than in config.
+  const liveActivityRpc = new LiveActivityRpcHandlers();
+  const liveActivity = createLiveActivity({
+    serverId,
+    readSnapshot: () =>
+      readLocalSnapshot({
+        listAgents: () => agentManager.listAgents(),
+        readAgentRecord: (agentId) => agentStorage.get(agentId),
+        listWorkspaces: () => workspaceRegistry?.listActive() ?? Promise.resolve([]),
+        listProjects: () => projectRegistry.list(),
+      }),
+    readSchedule: (id) =>
+      scheduleService
+        .inspect(id)
+        .catch((error) => (error instanceof ScheduleNotFoundError ? null : Promise.reject(error))),
+    readEnabled: () => daemonConfigStore.get().liveActivity?.enabled !== false,
+    readNotifyOnFinish: () => daemonConfigStore.get().liveActivity?.notifyOnFinish !== false,
+    logger: (line) => logger.info(line),
+  });
+  registerLiveActivityHandlers(liveActivityRpc, liveActivity);
+
   const changeRequestWatches = createChangeRequestWatches({
     router: createChangeRequestRouter({ forgeResolver }),
     backgroundWork: agentManager,
@@ -2003,6 +2033,7 @@ export async function createPaseoDaemon(
               workspaceArchiveOperations,
               config.pushNotifications,
               tunnelManager,
+              { engine: liveActivity, rpc: liveActivityRpc },
             );
             pluginRuntime.bindPaseoSessionHost(wsServer);
             await pluginRuntime.start();
@@ -2113,6 +2144,7 @@ export async function createPaseoDaemon(
     turnSpeed.dispose();
     unsubscribeTitleStyle();
     titleStyle.dispose();
+    liveActivity.dispose();
     await restartRecovery.captureRunningAgents();
     await closeAllAgents(logger, agentManager);
     await withTimeout({

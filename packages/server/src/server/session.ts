@@ -212,6 +212,7 @@ import {
   createGitMetadataGenerator,
 } from "./session/checkout/git-metadata-generator.js";
 import { ScheduleSession } from "./session/schedule/schedule-session.js";
+import { LIVE_ACTIVITY_PLUGIN_ID } from "./live-activity/rpc.js";
 import { ProviderCatalogSession } from "./session/provider/provider-catalog-session.js";
 import { UsageSession } from "./session/usage/usage-session.js";
 import { BoardSession } from "./session/board/board-session.js";
@@ -549,6 +550,10 @@ export interface SessionOptions {
   workspaceRuntimeStore: WorkspaceRuntimeStore;
   workspaceAutoName: WorkspaceAutoName;
   daemonConfigStore: DaemonConfigStore;
+  /** In-process live-activity RPCs; answers the `live-activity` plugin id without a plugin process. */
+  liveActivity?: {
+    invoke(method: string, input: unknown): Promise<unknown>;
+  };
   pluginRuntime?: {
     wait: import("./plugins/lifecycle/index.js").PluginLifecycle["wait"];
     before: import("./plugins/lifecycle/index.js").PluginLifecycle["before"];
@@ -884,6 +889,7 @@ export class Session {
   private workspaceBaseBranch: WorkspaceBaseBranchService | undefined;
   private readonly daemonConfigStore: DaemonConfigStore;
   private readonly pushNotifications: PushNotifications;
+  private readonly liveActivity: SessionOptions["liveActivity"];
   private readonly pluginRuntime: SessionOptions["pluginRuntime"];
   // What worktree setup and teardown commands run through: the plugins' hooks, or none.
   private get commandLifecycle(): NonNullable<SessionOptions["pluginRuntime"]> | null {
@@ -1050,6 +1056,7 @@ export class Session {
     this.creationService = options.creationService;
     this.projectIcons = new ProjectIconReader(paseoHome);
     this.worktreesRoot = worktreesRoot;
+    this.liveActivity = options.liveActivity;
     this.pluginRuntime = pluginRuntime;
     this.orchestrationSkills = orchestrationSkills;
     this.sessionLogger = logger.child({
@@ -3018,6 +3025,13 @@ export class Session {
 
   private dispatchPluginRpcMessage(msg: SessionInboundMessage): Promise<void> | undefined {
     if (msg.type === "plugin.rpc.invoke.request") {
+      // The live-activity path is daemon-owned: it answers even when plugins are disabled, and every
+      // other plugin id still goes through the plugin runtime below.
+      if (this.liveActivity && msg.pluginId === LIVE_ACTIVITY_PLUGIN_ID) {
+        return this.liveActivity
+          .invoke(msg.method, msg.input)
+          .then((output) => this.replyPluginRpc(msg, output));
+      }
       if (!this.pluginRuntime) throw new Error("Plugin service is unavailable");
       return this.pluginRuntime
         .invokePluginRpc(msg.pluginId, msg.method, msg.input)

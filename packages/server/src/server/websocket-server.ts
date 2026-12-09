@@ -98,6 +98,8 @@ import {
   type PushNotificationSender,
 } from "./push/index.js";
 import type { ScriptHealthState } from "./script-health-monitor.js";
+import type { LiveActivity } from "./live-activity/index.js";
+import type { LiveActivityRpcHandlers } from "./live-activity/rpc.js";
 import type { ServiceProxySubsystem } from "./service-proxy.js";
 import type { WorkspaceScriptRuntimeStore } from "./workspace-script-runtime-store.js";
 import type { SpeechReadinessSnapshot, SpeechService } from "./speech/speech-runtime.js";
@@ -641,6 +643,10 @@ export class VoiceAssistantWebSocketServer {
   private readonly daemonConfigStore: DaemonConfigStore;
   private readonly pushNotifications: PushNotifications;
   private readonly pushNotificationSender: PushNotificationSender;
+  private readonly liveActivity?: {
+    engine: LiveActivity;
+    rpc: LiveActivityRpcHandlers;
+  };
   private readonly mcpBaseUrl: string | null;
   private speech!: SpeechService | null;
   private terminalManager!: TerminalManager | null;
@@ -754,6 +760,7 @@ export class VoiceAssistantWebSocketServer {
     workspaceArchiveOperations?: WorkspaceArchiveOperations,
     pushNotifications?: PushNotifications,
     tunnelManager?: TunnelManager | null,
+    liveActivity?: { engine: LiveActivity; rpc: LiveActivityRpcHandlers },
   ) {
     this.logger = logger.child({ module: "websocket-server" });
     this.workspaceSetupRuntime = workspaceSetupRuntime;
@@ -900,6 +907,7 @@ export class VoiceAssistantWebSocketServer {
     );
     this.pushNotifications = push.pushNotifications;
     this.pushNotificationSender = push.pushNotificationSender;
+    this.liveActivity = liveActivity;
 
     this.agentManager.setAgentAttentionCallback((params) => {
       void this.broadcastAgentAttention(params).catch((err) => {
@@ -1781,6 +1789,7 @@ export class VoiceAssistantWebSocketServer {
       workspaceAutoName: this.workspaceAutoName,
       daemonConfigStore: this.daemonConfigStore,
       pluginRuntime: this.pluginRuntime,
+      liveActivity: this.liveActivity?.rpc,
       orchestrationSkills: this.orchestrationSkills,
       mcpBaseUrl: this.mcpBaseUrl,
       stt: () => this.speech?.resolveStt() ?? null,
@@ -3161,11 +3170,23 @@ export class VoiceAssistantWebSocketServer {
         });
     }
 
+    const timestamp = new Date().toISOString();
+    // The same decision feeds the in-process live-activity engine, which owns its own APNs transport.
+    this.liveActivity?.engine.handleAttention({
+      serverId: this.serverId,
+      agentId: params.agentId,
+      reason: params.reason,
+      timestamp,
+      subscriptionId: this.serverId,
+      shouldPush: plan.shouldPush,
+      permissionRequestId,
+      notification,
+    });
+
     for (const { ws } of clientEntries) {
       const shouldNotify =
         plan.inAppRecipientIndex !== null &&
         notificationEntries[plan.inAppRecipientIndex]?.ws === ws;
-      const timestamp = new Date().toISOString();
       const connection = this.sessions.get(ws);
       const attentionPayload = {
         agentId: params.agentId,

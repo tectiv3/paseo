@@ -335,6 +335,18 @@
     "pluginsEnabled": {
       "type": "boolean"
     },
+    "liveActivity": {
+      "type": "object",
+      "properties": {
+        "enabled": {
+          "type": "boolean"
+        },
+        "notifyOnFinish": {
+          "type": "boolean"
+        }
+      },
+      "additionalProperties": false
+    },
     "plugins": {
       "type": "object",
       "propertyNames": {

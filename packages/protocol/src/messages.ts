@@ -303,6 +303,15 @@ export const MutableDaemonConfigSchema = z
     agentProfiles: z.array(AgentProfileSchema).optional(),
     skills: z.object({ selection: AgentSkillSelectionSchema.optional() }).optional(),
     pluginsEnabled: z.boolean().optional(),
+    // COMPAT(liveActivitySetting): added after the plugin was folded into the daemon; optional while
+    // older daemons omit it. Holds no secret: the APNs key is a private file, not config.
+    liveActivity: z
+      .object({
+        enabled: z.boolean().optional(),
+        notifyOnFinish: z.boolean().optional(),
+      })
+      .passthrough()
+      .optional(),
     plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
     // COMPAT(speechSettings): added in v0.12.0, optional because older daemons omit it.
     features: SpeechSettingsSchema.optional(),
@@ -331,6 +340,13 @@ export const MutableDaemonConfigPatchSchema = z
     terminalProfiles: z.array(TerminalProfileSchema).optional(),
     agentProfiles: z.array(AgentProfileSchema).optional(),
     pluginsEnabled: z.boolean().optional(),
+    liveActivity: z
+      .object({
+        enabled: z.boolean().optional(),
+        notifyOnFinish: z.boolean().optional(),
+      })
+      .passthrough()
+      .optional(),
     plugins: z.record(PluginIdSchema, PluginSourceSchema).optional(),
     features: SpeechSettingsPatchSchema.optional(),
   })

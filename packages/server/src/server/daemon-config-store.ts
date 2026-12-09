@@ -47,6 +47,7 @@ interface SupportedMutableConfigPatch {
   agentProfiles?: MutableDaemonConfig["agentProfiles"];
   skills?: MutableDaemonConfig["skills"];
   pluginsEnabled?: boolean;
+  liveActivity?: MutableDaemonConfig["liveActivity"];
   plugins?: MutableDaemonConfig["plugins"];
   features?: SpeechSettingsPatch;
 }
@@ -312,6 +313,7 @@ const RELOADABLE_PATHS = [
   "agents.titleStyle",
   "agents.skills.selection",
   "pluginsEnabled",
+  "liveActivity",
 ] as const;
 
 const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
@@ -341,6 +343,7 @@ const PERSISTED_TO_MUTABLE_PATH = new Map<string, string>([
   ["agents.titleStyle", "titleStyle"],
   ["agents.skills.selection", "skills.selection"],
   ["pluginsEnabled", "pluginsEnabled"],
+  ["liveActivity", "liveActivity"],
 ]);
 
 function pathBelongsTo(path: string, owner: string): boolean {
@@ -435,6 +438,7 @@ function pickSupportedPatchFields(patch: MutableDaemonConfigPatch): SupportedMut
     ...(patch.terminalProfiles !== undefined ? { terminalProfiles: patch.terminalProfiles } : {}),
     ...(patch.agentProfiles !== undefined ? { agentProfiles: patch.agentProfiles } : {}),
     ...(patch.pluginsEnabled !== undefined ? { pluginsEnabled: patch.pluginsEnabled } : {}),
+    ...(patch.liveActivity !== undefined ? { liveActivity: patch.liveActivity } : {}),
     ...(patch.plugins !== undefined ? { plugins: patch.plugins } : {}),
     ...(patch.features !== undefined ? { features: patch.features } : {}),
   };
@@ -915,6 +919,7 @@ function mergeMutablePatchIntoPersistedConfig(params: {
   return {
     ...withSpeech,
     ...(patch.pluginsEnabled !== undefined ? { pluginsEnabled: patch.pluginsEnabled } : {}),
+    ...(patch.liveActivity !== undefined ? { liveActivity: patch.liveActivity } : {}),
     ...(patch.plugins !== undefined ? { plugins: patch.plugins } : {}),
     ...(daemon ? { daemon } : { daemon: undefined }),
     ...(agents ? { agents } : { agents: undefined }),
