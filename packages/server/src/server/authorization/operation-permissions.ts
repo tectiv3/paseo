@@ -179,6 +179,8 @@ const INBOUND_PERMISSION = {
   "provider.installation.update.subscribe.request": "daemon.read",
   "provider.usage.list.request": "daemon.read",
   "usage.list_reports.request": "daemon.read",
+  // Read-only probe of the daemon machine's own board; unlike plugin.rpc.invoke it needs no daemon.manage.
+  "board.locate.request": "daemon.read",
   provider_diagnostic_request: "daemon.read",
   pull_request_timeline_request: "workspace.read",
   "push.unregister.request": "workspace.read",
@@ -450,6 +452,7 @@ const OUTBOUND_PERMISSION = {
   "provider.usage.list.response": "daemon.read",
   "usage.list_reports.update": "daemon.read",
   "usage.list_reports.response": "daemon.read",
+  "board.locate.response": "daemon.read",
   provider_diagnostic_response: "daemon.read",
   providers_snapshot_update: ["daemon.read", "hub.execute"],
   pull_request_timeline_response: "workspace.read",

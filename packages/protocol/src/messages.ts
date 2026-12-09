@@ -2104,6 +2104,13 @@ export const UsageListReportsRequestMessageSchema = z.object({
   forceRefresh: z.boolean().optional(),
 });
 
+export const BoardLocateRequestMessageSchema = z.object({
+  type: z.literal("board.locate.request"),
+  requestId: z.string(),
+  // Directories to look up on the daemon's board, most specific first. Omitted means probe only.
+  paths: z.array(z.string()).optional(),
+});
+
 export const ResumeAgentRequestMessageSchema = z.object({
   type: z.literal("resume_agent_request"),
   handle: AgentPersistenceHandleSchema,
@@ -3792,6 +3799,7 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProviderInstallationUpdateSubscribeRequestMessageSchema,
   ProviderUsageListRequestMessageSchema,
   UsageListReportsRequestMessageSchema,
+  BoardLocateRequestMessageSchema,
   ResumeAgentRequestMessageSchema,
   ImportAgentRequestMessageSchema,
   RefreshAgentRequestMessageSchema,
@@ -7387,6 +7395,16 @@ export const UsageListReportsResponseMessageSchema = z.object({
   type: z.literal("usage.list_reports.response"),
   payload: z.object({ requestId: z.string(), error: z.string().nullable() }),
 });
+export const BoardLocateResponseMessageSchema = z.object({
+  type: z.literal("board.locate.response"),
+  payload: z.object({
+    requestId: z.string(),
+    url: z.string(),
+    reachable: z.boolean(),
+    error: z.string().optional(),
+    project: z.string().nullable(),
+  }),
+});
 
 const AgentSlashCommandSchema = z.object({
   name: z.string(),
@@ -8186,6 +8204,7 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   ProviderUsageListResponseMessageSchema,
   UsageListReportsUpdateMessageSchema,
   UsageListReportsResponseMessageSchema,
+  BoardLocateResponseMessageSchema,
   ListCommandsResponseSchema,
   ListTerminalsResponseSchema,
   TerminalsChangedSchema,
