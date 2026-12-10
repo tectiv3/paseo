@@ -1,5 +1,12 @@
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
-import type { Query, SDKMessage, SDKUserMessage } from "@anthropic-ai/claude-agent-sdk";
+import type {
+  HookCallback,
+  Query,
+  SDKMessage,
+  SDKUserMessage,
+  SessionCronSummary,
+  StopHookInput,
+} from "@anthropic-ai/claude-agent-sdk";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import path from "node:path";
@@ -820,6 +827,8 @@ test("Claude runtime safety releases a process that has not been sent a turn", (
   // A CLI without a roster that ran a turn may own background work.
   safety.observe({ type: "system", subtype: "init", claude_code_version: "2.1.220" } as SDKMessage);
   expect(safety.canStopRuntime()).toBe(false);
+  safety.retire();
+  expect(safety.canStopRuntime()).toBe(false);
 });
 
 test("Claude session started by a control request without a turn can stop its runtime", async () => {
@@ -884,6 +893,7 @@ async function createPumpedClaudeSession() {
     wake?.();
   };
   let nativeInput!: AsyncIterator<SDKUserMessage>;
+  let stopHook: HookCallback | undefined;
   let connected!: () => void;
   const connection = new Promise<void>((resolve) => {
     connected = resolve;
@@ -908,9 +918,10 @@ async function createPumpedClaudeSession() {
   const session = await new ClaudeAgentClient({
     logger: createTestLogger(),
     resolveBinary: async () => "/test/claude/bin",
-    queryFactory: ({ prompt }) => {
+    queryFactory: ({ prompt, options }) => {
       if (typeof prompt === "string") throw new Error("Expected streaming input");
       nativeInput = prompt[Symbol.asyncIterator]();
+      stopHook = options?.hooks?.Stop?.[0]?.hooks[0];
       connected();
       return query;
     },
@@ -950,6 +961,36 @@ async function createPumpedClaudeSession() {
   }
   return { session, push, stop, startTurn, init, result };
 }
+
+test("Claude delivers an autonomous reply after listing commands without a prompt", async () => {
+  const { session, push, init, result } = await createPumpedClaudeSession();
+  const events: AgentStreamEvent[] = [];
+  const unsubscribe = session.subscribe((event) => events.push(event));
+  try {
+    await session.listCommands!();
+    void push(init);
+    void push({
+      type: "assistant",
+      message: { role: "assistant", content: [{ type: "text", text: "Autonomous reply" }] },
+    });
+    void push(result);
+    void push({ type: "system", subtype: "session_state_changed", state: "idle" });
+
+    await expect
+      .poll(() => events.filter((event) => event.type === "timeline"))
+      .toContainEqual(
+        expect.objectContaining({
+          item: expect.objectContaining({ type: "assistant_message", text: "Autonomous reply" }),
+        }),
+      );
+    await expect
+      .poll(() => events.filter((event) => event.type === "turn_completed"))
+      .toHaveLength(1);
+  } finally {
+    unsubscribe();
+    await session.close();
+  }
+});
 
 test("Claude session runtime safety observes pumped background work and autonomous replies", async () => {
   const { session, push, stop, startTurn, init, result } = await createPumpedClaudeSession();

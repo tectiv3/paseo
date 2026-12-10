@@ -80,6 +80,7 @@ class WorkspaceStatus {
     activity: TerminalActivity | null;
   }> = [];
   private readonly directory = new WorkspaceDirectory({
+    getArchivingAt: () => null,
     logger: createTestLogger(),
     projectRegistry: { list: async () => [this.project] },
     workspaceRegistry: {
@@ -128,6 +129,18 @@ class WorkspaceStatus {
         ...input,
         cwd: this.workspace.cwd,
         workspaceId: this.workspace.workspaceId,
+      }),
+    );
+  }
+
+  // A root agent whose parent this daemon cannot see, such as a parent on another host.
+  hasRootAgentWithUnavailableParent(input: AgentState): void {
+    this.agents.push(
+      createAgent({
+        ...input,
+        cwd: this.workspace.cwd,
+        workspaceId: this.workspace.workspaceId,
+        labels: { [PARENT_AGENT_ID_LABEL]: "agent-on-another-host" },
       }),
     );
   }
@@ -339,10 +352,19 @@ describe("WorkspaceDirectory", () => {
     });
     await expect(workspace.workspaceStatus()).resolves.toBe("running");
   });
+  test("keeps the workspace idle when root and delegated agents only have passive background work", async () => {
+    const workspace = new WorkspaceStatus();
+    const backgroundWork = { count: 1, runningCount: 0 };
+    workspace.hasRootAgent({ id: "parent-agent", status: "idle", backgroundWork });
+    workspace.hasDelegatedAgent({ id: "child-agent", status: "idle", backgroundWork });
+
+    await expect(workspace.workspaceStatus()).resolves.toBe("done");
+  });
+
   test("uses root agent activity, not delegated child activity, for workspace status", async () => {
     const workspace = new WorkspaceStatus();
 
-    workspace.hasRootAgent({ id: "root-agent", status: "running" });
+    workspace.hasRootAgent({ id: "parent-agent", status: "running" });
     workspace.hasDelegatedAgent({
       id: "child-needs-input",
       status: "idle",
@@ -459,6 +481,27 @@ describe("WorkspaceDirectory", () => {
     workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
 
     await expect(workspace.workspaceStatus()).resolves.toBe("running");
+  });
+
+  test("running same-workspace subagent contributes running when the root's parent is unavailable", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgentWithUnavailableParent({ id: "parent-agent", status: "idle" });
+    workspace.hasDelegatedAgent({ id: "child-agent", status: "running" });
+
+    await expect(workspace.workspaceStatus()).resolves.toBe("running");
+  });
+
+  test("root agent with an unavailable parent contributes its full status bucket", async () => {
+    const workspace = new WorkspaceStatus();
+
+    workspace.hasRootAgentWithUnavailableParent({
+      id: "parent-agent",
+      status: "idle",
+      pendingPermissionCount: 1,
+    });
+
+    await expect(workspace.workspaceStatus()).resolves.toBe("needs_input");
   });
 
   test("provider subagent follows its cross-workspace parent", async () => {
@@ -625,6 +668,7 @@ describe("WorkspaceDirectory empty projects", () => {
     workspaces: PersistedWorkspaceRecord[];
   }): WorkspaceDirectory {
     return new WorkspaceDirectory({
+      getArchivingAt: () => null,
       logger: createTestLogger(),
       projectRegistry: { list: async () => input.projects },
       workspaceRegistry: {
@@ -978,6 +1022,7 @@ test("Git observation targets exclude archived records without hydrating app des
     throw new Error("Watcher reconciliation hydrated app data");
   };
   const directory = new WorkspaceDirectory({
+    getArchivingAt: () => null,
     logger: createTestLogger(),
     projectRegistry: { list: async () => [project("active"), project("archived", NOW)] },
     workspaceRegistry: {
@@ -997,6 +1042,94 @@ test("Git observation targets exclude archived records without hydrating app des
   });
   expect(await directory.listObservationTargets()).toEqual([
     { id: "observed", workspaceDirectory: "/workspace/observed", workspaceKind: "local_checkout" },
+  ]);
+});
+
+test("listObservationTargets orders non-background, pinned, and most recently updated workspaces first without hydrating app data", async () => {
+  const workspace = (
+    id: string,
+    overrides: Partial<PersistedWorkspaceRecord> = {},
+  ): PersistedWorkspaceRecord => ({
+    workspaceId: id,
+    projectId: "active",
+    cwd: `/workspace/${id}`,
+    kind: "worktree",
+    title: null,
+    branch: id,
+    worktreeRoot: `/workspace/${id}`,
+    baseBranch: "main",
+    isPaseoOwnedWorktree: true,
+    mainRepoRoot: "/workspace/active",
+    createdAt: "2026-08-01T00:00:00.000Z",
+    updatedAt: "2026-08-01T00:00:00.000Z",
+    archivedAt: null,
+    autoArchivedChangeRequestUrl: null,
+    pinnedAt: null,
+    metadata: {},
+    background: false,
+    ...overrides,
+  });
+  const project: PersistedProjectRecord = {
+    projectId: "active",
+    rootPath: "/workspace/active",
+    kind: "git",
+    displayName: "active",
+    customName: null,
+    createdAt: NOW,
+    updatedAt: NOW,
+    archivedAt: null,
+  };
+  const unexpectedHydration = async (): Promise<never> => {
+    throw new Error("Watcher reconciliation hydrated app data");
+  };
+  const directory = new WorkspaceDirectory({
+    getArchivingAt: () => null,
+    logger: createTestLogger(),
+    projectRegistry: { list: async () => [project] },
+    workspaceRegistry: {
+      get: async () => null,
+      // Registry order is oldest-first creation order.
+      listActive: async () => [
+        workspace("oldest", {
+          createdAt: "2026-08-01T00:00:00.000Z",
+          updatedAt: "2026-08-01T00:00:00.000Z",
+        }),
+        workspace("bg-newest-pinned", {
+          background: true,
+          pinnedAt: "2026-12-07T00:00:00.000Z",
+          createdAt: "2026-12-07T00:00:00.000Z",
+          updatedAt: "2026-12-07T00:00:00.000Z",
+        }),
+        workspace("pinned-older", {
+          pinnedAt: "2026-09-01T00:00:00.000Z",
+          createdAt: "2026-09-01T00:00:00.000Z",
+          updatedAt: "2026-09-01T00:00:00.000Z",
+        }),
+        workspace("middle", {
+          createdAt: "2026-10-01T00:00:00.000Z",
+          updatedAt: "2026-10-01T00:00:00.000Z",
+        }),
+        workspace("newest", {
+          createdAt: "2026-12-06T00:00:00.000Z",
+          updatedAt: "2026-12-06T00:00:00.000Z",
+        }),
+      ],
+    },
+    listAgentPayloads: unexpectedHydration,
+    workspaceLastUserMessageTimes: unexpectedHydration,
+    listProviderSubagentActivity: unexpectedHydration,
+    listTerminalActivityContributions: unexpectedHydration,
+    resolveWorkspaceName: (w) => resolveWorkspaceDisplayName(w),
+    buildWorkspaceDescriptor: unexpectedHydration,
+    isProviderVisibleToClient: () => true,
+  });
+
+  expect((await directory.listObservationTargets()).map((target) => target.id)).toEqual([
+    "pinned-older",
+    "newest",
+    "middle",
+    "oldest",
+    "bg-newest-pinned",
   ]);
 });
 
@@ -1150,6 +1283,7 @@ test("scoped descriptor builds allocate independently of archived history", asyn
       isStoredProviderAvailable: () => true,
     });
     const directory = new WorkspaceDirectory({
+      getArchivingAt: () => null,
       logger,
       workspaceRegistry: registry,
       projectRegistry: {
