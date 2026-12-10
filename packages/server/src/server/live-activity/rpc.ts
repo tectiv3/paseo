@@ -1,14 +1,11 @@
-// The live-activity RPC surface. The native client keeps calling `plugin.rpc.invoke.request` with the
-// plugin id it always used; this daemon answers that id in-process instead of starting a plugin
-// process, so the path does not depend on pluginsEnabled. Method names and input shapes are the
-// plugin's contracts, with `activity.*` renamed to `live_activity.*` and `presence.report` dropped
-// (the daemon computes the push decision itself).
+// The live-activity RPC surface. The daemon answers the live-activity, Bark and schedule-notification
+// message types directly, so the path does not depend on pluginsEnabled. Method names and input
+// shapes are the plugin's contracts, with `activity.*` renamed to `live_activity.*` and
+// `presence.report` dropped (the daemon computes the push decision itself).
 import type { ZodType, output as ZodOutput } from "zod";
 import { z } from "zod";
 
 import type { LiveActivity } from "./index.js";
-
-export const LIVE_ACTIVITY_PLUGIN_ID = "live-activity";
 
 export interface LiveActivityRpcServer {
   handle<Schema extends ZodType>(
@@ -18,7 +15,7 @@ export interface LiveActivityRpcServer {
   ): void;
 }
 
-/** Method → handler registry; the Session dispatches the live-activity plugin id here. */
+/** Method → handler registry; the Session dispatches the daemon-owned live-activity messages here. */
 export class LiveActivityRpcHandlers {
   private readonly handlers = new Map<string, { input: ZodType; run: (input: never) => unknown }>();
 

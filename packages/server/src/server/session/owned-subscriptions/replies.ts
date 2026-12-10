@@ -33,6 +33,19 @@ const exceptions = {
   terminals_changed: ["subscribe_terminals_request"],
   "usage.list_reports.update": ["usage.list_reports.request"],
   "daemon.update.progress": ["daemon.update.request"],
+  // Former plugin RPCs keep the bare method name as the request type; their replies use a dotted
+  // `<method>.response` suffix, which the naming convention above cannot derive.
+  "live_activity.register.response": ["live_activity.register"],
+  "live_activity.unregister.response": ["live_activity.unregister"],
+  "live_activity.configure.response": ["live_activity.configure"],
+  "live_activity.status.response": ["live_activity.status"],
+  "bark.status.response": ["bark.status"],
+  "bark.configure.response": ["bark.configure"],
+  "bark.preferences.response": ["bark.preferences"],
+  "bark.test.response": ["bark.test"],
+  "bark.clear.response": ["bark.clear"],
+  "schedule.notifications.read.response": ["schedule.notifications.read"],
+  "schedule.notifications.write.response": ["schedule.notifications.write"],
   // Transcription belongs to the explicitly retained voice operation, not a request ID.
   transcription_result: [],
   // This legacy requestId is a producer marker; checkout updates require event demand.

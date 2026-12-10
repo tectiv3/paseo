@@ -2127,6 +2127,84 @@ export const BoardLocateRequestMessageSchema = z.object({
   paths: z.array(z.string()).optional(),
 });
 
+// Daemon-owned replacements for the live-activity plugin's RPCs. The message type is the bare method
+// name because the native client addresses these as `daemonRPC(method, params)`. Value constraints
+// live in the daemon's handlers so an invalid value still answers through rpc_error rather than being
+// dropped by the wire schema.
+export const LiveActivityRegisterRequestMessageSchema = z.object({
+  type: z.literal("live_activity.register"),
+  requestId: z.string(),
+  deviceId: z.string(),
+  bundleId: z.string(),
+  environment: z.enum(["development", "production"]),
+  // Omitted = keep the current value; null = clear.
+  pushToStartToken: z.string().nullable().optional(),
+  activityToken: z.string().nullable().optional(),
+  alertToken: z.string().nullable().optional(),
+  hosts: z.array(z.object({ serverId: z.string(), label: z.string() })),
+});
+
+export const LiveActivityUnregisterRequestMessageSchema = z.object({
+  type: z.literal("live_activity.unregister"),
+  requestId: z.string(),
+  deviceId: z.string(),
+});
+
+export const LiveActivityConfigureRequestMessageSchema = z.object({
+  type: z.literal("live_activity.configure"),
+  requestId: z.string(),
+  teamId: z.string(),
+  keyId: z.string(),
+  p8: z.string(),
+  environment: z.enum(["development", "production"]).optional(),
+});
+
+export const LiveActivityStatusRequestMessageSchema = z.object({
+  type: z.literal("live_activity.status"),
+  requestId: z.string(),
+});
+
+export const BarkStatusRequestMessageSchema = z.object({
+  type: z.literal("bark.status"),
+  requestId: z.string(),
+});
+
+export const BarkConfigureRequestMessageSchema = z.object({
+  type: z.literal("bark.configure"),
+  requestId: z.string(),
+  pushURL: z.string(),
+});
+
+export const BarkPreferencesRequestMessageSchema = z.object({
+  type: z.literal("bark.preferences"),
+  requestId: z.string(),
+  notifyOnFinish: z.boolean(),
+});
+
+export const BarkTestRequestMessageSchema = z.object({
+  type: z.literal("bark.test"),
+  requestId: z.string(),
+});
+
+export const BarkClearRequestMessageSchema = z.object({
+  type: z.literal("bark.clear"),
+  requestId: z.string(),
+});
+
+export const ScheduleNotificationsReadRequestMessageSchema = z.object({
+  type: z.literal("schedule.notifications.read"),
+  requestId: z.string(),
+  scheduleId: z.string().optional(),
+});
+
+export const ScheduleNotificationsWriteRequestMessageSchema = z.object({
+  type: z.literal("schedule.notifications.write"),
+  requestId: z.string(),
+  scheduleId: z.string(),
+  enabled: z.boolean(),
+  expectedRevision: z.string(),
+});
+
 export const ResumeAgentRequestMessageSchema = z.object({
   type: z.literal("resume_agent_request"),
   handle: AgentPersistenceHandleSchema,
@@ -3816,6 +3894,17 @@ export const SessionInboundMessageSchema = z.discriminatedUnion("type", [
   ProviderUsageListRequestMessageSchema,
   UsageListReportsRequestMessageSchema,
   BoardLocateRequestMessageSchema,
+  LiveActivityRegisterRequestMessageSchema,
+  LiveActivityUnregisterRequestMessageSchema,
+  LiveActivityConfigureRequestMessageSchema,
+  LiveActivityStatusRequestMessageSchema,
+  BarkStatusRequestMessageSchema,
+  BarkConfigureRequestMessageSchema,
+  BarkPreferencesRequestMessageSchema,
+  BarkTestRequestMessageSchema,
+  BarkClearRequestMessageSchema,
+  ScheduleNotificationsReadRequestMessageSchema,
+  ScheduleNotificationsWriteRequestMessageSchema,
   ResumeAgentRequestMessageSchema,
   ImportAgentRequestMessageSchema,
   RefreshAgentRequestMessageSchema,
@@ -7422,6 +7511,109 @@ export const BoardLocateResponseMessageSchema = z.object({
   }),
 });
 
+const LiveActivityPushResultSchema = z.object({
+  at: z.number(),
+  ok: z.boolean(),
+  status: z.number().nullable(),
+  reason: z.string().nullable(),
+});
+
+const LiveActivityKeySchema = z.object({ teamId: z.string(), keyId: z.string() });
+
+export const LiveActivityRegisterResponseMessageSchema = z.object({
+  type: z.literal("live_activity.register.response"),
+  payload: z.object({
+    requestId: z.string(),
+    configured: z.boolean(),
+    serverId: z.string(),
+    alerts: z.boolean(),
+    followsOfficialPolicy: z.literal(true),
+  }),
+});
+
+export const LiveActivityUnregisterResponseMessageSchema = z.object({
+  type: z.literal("live_activity.unregister.response"),
+  payload: z.object({ requestId: z.string(), ok: z.boolean() }),
+});
+
+export const LiveActivityConfigureResponseMessageSchema = z.object({
+  type: z.literal("live_activity.configure.response"),
+  payload: z.object({ requestId: z.string(), configured: z.boolean() }),
+});
+
+export const LiveActivityStatusResponseMessageSchema = z.object({
+  type: z.literal("live_activity.status.response"),
+  payload: z.object({
+    requestId: z.string(),
+    configured: z.boolean(),
+    teamId: z.string().nullable(),
+    keyId: z.string().nullable(),
+    keys: z.object({
+      development: LiveActivityKeySchema.nullable(),
+      production: LiveActivityKeySchema.nullable(),
+    }),
+    devices: z.number(),
+    lastPush: LiveActivityPushResultSchema.nullable(),
+  }),
+});
+
+const BarkStatusPayloadSchema = z.object({
+  requestId: z.string(),
+  configured: z.boolean(),
+  serverURL: z.string().nullable(),
+  notifyOnFinish: z.boolean(),
+  lastPush: LiveActivityPushResultSchema.nullable(),
+});
+
+export const BarkStatusResponseMessageSchema = z.object({
+  type: z.literal("bark.status.response"),
+  payload: BarkStatusPayloadSchema,
+});
+
+export const BarkConfigureResponseMessageSchema = z.object({
+  type: z.literal("bark.configure.response"),
+  payload: BarkStatusPayloadSchema,
+});
+
+export const BarkPreferencesResponseMessageSchema = z.object({
+  type: z.literal("bark.preferences.response"),
+  payload: BarkStatusPayloadSchema,
+});
+
+export const BarkTestResponseMessageSchema = z.object({
+  type: z.literal("bark.test.response"),
+  payload: z.object({
+    requestId: z.string(),
+    at: z.number(),
+    ok: z.boolean(),
+    status: z.number().nullable(),
+    reason: z.string().nullable(),
+  }),
+});
+
+export const BarkClearResponseMessageSchema = z.object({
+  type: z.literal("bark.clear.response"),
+  payload: BarkStatusPayloadSchema,
+});
+
+const ScheduleNotificationsPayloadSchema = z.object({
+  requestId: z.string(),
+  version: z.literal(1),
+  enabled: z.boolean(),
+  revision: z.string(),
+  ready: z.boolean(),
+});
+
+export const ScheduleNotificationsReadResponseMessageSchema = z.object({
+  type: z.literal("schedule.notifications.read.response"),
+  payload: ScheduleNotificationsPayloadSchema,
+});
+
+export const ScheduleNotificationsWriteResponseMessageSchema = z.object({
+  type: z.literal("schedule.notifications.write.response"),
+  payload: ScheduleNotificationsPayloadSchema,
+});
+
 const AgentSlashCommandSchema = z.object({
   name: z.string(),
   description: z.string(),
@@ -8221,6 +8413,17 @@ export const SessionOutboundMessageSchema = z.discriminatedUnion("type", [
   UsageListReportsUpdateMessageSchema,
   UsageListReportsResponseMessageSchema,
   BoardLocateResponseMessageSchema,
+  LiveActivityRegisterResponseMessageSchema,
+  LiveActivityUnregisterResponseMessageSchema,
+  LiveActivityConfigureResponseMessageSchema,
+  LiveActivityStatusResponseMessageSchema,
+  BarkStatusResponseMessageSchema,
+  BarkConfigureResponseMessageSchema,
+  BarkPreferencesResponseMessageSchema,
+  BarkTestResponseMessageSchema,
+  BarkClearResponseMessageSchema,
+  ScheduleNotificationsReadResponseMessageSchema,
+  ScheduleNotificationsWriteResponseMessageSchema,
   ListCommandsResponseSchema,
   ListTerminalsResponseSchema,
   TerminalsChangedSchema,
