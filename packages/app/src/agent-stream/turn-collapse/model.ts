@@ -109,27 +109,42 @@ function staysVisibleWhenCollapsed(item: StreamItem): boolean {
   return isTurnTrigger(item) || item.kind === "compaction" || item.kind === "provider_switch";
 }
 
-function findLastReplyIndex(tail: StreamItem[], start: number, end: number): number {
-  for (let index = end - 1; index >= start; index -= 1) {
-    const item = tail[index]!;
-    if (!getAssistantReply(item)) continue;
-    const messageId = getStreamItemMessageId(item);
-    // A transformer can split one reply into several cards; keep the whole reply visible.
-    while (index > start) {
-      const previous = tail[index - 1]!;
-      if (!getAssistantReply(previous) || getStreamItemMessageId(previous) !== messageId) break;
-      index -= 1;
-    }
-    return index;
-  }
-  return -1;
+interface ReplyBatch {
+  first: number;
+  last: number;
 }
 
 /**
- * Folds each answered turn behind a summary row under its user message: everything the agent
- * did before its last message collapses into that row, and the last message stays in the chat.
- * A turn folds only once it is complete, its user message is loaded, and it sent messages or
- * called tools before its reply. Reasoning is revealed only when the turn opens.
+ * The first assistant reply in [start, end), with every card a transformer split it into. A reply
+ * is found through `getAssistantReply` so a plugin-rendered one is a reply too, and the batch is
+ * matched by message id so a reply rendered as several cards is never cut.
+ */
+function findReplyBatch(tail: StreamItem[], start: number, end: number): ReplyBatch | null {
+  let first = start;
+  while (first < end && !getAssistantReply(tail[first]!)) first += 1;
+  if (first === end) return null;
+  const messageId = getStreamItemMessageId(tail[first]!);
+  let last = first + 1;
+  while (last < end) {
+    const item = tail[last]!;
+    if (!getAssistantReply(item) || getStreamItemMessageId(item) !== messageId) break;
+    last += 1;
+  }
+  return { first, last };
+}
+
+/**
+ * Folds each answered turn at every reply. A reply always stays in the chat, and the work between
+ * two replies collapses under a summary row of its own, so a turn that worked, replied, worked,
+ * replied reads as prompt, summary, reply, summary, reply.
+ *
+ * The first stretch of work folds under the row the turn starts at: its prompt, or the call that
+ * carries the turn. Every later stretch folds under its own first folded row, which the fold hides,
+ * so no summary row shares its timeline position with a visible row and each summary keeps a real
+ * row's place. A stretch opens independently of the others.
+ *
+ * A turn folds only once it is complete and its prompt is loaded. A stretch with no calls and no
+ * reasoning does not fold, and a turn with no reply keeps every row as it is.
  */
 export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
   const { tail } = input;
@@ -141,50 +156,57 @@ export function collapseTurns(input: CollapseTurnsInput): TurnCollapse {
 
   let runStart = 0;
   const flushRun = (runEnd: number) => {
-    const host = tail[runStart - 1];
+    const prompt = tail[runStart - 1];
     const isClosed = runEnd < tail.length || !input.isLatestTurnOpen;
-    const replyIndex = findLastReplyIndex(tail, runStart, runEnd);
-    if (
-      !host ||
-      (host.kind !== "user_message" && host.kind !== "tool_call") ||
-      !isClosed ||
-      replyIndex <= runStart
-    ) {
+    if (!prompt || (prompt.kind !== "user_message" && prompt.kind !== "tool_call") || !isClosed) {
       output.push(...tail.slice(runStart, runEnd));
       return;
     }
-    const folded = tail.slice(runStart, replyIndex);
-    const tools = summarizeTurn(folded, input.getGroupedCalls);
-    if (!hasWork(tools) && !folded.some((item) => getAssistantReply(item))) {
-      output.push(...tail.slice(runStart, runEnd));
-      return;
+    let cursor = runStart;
+    for (;;) {
+      const batch = findReplyBatch(tail, cursor, runEnd);
+      if (!batch) {
+        // Rows nothing answers keep their place, as they did before the fold.
+        output.push(...tail.slice(cursor, runEnd));
+        return;
+      }
+      const folded = tail.slice(cursor, batch.first);
+      const tools = summarizeTurn(folded, input.getGroupedCalls);
+      if (hasWork(tools)) {
+        // A later stretch is hosted by the row it starts at, which is folded, so its summary is
+        // the only visible row at that timeline position.
+        const host = cursor === runStart ? prompt : tail[cursor]!;
+        const expanded = input.expandedHostIds.has(host.id);
+        const summary = summaryRow(
+          host,
+          expanded,
+          tools,
+          input.previousSummaryRowsByHostId.get(host.id),
+        );
+        summaryRowsByHostId.set(host.id, summary);
+        const revealed = expanded
+          ? folded.flatMap<StreamItem>((item) =>
+              item.kind === "tool_call" || item.kind === "thought"
+                ? [...(input.getGroupedCalls(item.id) ?? [item])]
+                : [item],
+            )
+          : folded;
+        for (const item of revealed) {
+          if (staysVisibleWhenCollapsed(item)) continue;
+          hostIdByFoldedMessageId.set(getStreamItemMessageId(item), host.id);
+          if (expanded) nestedItemIds.add(item.id);
+          else hostIdByHiddenRowId.set(item.id, host.id);
+        }
+        output.push(
+          summary,
+          ...(expanded ? revealed : folded.filter((item) => staysVisibleWhenCollapsed(item))),
+        );
+      } else {
+        output.push(...folded);
+      }
+      output.push(...tail.slice(batch.first, batch.last));
+      cursor = batch.last;
     }
-    const expanded = input.expandedHostIds.has(host.id);
-    const summary = summaryRow(
-      host,
-      expanded,
-      tools,
-      input.previousSummaryRowsByHostId.get(host.id),
-    );
-    summaryRowsByHostId.set(host.id, summary);
-    const revealed = expanded
-      ? folded.flatMap<StreamItem>((item) =>
-          item.kind === "tool_call" || item.kind === "thought"
-            ? [...(input.getGroupedCalls(item.id) ?? [item])]
-            : [item],
-        )
-      : folded;
-    for (const item of revealed) {
-      if (staysVisibleWhenCollapsed(item)) continue;
-      hostIdByFoldedMessageId.set(getStreamItemMessageId(item), host.id);
-      if (expanded) nestedItemIds.add(item.id);
-      else hostIdByHiddenRowId.set(item.id, host.id);
-    }
-    output.push(
-      summary,
-      ...(expanded ? revealed : folded.filter((item) => staysVisibleWhenCollapsed(item))),
-    );
-    output.push(...tail.slice(replyIndex, runEnd));
   };
 
   for (let index = 0; index < tail.length; index += 1) {

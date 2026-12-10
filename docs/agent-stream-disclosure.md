@@ -4,6 +4,22 @@ Expanding or collapsing something in the chat timeline (a turn's summary line, a
 a tool call's inline details, a todo card, a long user message's show more, a plan card) keeps the
 tapped trigger at the same screen y in the first painted frame. No animation.
 
+## The turn fold
+
+A finished turn folds every stretch of work between two replies into a summary line of its own. A
+reply stays in the chat, so the model's prose reads in order: a turn that worked, replied, worked,
+replied shows its prompt, a summary line, the first reply, a summary line, the second reply. A
+stretch of work is the tool calls and reasoning after a reply and before the next one.
+
+The first stretch folds under the turn's prompt, or under the call that carries the turn. Every
+later stretch folds under its own first folded row, so each summary line keeps a real row's timeline
+position and no summary line shares a position with a reply. Each line opens on its own. Work after
+the turn's last reply stays in the chat.
+
+A stretch with no tool call and no reasoning adds no line, and a turn with no reply keeps every row
+as it is. Opening a line reveals the rows that stretch folded. Counts on a line cover that stretch
+alone and add up to the turn's totals. The latest turn stays unfolded while it produces output.
+
 ## The contract
 
 A disclosure component knows nothing about the list. It wraps its state change:
