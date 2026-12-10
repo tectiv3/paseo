@@ -570,14 +570,29 @@ export async function expectOldestLoadedTurnPartial(
   return partialPrompt;
 }
 
-/** The reader stays with the turn they were reading once it folds behind its summary. */
+/** The reader stays with the turn they were reading once it folds behind its summary lines. */
 export async function expectFoldedTurnAtReadingPosition(page: Page, prompt: string): Promise<void> {
   const timeline = page.locator('[data-testid="agent-chat-scroll"]:visible').first();
   const promptRow = timeline.locator("[data-history-row-id]").filter({ hasText: prompt });
   await expect(promptRow).toBeVisible({ timeout: 15_000 });
-  // The folded turn's summary line is the row under its prompt.
-  const hostId = await promptRow.getAttribute("data-history-row-id");
-  const summaryRow = timeline.locator(`[data-history-row-id="turn-summary:${hostId}"]`);
+  // A finished turn folds each stretch of work under a summary line of its own. Only a turn that
+  // worked before its first reply still folds under its prompt; a turn that replied first keeps
+  // its first line under that reply. Either way the first line after the prompt belongs to this
+  // turn, and it is the row whose presence proves the turn folded.
+  const promptRowId = await promptRow.getAttribute("data-history-row-id");
+  const summaryRowId = await timeline.evaluate((element, id) => {
+    const rows = [...element.querySelectorAll("[data-history-row-id]")];
+    const promptIndex = rows.findIndex((row) => row.getAttribute("data-history-row-id") === id);
+    for (const row of rows.slice(promptIndex + 1)) {
+      if (row.querySelector("[data-testid=user-message]")) return null;
+      if (row.querySelector("[data-testid=turn-summary]")) {
+        return row.getAttribute("data-history-row-id");
+      }
+    }
+    return null;
+  }, promptRowId);
+  expect(summaryRowId, "the folding turn keeps a summary line of its own").not.toBeNull();
+  const summaryRow = timeline.locator(`[data-history-row-id="${summaryRowId}"]`);
   await expect(summaryRow.getByTestId("turn-summary")).toBeVisible();
   await expect
     .poll(
