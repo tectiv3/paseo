@@ -1,1 +1,9 @@
 path	wave	resolution	note
+package.json	W20b	merge	upstream scripts, engines, lockfile-lint, gpui:*, precompress, release:ship without publish; kept dev:server:watch, build:desktop:app, release:beta:*/promote/patch/minor/major; workspaces + build:workflows* restored from upstream
+package-lock.json	W20b	merge	regenerated in W20b chunk B by npm install --workspaces --include-workspace-root after the five manifests; not touched in chunk A
+nix/npm-deps.hash	W20b	merge	regenerated in W20b chunk B by ./scripts/update-nix.sh after the lockfile; not touched in chunk A
+scripts/postinstall-patches.mjs	W20b	take-upstream	v0.20.2 file against the 16 upstream patch files; §5.9 patch check runs in chunk B; not touched in chunk A
+packages/app/package.json	W20b	merge	upstream manifest with diff 8.0.3 restored (tool-call-parsers.ts imports diffArrays) and upstream test:android, katex, enableMath, check:web-size, generate:lucide-icon-names
+packages/protocol/package.json	W20b	merge	upstream manifest, repository and exact pins; kept the fork's inline generate:validators in build/typecheck/test, so the pre* hooks stay dropped
+packages/server/package.json	W20b	merge	upstream exact pins and repository; kept node scripts/build-native.mjs in build:lib (fork sandbox ps helper, absent at both tags)
+packages/website/package.json	W20b	take-upstream	restores @fontsource-variable/plus-jakarta-sans, which src/styles.css imports at line 3
