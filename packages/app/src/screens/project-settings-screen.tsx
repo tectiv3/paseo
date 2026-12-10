@@ -26,10 +26,10 @@ import { Switch } from "@/components/ui/switch";
 import { AdaptiveModalSheet, type SheetHeader } from "@/components/adaptive-modal-sheet";
 import { ProjectEditSheet } from "@/components/project-edit-sheet";
 import { EditingTextInput as TextInput } from "@/components/ui/text-input";
-import { SettingsTextAreaCard } from "@/components/settings-textarea";
+import { FormTextInput } from "@/components/ui/form-field";
 import { SettingsGroup } from "@/components/settings/headings/settings-group";
 import { SettingsSection } from "@/components/settings/headings/settings-section";
-import { SettingsBackLink, SettingsDetailHeader } from "@/components/settings";
+import { SettingsBackLink, SettingsCard, SettingsDetailHeader } from "@/components/settings";
 import { settingsStyles } from "@/styles/settings";
 import { useProjects } from "@/hooks/use-projects";
 import type { ProjectEditFormSnapshot } from "@/projects/edit-form";
@@ -715,13 +715,18 @@ function ProjectConfigForm({
               description={t("settings.project.worktree.uncommittedDescription")}
             />
           ) : null}
-          <SettingsTextAreaCard
-            testID="worktree-setup-input"
-            accessibilityLabel={t("settings.project.worktree.setupAccessibility")}
-            value={draft.setupText}
-            onChangeText={handleSetupChange}
-            placeholder="npm install"
-          />
+          <SettingsCard>
+            <FormTextInput
+              appearance="flush"
+              multiline
+              numberOfLines={4}
+              testID="worktree-setup-input"
+              accessibilityLabel={t("settings.project.worktree.setupAccessibility")}
+              initialValue={draft.setupText}
+              onChangeText={handleSetupChange}
+              placeholder="npm install"
+            />
+          </SettingsCard>
         </SettingsSection>
 
         <SettingsSection
@@ -730,13 +735,18 @@ function ProjectConfigForm({
           link={teardownDocsLink}
           flush
         >
-          <SettingsTextAreaCard
-            testID="worktree-teardown-input"
-            accessibilityLabel={t("settings.project.worktree.teardownAccessibility")}
-            value={draft.teardownText}
-            onChangeText={handleTeardownChange}
-            placeholder="docker compose down"
-          />
+          <SettingsCard>
+            <FormTextInput
+              appearance="flush"
+              multiline
+              numberOfLines={4}
+              testID="worktree-teardown-input"
+              accessibilityLabel={t("settings.project.worktree.teardownAccessibility")}
+              initialValue={draft.teardownText}
+              onChangeText={handleTeardownChange}
+              placeholder="docker compose down"
+            />
+          </SettingsCard>
         </SettingsSection>
       </SettingsGroup>
 
@@ -885,13 +895,18 @@ function MetadataPromptSection({ promptKey, value, onChange, flush }: MetadataPr
   );
   return (
     <SettingsSection title={title} testID={meta.sectionTestID} flush={flush}>
-      <SettingsTextAreaCard
-        testID={meta.inputTestID}
-        accessibilityLabel={title}
-        value={value}
-        onChangeText={handleChange}
-        placeholder={t(meta.placeholderKey)}
-      />
+      <SettingsCard>
+        <FormTextInput
+          appearance="flush"
+          multiline
+          numberOfLines={4}
+          testID={meta.inputTestID}
+          accessibilityLabel={title}
+          initialValue={value}
+          onChangeText={handleChange}
+          placeholder={t(meta.placeholderKey)}
+        />
+      </SettingsCard>
     </SettingsSection>
   );
 }
