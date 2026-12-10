@@ -465,6 +465,17 @@ column inside `contested.tsv` would be erased by the next `generate.sh`, which i
 not carry it; `generate.sh` truncates only the five files it writes and leaves `resolutions.tsv` and
 `wave.awk` alone.
 
+### 4.1.1 A clean path that stops being clean
+
+`apply.txt` lists `agent-stream/turn-collapse/model.ts` and `model.test.ts` as clean checkouts, and the
+fork's rule in that file was dropped before this sync (`f5f321bd3`, §4 of the 0.17.4 plan). The rule
+came back after the checkout, in `2fa30fba9` and `adde88573`: a finished turn now folds every stretch of
+work between two replies instead of everything before its last reply. Nothing in the manifest knows
+that, so a re-run over those two paths restores upstream's last-reply fold and hides assistant prose
+again. The contract is `docs/agent-stream-disclosure.md#the-turn-fold`; the fold's behaviour is pinned by
+`agent-stream/turn-collapse/model.test.ts`, and `git grep -n findReplyBatch -- packages/app/src`
+returning one hit proves the fork rule survived.
+
 ### 4.2 The 8 fork-modified deletions
 
 All eight are upstream deletions that the fork had edited. Taking the deletion reverts a fork feature;
