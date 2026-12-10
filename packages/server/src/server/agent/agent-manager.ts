@@ -2242,13 +2242,13 @@ export class AgentManager {
       );
     }
 
-    const event = this.providerSubagents.apply(parentAgentId, subagent.provider, {
+    const event = await this.providerSubagents.apply(parentAgentId, subagent.provider, {
       type: "upsert",
       id: subagent.id,
       status,
       ...(capabilities ? { capabilities } : {}),
     });
-    this.dispatch({ type: "provider_subagent", event });
+    if (event) this.dispatch({ type: "provider_subagent", event });
     return { ok: true, status, ...(capabilities ? { capabilities } : {}) };
   }
 
@@ -8253,16 +8253,14 @@ export class AgentManager {
         const entry = (await this.listProviderSubagentControls(parentAgentId)).find(
           (row) => row.id === controlId,
         );
-        const current = this.providerSubagents.get(parentAgentId, subagent.id);
+        const current = await this.providerSubagents.get(parentAgentId, subagent.id);
         if (!entry || current?.status !== "running" || current.controlId !== controlId) return;
-        this.dispatch({
-          type: "provider_subagent",
-          event: this.providerSubagents.apply(parentAgentId, subagent.provider, {
-            type: "upsert",
-            id: subagent.id,
-            capabilities: entry.capabilities,
-          }),
+        const event = await this.providerSubagents.apply(parentAgentId, subagent.provider, {
+          type: "upsert",
+          id: subagent.id,
+          capabilities: entry.capabilities,
         });
+        if (event) this.dispatch({ type: "provider_subagent", event });
       } catch (error) {
         this.logger.debug(
           { err: error, agentId: parentAgentId, subagentId: subagent.id },
