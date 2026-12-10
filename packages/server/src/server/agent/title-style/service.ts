@@ -220,7 +220,7 @@ export class TitleStyleService {
 
   private async readFirstPrompt(agent: PluginHookAgent, fallback: string): Promise<string> {
     for (let attempt = 0; attempt < this.promptPoll.attempts; attempt += 1) {
-      const text = this.firstTimelinePrompt(agent.id);
+      const text = await this.firstTimelinePrompt(agent.id);
       if (text) return text;
       if (attempt === this.promptPoll.attempts - 1) break;
       await sleep(this.promptPoll.intervalMs, this.abort.signal);
@@ -228,9 +228,9 @@ export class TitleStyleService {
     return agent.title?.trim() || fallback.trim();
   }
 
-  private firstTimelinePrompt(agentId: string): string | null {
+  private async firstTimelinePrompt(agentId: string): Promise<string | null> {
     try {
-      for (const item of this.agentManager.getTimeline(agentId)) {
+      for (const item of await this.agentManager.getTimeline(agentId)) {
         if (item.type !== "user_message") continue;
         const text = item.text.trim();
         if (text) return text;
