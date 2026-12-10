@@ -216,3 +216,38 @@ packages/server/src/services/github-service.test.ts	W20g	merge	uses the fork's G
 packages/server/src/terminal/worker-terminal-manager.test.ts	W20g	merge	fork keeps its worker identity requirement and sandbox-adoption cases; upstream's identity-less, ConPTY and override cases not ported
 packages/server/src/utils/checkout-git.test.ts	W20g	merge	fork adds the getRootCommit cases (149 lines): clone, unrelated history, shallow, non-git and RootGit failure
 packages/server/src/utils/worktree.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+.github/workflows/ci.yml	W20i	merge	upstream's action pins, nix-hash verify and new test scripts; fork keeps its F-Droid, sandbox and macOS helper steps
+.oxlintrc.json	W20i	merge	upstream rules and burn-down entries; fork's host-picker and highlighted-code-block entries kept
+CLAUDE.md	W20i	merge	union doc table; dropped the dangling service-proxy row and added drag-reorder, running-indicators and timeline-sync
+SECURITY.md	W20i	merge	upstream pairing bullet; fork keeps the Seatbelt sandbox pointer
+docs/agent-lifecycle.md	W20i	merge	upstream's durable queue, finish-following and queue-track sections; fork keeps Host settings -> Agents and the subagents-track row detail
+docs/android.md	W20i	take-upstream	take-upstream; fork's scroll-view and F-Droid paragraphs are superseded by upstream's newer text
+docs/architecture.md	W20i	merge	upstream's paseo.db, relay-protected-mode and desktop-lifecycle text restored; fork keeps its two protocol-rule rewrites
+docs/data-model.md	W20i	merge	take-upstream plus the fork's projectKey root-commit sentence and appearance/ sidecar paragraph
+docs/design.md	W20i	merge	fork's contentMaxWidth, surfaceScrim and ListSettingsRows facts verified in code; restored the safe-area top-inset clause
+docs/development.md	W20i	merge	fork's packaged-desktop, nix-develop and worktree-seeding sections kept; upstream's GPUI section, localhost service table and audit text landed
+docs/floating-panels.md	W20i	take-upstream	take-upstream; the fork's trims had dropped the picker-tooltip and portal-patch sections the tree still implements
+docs/glossary.md	W20i	merge	upstream's Device and Agent profile entries restored; fork's root-commit projectKey kept
+docs/keyboard-shortcuts.md	W20i	merge	upstream's registry and scope text; fork's Cmd+K terminal exception, maximize row and frame notes verified in bindings.ts and native.ts
+docs/markdown-renderer.md	W20i	take-upstream	take-upstream; the fork's patch-era text no longer matches the vendored library and enabled math
+docs/plugins.md	W20i	take-upstream	take-upstream; the fork's trims had removed worktree-manager, launch-wrap, notification and terminal-hook sections the SDK still ships
+docs/providers.md	W20i	merge	take-upstream plus the fork's sandbox-declaration section
+docs/timeline-sync.md	W20i	take-upstream	take-upstream; the fork's refuse-a-spanning-fork rule contradicts activity-curator's copy-as-running
+packages/cli/src/commands/agent/send.ts	W20i	take-upstream	take-upstream; restores buildNoWaitResult, the queue choice and AgentActiveTurnBehavior that send.test.ts imports
+packages/cli/src/commands/daemon/index.ts	W20i	merge	upstream's --remove on set-password; fork's daemonSandboxCommand kept
+packages/cli/src/commands/daemon/status.ts	W20i	merge	upstream's defaultConnectTimeout, tailscale/extraListeners and getMainListenAddress; fork's sandbox fields re-applied
+packages/desktop/src/daemon/daemon-manager.ts	W20i	merge	upstream's attachment manager and handler context; fork's APP_UPDATES_DISABLED guards re-applied
+packages/desktop/src/main.ts	W20i	merge	upstream's browser-profile, agent-deeplink and window plumbing, which clears the 23 typecheck errors; fork's two updater guards re-applied
+public-docs/cli.md	W20i	take-upstream	take-upstream; fork's hub and --behavior prose predates the CLI's synced hub commands
+public-docs/cli.zh-CN.md	W20i	take-upstream	take-upstream; keeps anchor parity with the English page
+public-docs/plugins/hooks.md	W20i	take-upstream	take-upstream; launch wraps and terminal/command hooks exist in packages/plugin
+public-docs/plugins/hooks.zh-CN.md	W20i	take-upstream	take-upstream; keeps anchor parity with the English page
+public-docs/plugins/migration.md	W20i	take-upstream	take-upstream; the registration table matches the index.client.tsx contributions
+public-docs/plugins/migration.zh-CN.md	W20i	take-upstream	take-upstream; keeps anchor parity with the English page
+public-docs/plugins/providers.md	W20i	take-upstream	take-upstream; the fork's one certification sentence is a subset of upstream's
+public-docs/plugins/providers.zh-CN.md	W20i	take-upstream	take-upstream; keeps anchor parity with the English page
+public-docs/plugins/reference.md	W20i	take-upstream	take-upstream; the 23 extra sections (worktree managers, tunnel providers, notifications, HtmlFrame, actions, layout) all have code at HEAD
+public-docs/plugins/reference.zh-CN.md	W20i	take-upstream	take-upstream; keeps anchor parity with the English page
+public-docs/sdk/reference.md	W20i	take-upstream	take-upstream; wholeTurns and the rewind-epoch text match the protocol schemas
+public-docs/sdk/reference.zh-CN.md	W20i	take-upstream	take-upstream; keeps anchor parity with the English page
+skills/paseo/SKILL.md	W20i	take-upstream	upstream's doc wins entire; the fork's inline send_agent_prompt bullet and stale rename_workspace args are superseded
