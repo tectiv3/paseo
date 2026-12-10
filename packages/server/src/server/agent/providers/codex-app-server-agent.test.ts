@@ -12,6 +12,7 @@ import type {
   AgentClient,
   AgentLaunchContext,
   AgentPermissionRequest,
+  AgentPromptInput,
   AgentSession,
   AgentSessionConfig,
   AgentSlashCommand,
@@ -100,6 +101,7 @@ import {
 import { createTestLogger } from "../../../test-utils/test-logger.js";
 import { asInternals as castInternals, createStub } from "../../test-utils/class-mocks.js";
 import { AgentManager } from "../agent-manager.js";
+import { CodexInstructionSnapshot } from "./codex/instruction-snapshot.js";
 import { buildProviderRegistry } from "../provider-registry.js";
 import { isolatePaseoHome } from "../../../test-utils/isolated-paseo-home.js";
 
@@ -139,6 +141,11 @@ type CodexTestSession = AgentSession & {
   client: CodexClientLike | null;
 };
 
+function timelineLabel(event: AgentStreamEvent): string {
+  if (event.type !== "timeline") return event.type;
+  return "status" in event.item ? `${event.item.type}:${event.item.status}` : event.item.type;
+}
+
 type TurnTerminalEvent = Extract<
   AgentStreamEvent,
   { type: "turn_completed" | "turn_failed" | "turn_canceled" }
@@ -173,7 +180,7 @@ function createSession(
     false,
     options.goalsEnabled === true,
     options.autoReviewEnabled === true,
-  ) as CodexTestSession;
+  ) as unknown as CodexTestSession;
   session.connectionState = "connected";
   session.currentThreadId = "test-thread";
   session.activeForegroundTurnId = "test-turn";
@@ -673,7 +680,6 @@ function createReopenableCodexAgent(threads: Record<string, unknown[]>) {
 
   async function open(): Promise<void> {
     await manager.resumeAgentFromPersistence(handle, config, agentId);
-    await manager.hydrateTimelineFromProvider(agentId);
   }
 
   return {
@@ -688,7 +694,7 @@ function createReopenableCodexAgent(threads: Record<string, unknown[]>) {
     // Cold-loads the agent, closes its runtime, and reopens it while Paseo keeps its timeline.
     async loadCloseAndReopen(): Promise<AgentTimelineItem[]> {
       await open();
-      const projected = manager.getTimeline(agentId);
+      const projected = await manager.getTimeline(agentId);
       await manager.closeAgent(agentId);
       await open();
       return projected;
@@ -700,7 +706,9 @@ function createReopenableCodexAgent(threads: Record<string, unknown[]>) {
   };
 }
 
-function asInternals(session: CodexTestSession): CodexSessionTestAccess {
+function asInternals(
+  session: CodexTestSession | CodexAppServerAgentSession,
+): CodexSessionTestAccess {
   return castInternals<CodexSessionTestAccess>(session);
 }
 
@@ -1035,6 +1043,7 @@ process.stdin.on("data", (chunk) => {
   });
   const session = await client.createSession(createConfig({ cwd: projectCwd }));
   try {
+    if (!session.listCommands) throw new Error("Codex session does not list commands");
     return await session.listCommands();
   } finally {
     await session.close();
@@ -1129,7 +1138,7 @@ describe("Codex app-server provider", () => {
 
   test("switching from auto-review back to Default returns approvals to the user", async () => {
     const session = createSession({ modeId: "auto-review" }, { autoReviewEnabled: true });
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "thread/loaded/list") {
         return { data: ["test-thread"] };
       }
@@ -1236,7 +1245,7 @@ describe("Codex app-server provider", () => {
 
   test("turn/start forwards approvalsReviewer while in auto-review mode", async () => {
     const session = createSession({ modeId: "auto-review" }, { autoReviewEnabled: true });
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "thread/loaded/list") {
         return { data: ["test-thread"] };
       }
@@ -1261,7 +1270,7 @@ describe("Codex app-server provider", () => {
 
   test("omitted mode preserves Codex resolved approval and sandbox config", async () => {
     const session = createSession({ modeId: undefined });
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "thread/loaded/list") return { data: ["test-thread"] };
       if (method === "turn/start") return {};
       throw new Error(`Unexpected request: ${method}`);
@@ -1271,7 +1280,9 @@ describe("Codex app-server provider", () => {
 
     await session.startTurn("inherit config");
 
-    const turnStart = request.mock.calls.find(([method]) => method === "turn/start")?.[1];
+    const turnStart = request.mock.calls.find(([method]) => method === "turn/start")?.[1] as
+      | { sandboxPolicy?: unknown; config?: Record<string, unknown> }
+      | undefined;
     expect(turnStart).not.toHaveProperty("approvalPolicy");
     expect(turnStart).not.toHaveProperty("sandboxPolicy");
     expect(turnStart).not.toHaveProperty("approvalsReviewer");
@@ -1290,7 +1301,7 @@ describe("Codex app-server provider", () => {
         },
       },
     });
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "thread/loaded/list") return { data: ["test-thread"] };
       if (method === "turn/start") return {};
       throw new Error(`Unexpected request: ${method}`);
@@ -1300,7 +1311,9 @@ describe("Codex app-server provider", () => {
 
     await session.startTurn("use writable roots");
 
-    const turnStart = request.mock.calls.find(([method]) => method === "turn/start")?.[1];
+    const turnStart = request.mock.calls.find(([method]) => method === "turn/start")?.[1] as
+      | { sandboxPolicy?: unknown; config?: Record<string, unknown> }
+      | undefined;
     expect(turnStart).toMatchObject({
       sandboxPolicy: {
         type: "workspaceWrite",
@@ -1719,7 +1732,7 @@ describe("Codex app-server provider", () => {
   test("reports a resumed thread before its next turn", async () => {
     const appServer = createFakeCodexAppServer();
     const session = await createProviderWithFakeAppServer(appServer).resumeSession(
-      { provider: "codex", sessionId: "saved-thread" },
+      { sessionId: "saved-thread" },
       createConfig(),
     );
     try {
@@ -1825,7 +1838,7 @@ describe("Codex app-server provider", () => {
         preapproved: [{ kind: "mcp", server: "hub", tool: "finish_execution" }],
       },
     });
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "thread/loaded/list") return { data: ["test-thread"] };
       if (method === "turn/start") return {};
       throw new Error(`Unexpected request: ${method}`);
@@ -1835,10 +1848,10 @@ describe("Codex app-server provider", () => {
 
     await session.startTurn("finish");
 
-    const turnStart = request.mock.calls.find(([method]) => method === "turn/start")?.[1] as {
-      sandboxPolicy?: unknown;
-      config?: Record<string, unknown>;
-    };
+    const turnStart = request.mock.calls.find(([method]) => method === "turn/start")?.[1] as
+      | { sandboxPolicy?: unknown; config?: Record<string, unknown> }
+      | undefined;
+    if (!turnStart) throw new Error("Expected a turn/start request");
     expect(turnStart).toMatchObject({
       sandboxPolicy: { type: "readOnly" },
       config: {
@@ -1924,11 +1937,12 @@ describe("Codex app-server provider", () => {
     child.stdin = new PassThrough() as ChildProcessWithoutNullStreams["stdin"];
     child.stdout = new PassThrough() as ChildProcessWithoutNullStreams["stdout"];
     child.stderr = new PassThrough() as ChildProcessWithoutNullStreams["stderr"];
-    child.exitCode = null;
-    child.signalCode = null;
+    const mutableChild = child as unknown as { exitCode: number | null; signalCode: string | null };
+    mutableChild.exitCode = null;
+    mutableChild.signalCode = null;
     child.kill = vi.fn((signal) => {
       if (signal === "SIGKILL") {
-        child.signalCode = "SIGKILL";
+        mutableChild.signalCode = "SIGKILL";
         child.emit("exit", null, "SIGKILL");
       }
       return true;
@@ -2753,7 +2767,7 @@ describe("Codex app-server provider", () => {
         "thread/read",
       ]);
       expect(historyMethods(1)).toEqual(["thread/loaded/list", "thread/resume"]);
-      expect(codex.manager.getTimeline(codex.agentId)).toEqual(projected);
+      expect(await codex.manager.getTimeline(codex.agentId)).toEqual(projected);
     } finally {
       await codex.close();
     }
@@ -2779,7 +2793,7 @@ describe("Codex app-server provider", () => {
       expect(codex.latestAppServer().recordedRollbacks).toEqual([
         { threadId: "forked-thread", numTurns: 1 },
       ]);
-      expect(codex.manager.getTimeline(codex.agentId)).toEqual([
+      expect(await codex.manager.getTimeline(codex.agentId)).toEqual([
         expect.objectContaining({ type: "user_message", messageId: "user-1", text: "First" }),
         expect.objectContaining({ type: "assistant_message", text: "First answer." }),
       ]);
@@ -2832,19 +2846,19 @@ describe("Codex app-server provider", () => {
       appServer.completeTurn({ threadId: "saved-thread" });
       await run;
 
-      const toolCalls = codex.manager
-        .getTimeline(codex.agentId)
-        .filter((item) => item.type === "tool_call");
+      const toolCalls = (await codex.manager.getTimeline(codex.agentId)).filter(
+        (item) => item.type === "tool_call",
+      );
       expect(new Set(toolCalls.map((item) => item.callId))).toEqual(new Set(["spawn-child"]));
       expect(toolCalls.at(-1)).toMatchObject({ callId: "spawn-child", status: "completed" });
-      expect(codex.manager.getProviderSubagent(codex.agentId, "child-thread")).toMatchObject({
+      expect(await codex.manager.getProviderSubagent(codex.agentId, "child-thread")).toMatchObject({
         toolCallId: "spawn-child",
         status: "completed",
       });
       expect(
-        codex.manager
-          .fetchProviderSubagentTimeline(codex.agentId, "child-thread")
-          .rows.map((row) => row.item),
+        (await codex.manager.fetchProviderSubagentTimeline(codex.agentId, "child-thread")).rows.map(
+          (row) => row.item,
+        ),
       ).toEqual([
         expect.objectContaining({ type: "assistant_message", text: "Child started." }),
         expect.objectContaining({ type: "assistant_message", text: "Child replied." }),
@@ -3340,7 +3354,11 @@ describe("Codex app-server provider", () => {
       threadId: "thread-1",
       turn: { id: "turn-1" },
     });
-    const userMessage = waitForNextTimelineItem(session, "user_message");
+    const userMessage = waitForNextEvent<"timeline">(
+      session,
+      "timeline",
+      (event) => event.item.type === "user_message",
+    );
     emitCodexUserMessage(appServer, { id: "codex-message", text: "remember this" });
 
     await expect(userMessage).resolves.toMatchObject({
@@ -3728,7 +3746,7 @@ describe("Codex app-server provider", () => {
 
   test("passes a normalized output schema to turn/start", async () => {
     const session = createSession();
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "thread/loaded/list") {
         return { data: ["test-thread"] };
       }
@@ -3767,7 +3785,7 @@ describe("Codex app-server provider", () => {
 
   test("resolves Codex skill slash commands into app-server skill input", async () => {
     const session = createSession();
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "skills/list") {
         return {
           data: [
@@ -4066,12 +4084,13 @@ describe("Codex app-server provider", () => {
       running: false,
     });
 
-    expect(item.detail.type).toBe("edit");
-    if (item.detail.type === "edit") {
-      expect(item.detail.filePath).toBe("src/array-alias.ts");
-      expect(item.detail.unifiedDiff).toContain("-old");
-      expect(item.detail.unifiedDiff).toContain("+new");
-      expect(item.detail.newString).toBeUndefined();
+    const detail = item?.detail;
+    expect(detail?.type).toBe("edit");
+    if (detail?.type === "edit") {
+      expect(detail.filePath).toBe("src/array-alias.ts");
+      expect(detail.unifiedDiff).toContain("-old");
+      expect(detail.unifiedDiff).toContain("+new");
+      expect(detail.newString).toBeUndefined();
     }
   });
 
@@ -4187,12 +4206,13 @@ describe("Codex app-server provider", () => {
       running: false,
     });
 
-    expect(item.detail.type).toBe("edit");
-    if (item.detail.type === "edit") {
-      expect(item.detail.filePath).toBe("src/object-single.ts");
-      expect(item.detail.unifiedDiff).toContain("-before");
-      expect(item.detail.unifiedDiff).toContain("+after");
-      expect(item.detail.newString).toBeUndefined();
+    const detail = item?.detail;
+    expect(detail?.type).toBe("edit");
+    if (detail?.type === "edit") {
+      expect(detail.filePath).toBe("src/object-single.ts");
+      expect(detail.unifiedDiff).toContain("-before");
+      expect(detail.unifiedDiff).toContain("+after");
+      expect(detail.newString).toBeUndefined();
     }
   });
 
@@ -4210,12 +4230,13 @@ describe("Codex app-server provider", () => {
       running: false,
     });
 
-    expect(item.detail.type).toBe("edit");
-    if (item.detail.type === "edit") {
-      expect(item.detail.filePath).toBe("src/alias-path.ts");
-      expect(item.detail.unifiedDiff).toContain("-before");
-      expect(item.detail.unifiedDiff).toContain("+after");
-      expect(item.detail.newString).toBeUndefined();
+    const detail = item?.detail;
+    expect(detail?.type).toBe("edit");
+    if (detail?.type === "edit") {
+      expect(detail.filePath).toBe("src/alias-path.ts");
+      expect(detail.unifiedDiff).toContain("-before");
+      expect(detail.unifiedDiff).toContain("+after");
+      expect(detail.newString).toBeUndefined();
     }
   });
 
@@ -5144,9 +5165,9 @@ describe("Codex app-server provider", () => {
       }),
     );
 
-    const beforeParentCompletes = events
-      .filter((event) => event.type === "timeline" && event.item.type === "tool_call")
-      .map((event) => event.item);
+    const beforeParentCompletes = events.flatMap((event) =>
+      event.type === "timeline" && event.item.type === "tool_call" ? [event.item] : [],
+    );
     expect(new Set(beforeParentCompletes.map((item) => item.callId))).toEqual(
       new Set(["spawn-child-root"]),
     );
@@ -5578,7 +5599,7 @@ describe("Codex app-server provider", () => {
 
       threadStart.resolve({ thread: { id: "thread-1" } });
       await expect(interruptPromise).resolves.toBeUndefined();
-      await expect(resultPromise).rejects.toThrow("interrupted before reaching Codex");
+      await expect(resultPromise).resolves.toMatchObject({ canceled: true, timeline: [] });
       expect(appServer.requests()).not.toContainEqual(
         expect.objectContaining({ method: "turn/start" }),
       );
@@ -5834,7 +5855,9 @@ describe("Codex app-server provider", () => {
       },
     });
 
-    expect(events.at(-1)?.item).toMatchObject({
+    expect(
+      events.flatMap((event) => (event.type === "timeline" ? [event.item] : [])).at(-1),
+    ).toMatchObject({
       type: "tool_call",
       callId: "call-sub-agent-transient-child-error",
       name: "Sub-agent",
@@ -5934,7 +5957,9 @@ describe("Codex app-server provider", () => {
       })),
     };
 
-    await Array.fromAsync(session.streamHistory());
+    for await (const _event of session.streamHistory()) {
+      // Drain the provider history stream.
+    }
 
     expect(asInternals(session).codexUserMessageTurns().resolve("message-history")).toEqual({
       index: 0,
@@ -6045,9 +6070,9 @@ describe("Codex app-server provider", () => {
       },
     ]);
     expect(
-      history
-        .filter((event) => event.type === "timeline" && event.item.type === "tool_call")
-        .map((event) => event.item),
+      history.flatMap((event) =>
+        event.type === "timeline" && event.item.type === "tool_call" ? [event.item] : [],
+      ),
     ).toMatchObject([
       {
         callId: "legacy-spawn-history",
@@ -6576,11 +6601,11 @@ describe("Codex app-server provider", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       await terminalEvent;
 
-      expect(
-        events.map((event) =>
-          event.type === "timeline" ? `${event.item.type}:${event.item.status}` : event.type,
-        ),
-      ).toEqual(["compaction:loading", "compaction:completed", "turn_completed"]);
+      expect(events.map((event) => timelineLabel(event))).toEqual([
+        "compaction:loading",
+        "compaction:completed",
+        "turn_completed",
+      ]);
       appServer.assertNoErrors();
     } finally {
       await session.close();
@@ -6605,11 +6630,11 @@ describe("Codex app-server provider", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       await terminalEvent;
 
-      expect(
-        events.map((event) =>
-          event.type === "timeline" ? `${event.item.type}:${event.item.status}` : event.type,
-        ),
-      ).toEqual(["compaction:loading", "compaction:completed", "turn_completed"]);
+      expect(events.map((event) => timelineLabel(event))).toEqual([
+        "compaction:loading",
+        "compaction:completed",
+        "turn_completed",
+      ]);
       appServer.assertNoErrors();
     } finally {
       await session.close();
@@ -6628,11 +6653,11 @@ describe("Codex app-server provider", () => {
       await new Promise<void>((resolve) => setImmediate(resolve));
       await terminalEvent;
 
-      expect(
-        events.map((event) =>
-          event.type === "timeline" ? `${event.item.type}:${event.item.status}` : event.type,
-        ),
-      ).toEqual(["compaction:loading", "compaction:completed", "turn_completed"]);
+      expect(events.map((event) => timelineLabel(event))).toEqual([
+        "compaction:loading",
+        "compaction:completed",
+        "turn_completed",
+      ]);
       appServer.assertNoErrors();
     } finally {
       await session.close();
@@ -6642,29 +6667,32 @@ describe("Codex app-server provider", () => {
   test.each([
     { status: "failed", terminalType: "turn_failed" },
     { status: "interrupted", terminalType: "turn_canceled" },
-  ])("completes a pending compaction before a $status turn", async ({ status, terminalType }) => {
-    const { appServer, session, events, terminalEvent } = await startCompactionTurnTest();
+  ] as const)(
+    "completes a pending compaction before a $status turn",
+    async ({ status, terminalType }) => {
+      const { appServer, session, events, terminalEvent } = await startCompactionTurnTest();
 
-    try {
-      appServer.startsCompaction({ threadId: "thread-1", itemId: `compact-${status}` });
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      appServer.completeTurn({
-        status,
-        error: status === "failed" ? { message: "Compaction failed" } : null,
-      });
-      await new Promise<void>((resolve) => setImmediate(resolve));
-      await terminalEvent;
+      try {
+        appServer.startsCompaction({ threadId: "thread-1", itemId: `compact-${status}` });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        appServer.completeTurn({
+          status,
+          error: status === "failed" ? { message: "Compaction failed" } : null,
+        });
+        await new Promise<void>((resolve) => setImmediate(resolve));
+        await terminalEvent;
 
-      expect(
-        events.map((event) =>
-          event.type === "timeline" ? `${event.item.type}:${event.item.status}` : event.type,
-        ),
-      ).toEqual(["compaction:loading", "compaction:completed", terminalType]);
-      appServer.assertNoErrors();
-    } finally {
-      await session.close();
-    }
-  });
+        expect(events.map((event) => timelineLabel(event))).toEqual([
+          "compaction:loading",
+          "compaction:completed",
+          terminalType,
+        ]);
+        appServer.assertNoErrors();
+      } finally {
+        await session.close();
+      }
+    },
+  );
 
   test("emits and dedupes Codex thread/compacted notifications", async () => {
     const session = createSession();
@@ -6763,7 +6791,11 @@ describe("Codex app-server provider", () => {
       { method: "thread/loaded/list", params: {} },
       {
         method: "thread/resume",
-        params: { threadId: "archived-thread-id", excludeTurns: true },
+        params: {
+          threadId: "archived-thread-id",
+          cwd: "/tmp/codex-question-test",
+          excludeTurns: true,
+        },
       },
     ]);
   });
@@ -7128,7 +7160,7 @@ describe("Codex app-server provider", () => {
 
     session.activeForegroundTurnId = null;
     session.client = createStub<CodexClientLike>({
-      request: async (method) => {
+      request: async (method: string) => {
         if (method === "thread/loaded/list") return { data: ["test-thread"] };
         if (method === "turn/start") return {};
         throw new Error(`Unexpected request: ${method}`);
@@ -7173,7 +7205,7 @@ describe("Codex app-server provider", () => {
     });
     session.activeForegroundTurnId = null;
     session.client = createStub<CodexClientLike>({
-      request: async (method) => {
+      request: async (method: string) => {
         if (method === "thread/loaded/list") {
           markPromptSetupStarted?.();
           await new Promise<void>((resolve) => {
@@ -7225,7 +7257,7 @@ describe("Codex app-server provider", () => {
     });
     session.activeForegroundTurnId = null;
     session.client = createStub<CodexClientLike>({
-      request: async (method) => {
+      request: async (method: string) => {
         if (method === "thread/loaded/list") return { data: ["test-thread"] };
         if (method === "turn/start") {
           markPromptRequested?.();
@@ -7272,7 +7304,7 @@ describe("Codex app-server provider", () => {
 
     session.activeForegroundTurnId = null;
     session.client = createStub<CodexClientLike>({
-      request: async (method) => {
+      request: async (method: string) => {
         if (method === "thread/loaded/list") return { data: ["test-thread"] };
         if (method === "turn/start") throw new Error("Prompt rejected");
         throw new Error(`Unexpected request: ${method}`);
@@ -7992,7 +8024,7 @@ describe("Codex app-server provider", () => {
       },
     ];
     asInternals(session).refreshResolvedCollaborationMode();
-    const request = vi.fn(async (method: string) => {
+    const request = vi.fn(async (method: string, _params?: unknown) => {
       if (method === "thread/loaded/list") {
         return { data: ["test-thread"] };
       }
@@ -8061,7 +8093,7 @@ describe("Codex importable sessions", () => {
         return createCodexAppServerChildProcess();
       }),
       _createCodexClient: () => ({
-        request: async (method) => {
+        request: async (method: string) => {
           if (method === "initialize") {
             activeInitializations++;
             maxActiveInitializations = Math.max(maxActiveInitializations, activeInitializations);
@@ -8656,11 +8688,12 @@ describe("legacy multi-file diff budget", () => {
           { path: "/repo/beta.txt", kind: "modify", unified_diff: "@@ -1 +1 @@\n-small\n+large\n" },
         ],
       });
-      expect(item?.detail.type).toBe("edit");
-      if (item?.detail.type !== "edit") throw new Error("Expected edit detail");
-      expect(item.detail.unifiedDiff).toContain("diff --git a/beta.txt b/beta.txt");
-      expect(item.detail.unifiedDiff).toContain("+large");
-      expect(item.detail.unifiedDiff!.length).toBeLessThanOrEqual(12000);
+      const detail = item?.detail;
+      expect(detail?.type).toBe("edit");
+      if (detail?.type !== "edit") throw new Error("Expected edit detail");
+      expect(detail.unifiedDiff).toContain("diff --git a/beta.txt b/beta.txt");
+      expect(detail.unifiedDiff).toContain("+large");
+      expect(detail.unifiedDiff?.length).toBeLessThanOrEqual(12000);
     },
   );
 });
@@ -8701,9 +8734,10 @@ describe("legacy move-only entries", () => {
           "/repo/second.txt": { type: "update", unified_diff: "@@ -1 +1 @@\n-small\n+large\n" },
         },
       });
-      if (item?.detail.type !== "edit") throw new Error("Expected edit");
-      expect(item.detail.unifiedDiff).toContain("rename from old.txt\nrename to new.txt");
-      expect(item.detail.unifiedDiff).toContain("diff --git a/second.txt b/second.txt");
+      const detail = item?.detail;
+      if (detail?.type !== "edit") throw new Error("Expected edit");
+      expect(detail.unifiedDiff).toContain("rename from old.txt\nrename to new.txt");
+      expect(detail.unifiedDiff).toContain("diff --git a/second.txt b/second.txt");
     },
   );
 });
