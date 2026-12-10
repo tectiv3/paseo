@@ -200,6 +200,9 @@ interface NewWorkspaceScreenProps {
 const NO_TERMINAL_ATTACHMENTS: UserComposerAttachment[] = [];
 function noopChangeAttachments() {}
 function noopClearDraft() {}
+// A terminal launch keeps its prompt in screen state, not `draft-store`, so there is no draft
+// revision to report. Submits use `preserve-and-lock` with a no-op clear, so it is never read.
+const getTerminalDraftRevision = () => 0;
 
 // Stable reference so the keyboard-action handler doesn't re-register each render.
 const PROJECT_PICK_ACTIONS: readonly KeyboardActionId[] = ["workspace.project.pick"];
@@ -1666,6 +1669,7 @@ export function NewWorkspaceScreen({
       attachments={NO_TERMINAL_ATTACHMENTS}
       onChangeAttachments={noopChangeAttachments}
       cwd={workingDirectory ?? ""}
+      getDraftRevision={getTerminalDraftRevision}
       clearDraft={noopClearDraft}
       autoFocus={terminalTakesPrompt}
       autoFocusKey={launchFocusKey}
@@ -1696,6 +1700,7 @@ export function NewWorkspaceScreen({
       onForgeChangeRequestDetected={handleForgeChangeRequestDetected}
       onForgeChangeRequestAutoAttach={handleForgeChangeRequestAutoAttach}
       cwd={workingDirectory ?? ""}
+      getDraftRevision={chatDraft.getRevision}
       clearDraft={handleClearDraft}
       autoFocus
       autoFocusKey={launchFocusKey}

@@ -233,9 +233,6 @@ const NO_PLUGIN_CLIENT_SLASH_COMMANDS: PluginClientSlashCommand[] = [];
 
 const noopCallback = () => {};
 
-/** No caller tracks draft revisions yet, so every submit is treated as the latest edit. */
-const resolveMissingDraftRevision = () => 0;
-
 function resolveIsComposerLocked(
   submitBehavior: "clear" | "preserve-and-lock",
   isSubmitLoading: boolean,
@@ -862,11 +859,7 @@ interface ComposerProps {
   onForgeChangeRequestDetected?: () => void;
   onForgeChangeRequestAutoAttach?: (item: ForgeSearchItem) => void;
   cwd: string;
-  /**
-   * Optional until the draft layer exposes revisions: without one, a submit clears the draft
-   * unconditionally, which is the behaviour before the sync.
-   */
-  getDraftRevision?: () => number;
+  getDraftRevision: () => number;
   clearDraft: (lifecycle: "sent" | "abandoned") => void;
   /** When true, auto-focuses the text input on web. */
   autoFocus?: boolean;
@@ -1198,7 +1191,7 @@ function ComposerContentImpl({
   onForgeChangeRequestDetected,
   onForgeChangeRequestAutoAttach,
   cwd,
-  getDraftRevision = resolveMissingDraftRevision,
+  getDraftRevision,
   clearDraft,
   autoFocus = false,
   autoFocusKey,
