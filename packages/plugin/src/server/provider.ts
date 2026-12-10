@@ -1,4 +1,8 @@
-import type { JsonValue } from "@getpaseo/protocol/agent-types";
+import {
+  AGENT_MODE_PERMISSION_TIERS,
+  type AgentModePermissionTier,
+  type JsonValue,
+} from "@getpaseo/protocol/agent-types";
 import { z } from "zod";
 import { safeParseSkippingUnknownVariants } from "@getpaseo/protocol/validation/unknown-variants";
 
@@ -15,6 +19,7 @@ export const PROVIDER_CAPABILITIES = [
   "session.configure",
   "session.launch_wrap",
   "session.list",
+  "session.metrics",
   "session.persistence",
   "session.revert.both",
   "session.revert.conversation",
@@ -334,7 +339,7 @@ interface ProviderReviewAttachment {
   type: "review";
   mimeType: "application/paseo-review";
   cwd: string;
-  mode: "uncommitted" | "base";
+  mode: "uncommitted" | "base" | "all";
   baseRef?: string | null;
   comments: Array<{
     filePath: string;
@@ -399,6 +404,11 @@ export type ProviderInput =
       sessionId: string;
       changes: ProviderConfigChanges;
     }
+  /**
+   * Rewind to the supplied `token`. Completing the request (`request.completed`) guarantees the
+   * plugin rewound to that exact point (removing that prompt and everything after it for
+   * `"conversation"` and `"both"`).
+   */
   | {
       type: "session.revert";
       requestId: string;
@@ -438,12 +448,16 @@ export interface ProviderModel {
   defaultThinkingOptionId?: string;
 }
 
+export type ProviderModePermissionTier = AgentModePermissionTier;
+
 export interface ProviderMode {
   id: string;
   label: string;
   description?: string;
   icon?: string;
   colorTier?: string;
+  /** Security tier used for MCP mode-ceiling checks; independent of display `colorTier` and `isUnattended`. */
+  permissionTier?: ProviderModePermissionTier;
   isUnattended?: boolean;
 }
 
@@ -587,6 +601,17 @@ export interface ProviderUsage {
   totalCostUsd?: number;
   contextWindowMaxTokens?: number;
   contextWindowUsedTokens?: number;
+}
+
+/**
+ * One row of provider-owned detail about a session or a turn. Format `value` for
+ * reading: Paseo shows it as given.
+ */
+export interface ProviderMetric {
+  label: string;
+  value: string;
+  /** Colors the value. Omit it for an ordinary value. */
+  tone?: "default" | "ok" | "warning" | "danger";
 }
 
 interface ProviderTimelineIdentity {
@@ -764,8 +789,19 @@ export type ProviderEvent =
       turnId: string;
       state: "started" | "completed" | "failed" | "canceled";
       error?: ProviderError;
+      /** Shown on the turn's footer. Read when `state` is `"completed"`. */
+      metrics?: readonly ProviderMetric[];
     }
   | { type: "session.usage"; sessionId: string; turnId?: string; usage: ProviderUsage }
+  | {
+      type: "session.metrics";
+      sessionId: string;
+      /**
+       * Replaces the metrics shown for the session. An empty list clears them. Publish only when
+       * `session.metrics` was negotiated: a Paseo that does not offer it rejects this event.
+       */
+      metrics: readonly ProviderMetric[];
+    }
   | { type: "session.config"; sessionId: string; config: ProviderConfigState }
   | { type: "session.commands"; sessionId: string; commands: ProviderCommand[] }
   | { type: "session.permission"; sessionId: string; request: ProviderPermissionRequest }
@@ -1013,7 +1049,7 @@ const providerContentSchema: z.ZodType<ProviderContent> = z.union([
       type: z.literal("review"),
       mimeType: z.literal("application/paseo-review"),
       cwd: z.string(),
-      mode: z.enum(["uncommitted", "base"]),
+      mode: z.enum(["uncommitted", "base", "all"]),
       baseRef: z.string().nullable().optional(),
       comments: z.array(
         z
@@ -1144,6 +1180,7 @@ export const ProviderInputSchema: z.ZodType<ProviderInput> = z.discriminatedUnio
   z.object({ type: z.literal("request.cancel"), requestId: idSchema }).strip(),
 ]);
 
+const modePermissionTierSchema = z.enum(AGENT_MODE_PERMISSION_TIERS);
 const modeSchema = z
   .object({
     id: idSchema,
@@ -1151,6 +1188,7 @@ const modeSchema = z
     description: z.string().optional(),
     icon: z.string().optional(),
     colorTier: z.string().optional(),
+    permissionTier: modePermissionTierSchema.optional(),
     isUnattended: z.boolean().optional(),
   })
   .strip();
@@ -1273,6 +1311,13 @@ const usageSchema = z
     totalCostUsd: z.number().optional(),
     contextWindowMaxTokens: z.number().optional(),
     contextWindowUsedTokens: z.number().optional(),
+  })
+  .strip();
+const metricSchema = z
+  .object({
+    label: z.string(),
+    value: z.string(),
+    tone: z.enum(["default", "ok", "warning", "danger"]).optional(),
   })
   .strip();
 const worktreeCommandSchema = z
@@ -1595,6 +1640,7 @@ export const ProviderEventSchema: z.ZodType<ProviderEvent> = z.discriminatedUnio
       turnId: idSchema,
       state: z.enum(["started", "completed", "failed", "canceled"]),
       error: providerErrorSchema.optional(),
+      metrics: z.array(metricSchema).optional(),
     })
     .strip(),
   z
@@ -1603,6 +1649,13 @@ export const ProviderEventSchema: z.ZodType<ProviderEvent> = z.discriminatedUnio
       sessionId: idSchema,
       turnId: idSchema.optional(),
       usage: usageSchema,
+    })
+    .strip(),
+  z
+    .object({
+      type: z.literal("session.metrics"),
+      sessionId: idSchema,
+      metrics: z.array(metricSchema),
     })
     .strip(),
   z

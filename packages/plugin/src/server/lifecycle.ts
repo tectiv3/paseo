@@ -2,7 +2,6 @@ import type { AgentToolDefinition } from "./agent-tools.js";
 import type {
   AgentPermissionRequest,
   AgentPermissionResponse,
-  AgentTimelineItem,
   AgentSessionConfig,
   JsonValue,
 } from "@getpaseo/protocol/agent-types";
@@ -20,6 +19,8 @@ export interface PluginHookWorkspace {
   cwd: string;
   name: string | null;
   archivedAt: string | null;
+  /** True when the workspace comes from an untrusted source such as a fork change request. */
+  readonly untrusted: boolean;
   /** Data plugins stored on the workspace. Paseo never reads a key. */
   metadata: Record<string, JsonValue>;
 }
@@ -28,6 +29,8 @@ export interface PluginHookWorktree {
   path: string;
   branch: string;
   sourceCheckout: string;
+  /** True when the worktree comes from an untrusted source such as a fork change request. */
+  readonly untrusted: boolean;
 }
 
 /** Resolved creation options before Git fetches refs or chooses a unique branch name. */
@@ -160,12 +163,13 @@ export interface PluginHookEvents {
   "agent.turn.after": {
     agent: PluginHookAgent;
     turnId: string | null;
-    outcome: PluginTurnOutcome;
     /**
-     * @deprecated Always empty. Fetch history on demand with
-     * context.paseo.agents.ref(agent.id).timeline.refetch({ direction: "tail", limit: 20 }).
+     * The payload carries no history. Read the turn with
+     * `paseo.agents.ref(agent.id).timeline.refetch({ direction: "tail", limit: 1, wholeTurns: true })`
+     * and keep the entries whose `turnId` equals this `turnId`. The result is empty when a newer turn
+     * started before the read, or when `turnId` is `null`.
      */
-    timeline: readonly AgentTimelineItem[];
+    outcome: PluginTurnOutcome;
   };
   "agent.permission.before": { agent: PluginHookAgent; request: AgentPermissionRequest };
   "agent.permission.after": {
@@ -201,10 +205,11 @@ type PluginHookRequestResults = Omit<
   PluginHookRequests,
   "agent.open.before" | "agent.create.before"
 > & {
-  "agent.open.before": Omit<PluginSessionOpenRequest, "metadata"> & {
+  // Read-only fields added after the first SDK stay optional in a result; omitted means unchanged.
+  "agent.open.before": Omit<PluginSessionOpenRequest, "metadata" | "background"> & {
+    readonly background?: boolean;
     metadata?: Readonly<Record<string, JsonValue>>;
   };
-  // Read-only fields added after the first SDK stay optional in a result; omitted means unchanged.
   "agent.create.before": Omit<PluginHookRequests["agent.create.before"], "workspaceId"> & {
     readonly workspaceId?: string | null;
   };
