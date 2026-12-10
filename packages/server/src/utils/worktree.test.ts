@@ -5,6 +5,7 @@ import {
   deletePaseoWorktree,
   readWorktreeHead,
   isPaseoOwnedWorktreeCwd,
+  listPaseoWorktrees,
   mapWorkspaceCwdToWorktree,
   runWorktreeTeardownCommands,
   slugify,
@@ -60,7 +61,12 @@ function createLegacyWorktreeForTest(
 // A remote that accepts connections and never answers, like a VPN-only host while off the VPN.
 async function startSilentRemote(): Promise<{ url: string; close: () => Promise<void> }> {
   const connections = new Set<Socket>();
-  const server = createServer((socket) => connections.add(socket));
+  const server = createServer((socket) => {
+    connections.add(socket);
+    socket.on("error", (error: NodeJS.ErrnoException) => {
+      if (error.code !== "ECONNRESET") throw error;
+    });
+  });
   await new Promise<void>((resolve) => server.listen(0, "127.0.0.1", resolve));
   const { port } = server.address() as AddressInfo;
   return {
@@ -96,6 +102,14 @@ describe("paseo worktree manager", () => {
   afterEach(async () => {
     await rm(tempDir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
+
+  function cloneBareRepository(): string {
+    const bareRepo = join(tempDir, "bare.git");
+    execFileSync("git", ["clone", "--bare", "-q", repoDir, bareRepo]);
+    // A bare clone does not copy the checkout's local config; its linked worktrees share this one.
+    execFileSync("git", ["--git-dir", bareRepo, "config", "core.autocrlf", "false"]);
+    return bareRepo;
+  }
 
   it.each([
     { existing: [], preferred: "main/patch-1", expected: "main-1/patch-1" },
@@ -372,6 +386,94 @@ describe("paseo worktree manager", () => {
       allowed: false,
     });
   });
+
+  it("creates and removes a worktree from a bare repository with no linked checkouts", async () => {
+    const bareRepo = cloneBareRepository();
+
+    const created = await createLegacyWorktreeForTest({
+      branchName: "from-bare",
+      cwd: bareRepo,
+      baseBranch: "main",
+      worktreeSlug: "from-bare",
+      paseoHome,
+    });
+    expect(readFileSync(join(created.worktreePath, "file.txt"), "utf8")).toBe("hello\n");
+
+    await deletePaseoWorktree({ cwd: bareRepo, worktreePath: created.worktreePath, paseoHome });
+    expect(existsSync(created.worktreePath)).toBe(false);
+    expect(
+      execFileSync("git", ["--git-dir", bareRepo, "worktree", "list", "--porcelain"], {
+        encoding: "utf8",
+      }),
+    ).not.toContain(created.worktreePath);
+  });
+
+  it("lists the worktrees of a bare repository that only Paseo checkouts use", async () => {
+    const bareRepo = cloneBareRepository();
+    const created = await createLegacyWorktreeForTest({
+      branchName: "listed",
+      cwd: bareRepo,
+      baseBranch: "main",
+      worktreeSlug: "listed",
+      paseoHome,
+    });
+
+    const worktrees = await listPaseoWorktrees({ cwd: bareRepo, paseoHome });
+
+    expect(worktrees.map((entry) => [entry.path, entry.branchName])).toEqual([
+      [realpathSync.native(created.worktreePath), "listed"],
+    ]);
+  });
+
+  it.each([false, true])(
+    "archives a worktree with an initialized submodule (dirty: %s)",
+    async (dirty) => {
+      const submoduleRepo = join(tempDir, "submodule-source");
+      execFileSync("git", ["clone", "--local", repoDir, submoduleRepo], {
+        stdio: "pipe",
+      });
+      execFileSync(
+        "git",
+        ["-c", "protocol.file.allow=always", "submodule", "add", submoduleRepo, "submodule"],
+        {
+          cwd: repoDir,
+          stdio: "pipe",
+        },
+      );
+      execFileSync("git", ["-c", "commit.gpgsign=false", "commit", "-m", "Add submodule"], {
+        cwd: repoDir,
+        stdio: "pipe",
+      });
+      const { worktreePath } = await createLegacyWorktreeForTest({
+        branchName: "with-submodule",
+        cwd: repoDir,
+        baseBranch: "main",
+        worktreeSlug: "with-submodule",
+        paseoHome,
+      });
+      execFileSync("git", ["-c", "protocol.file.allow=always", "submodule", "update", "--init"], {
+        cwd: worktreePath,
+        stdio: "pipe",
+      });
+
+      const remove = () =>
+        deletePaseoWorktree({
+          cwd: repoDir,
+          worktreePath,
+          paseoHome,
+          force: false,
+        });
+      if (dirty) {
+        const untracked = join(worktreePath, "submodule", "keep.txt");
+        writeFileSync(untracked, "keep");
+        await expect(remove()).rejects.toThrow("The worktree has uncommitted changes.");
+        expect(readFileSync(untracked, "utf8")).toBe("keep");
+      } else {
+        await remove();
+        expect(existsSync(worktreePath)).toBe(false);
+      }
+    },
+  );
 
   it("deletes a worktree whose .git admin dir has already been removed", async () => {
     const created = await createLegacyWorktreeForTest({

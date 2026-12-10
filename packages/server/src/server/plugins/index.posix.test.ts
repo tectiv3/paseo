@@ -1,3 +1,4 @@
+import { execFileSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
 import {
   cp,
@@ -237,6 +238,47 @@ function nextNotification(service: PluginService, pluginId: string): Promise<voi
 }
 
 describe("PluginService", () => {
+  it.skipIf(process.platform === "win32")(
+    "reaps compiler children after starting and reloading a client-only directory plugin",
+    async () => {
+      const directory = await mkdtemp(path.join(tmpdir(), "paseo-plugin-reaping-"));
+      roots.push(directory);
+      const id = "client-only-reaping";
+      await writeFile(path.join(directory, "paseo-plugin.json"), JSON.stringify({ id }));
+      await writeFile(
+        path.join(directory, "index.client.ts"),
+        "export default function contribute() {}",
+      );
+      const service = createService(
+        directory,
+        { [id]: { source: "directory", path: directory } },
+        { builtinPlugins: new BuiltinPluginLoader(directory, []) },
+      );
+      const compilerChildren = () =>
+        execFileSync("ps", ["-axo", "ppid=,stat=,command="], { encoding: "utf8" })
+          .split("\n")
+          .map((line) => line.trim())
+          .filter((line) => {
+            const [parent, state, ...command] = line.split(/\s+/);
+            return (
+              parent === String(process.pid) &&
+              (state?.startsWith("Z") || /esbuild|compiler-worker/.test(command.join(" ")))
+            );
+          });
+      try {
+        await service.start();
+        expect(service.catalog()[0]?.id).toBe(id);
+        await expect.poll(compilerChildren, { timeout: 5_000 }).toEqual([]);
+        await service.reloadPlugin(id);
+        expect(service.catalog()[0]?.id).toBe(id);
+        await expect.poll(compilerChildren, { timeout: 5_000 }).toEqual([]);
+      } finally {
+        await service.stopAllPlugins();
+      }
+    },
+    20_000,
+  );
+
   it.each([
     { shadow: false, runtime: "subprocess" },
     { shadow: true, runtime: "subprocess" },
@@ -393,6 +435,7 @@ describe("PluginService", () => {
         "provider-installation",
         `export default function contribute(server) {
       server.registerProvider({ id: "plugin-agent", label: "Plugin agent", command: ["agent"],
+        docsUrl: "https://example.com/docs",
         installation: {
           installUrl: "https://example.com/install",
           updateUrl: "https://example.com/update",
@@ -431,6 +474,7 @@ describe("PluginService", () => {
       try {
         if (runtime === "subprocess") await service.installDirectory({ path: directory });
         const [registration] = service.getProviderRegistrations();
+        expect(registration!.docsUrl).toBe("https://example.com/docs");
         const installation = registration!.installation!;
         expect(installation).toMatchObject({
           installUrl: "https://example.com/install",
@@ -771,6 +815,79 @@ export default function contribute(server) {
         error: 'Plugin second cannot register provider ID "shared-agent" twice',
       },
     ]);
+    await service.stopAllPlugins();
+  });
+
+  it("loads configured plugins whose usage sources name built-in providers without granting configured host launches", async () => {
+    const home = await mkdtemp(path.join(tmpdir(), "paseo-plugin-home-"));
+    roots.push(home);
+    const seenScopes: Array<{ sourceId: string; scope: unknown }> = [];
+    const gated = createGatedRuntime();
+    const runtime: TestPluginRuntime = {
+      ...gated.runtime,
+      getUsageSourceRegistrations: (pluginId) =>
+        pluginId === "user-usage"
+          ? [
+              { id: "custom-codex", label: "Custom Codex", provider: "codex" },
+              { id: "custom-omp", label: "Custom OMP", provider: "omp", providers: ["omp"] },
+            ]
+          : [],
+      discoverUsage: async (_pluginId, sourceId, scope) => {
+        seenScopes.push({ sourceId, scope });
+        return [];
+      },
+    };
+    const service = createService(
+      home,
+      { "user-usage": { source: "directory", path: "/plugins/user-usage" } },
+      {
+        runtime,
+        usageAgents: {
+          hasAgent: () => false,
+          usageSession: () => null,
+          resolveLaunch: async () => ({
+            command: "/opt/omp/bin/omp",
+            args: [],
+            env: {
+              OMP_AUTH_BROKER_URL: "http://127.0.0.1:4321",
+              OMP_AUTH_BROKER_TOKEN: "global-secret-token",
+            },
+          }),
+          providerEnvironments: () => [
+            {
+              provider: "omp",
+              label: "OMP (Broker)",
+              env: {
+                OMP_AUTH_BROKER_URL: "http://127.0.0.1:4321",
+                OMP_AUTH_BROKER_TOKEN: "secret-broker-token",
+                OMP_PROFILE: "broker",
+              },
+              configuredEnvKeys: ["OMP_AUTH_BROKER_URL", "OMP_AUTH_BROKER_TOKEN", "OMP_PROFILE"],
+              launch: { command: "/opt/omp/bin/omp", args: [] },
+            },
+          ],
+        },
+      },
+    );
+    const starting = service.start();
+    await expect.poll(() => gated.begun).toEqual(["user-usage"]);
+    gated.finish("user-usage");
+    await starting;
+
+    expect(await service.listPlugins()).toMatchObject([{ id: "user-usage", status: "running" }]);
+    await service.listUsageReports();
+
+    expect(JSON.stringify(seenScopes)).not.toContain("secret-broker-token");
+    expect(JSON.stringify(seenScopes)).not.toContain("global-secret-token");
+    expect(JSON.stringify(seenScopes)).not.toContain("OMP_AUTH_BROKER_URL");
+    expect(seenScopes).toContainEqual({
+      sourceId: "custom-omp",
+      scope: { kind: "global" },
+    });
+    expect(seenScopes).toContainEqual({
+      sourceId: "custom-omp",
+      scope: { kind: "session", provider: "omp", env: { OMP_PROFILE: "broker" } },
+    });
     await service.stopAllPlugins();
   });
 
