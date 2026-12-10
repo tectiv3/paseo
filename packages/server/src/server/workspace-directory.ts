@@ -79,6 +79,7 @@ export interface WorkspaceDirectoryDeps {
     get(id: string): Promise<PersistedWorkspaceRecord | null>;
     isPublicationDeferred?(workspaceId: string): boolean;
   };
+  getArchivingAt(workspaceId: string): string | null;
   listAgentPayloads(workspaceIds?: Iterable<string>): Promise<AgentSnapshotPayload[]>;
   workspaceLastUserMessageTimes(
     workspaceIds?: Iterable<string>,
@@ -213,9 +214,6 @@ function matchesWorkspaceFilterFields(input: {
 }
 
 export class WorkspaceDirectory {
-  // In-memory only: archive progress is this daemon's transient state, not persisted config.
-  private readonly archivingByWorkspaceId = new Map<string, string>();
-
   /**
    * Per-workspace last-seen winning bucket + entered-at. Persists across
    * `buildDescriptorMap` calls inside the daemon process; reset on cold start.
@@ -248,18 +246,6 @@ export class WorkspaceDirectory {
   });
 
   constructor(private readonly deps: WorkspaceDirectoryDeps) {}
-
-  markArchiving(workspaceIds: Iterable<string>, archivingAt: string): void {
-    for (const workspaceId of workspaceIds) {
-      this.archivingByWorkspaceId.set(workspaceId, archivingAt);
-    }
-  }
-
-  clearArchiving(workspaceIds: Iterable<string>): void {
-    for (const workspaceId of workspaceIds) {
-      this.archivingByWorkspaceId.delete(workspaceId);
-    }
-  }
 
   async buildDescriptorMap(options: {
     includeGitData: boolean;
@@ -336,7 +322,7 @@ export class WorkspaceDirectory {
         ...workspaceDescriptors[i],
         createdAt: includedWorkspaces[i].createdAt,
         lastUserMessageAt: lastUserMessageTimes.get(workspaceId) ?? null,
-        archivingAt: this.archivingByWorkspaceId.get(workspaceId) ?? null,
+        archivingAt: this.deps.getArchivingAt(workspaceId),
       });
     }
 
