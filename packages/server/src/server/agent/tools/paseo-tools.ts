@@ -2360,6 +2360,7 @@ function createToolCatalog(
       record,
       new Set(providerSnapshotManager.listRegisteredProviderIds()),
       (provider, own) => agentManager.effectiveOptionsFor(provider, own),
+      agentManager.getAgentBackgroundWorkSummary(record.id),
     );
   }
 
