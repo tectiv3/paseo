@@ -65,3 +65,154 @@ packages/server/src/server/agent/background-work/index.ts	W20d	take-upstream	unl
 packages/server/src/server/agent/agent-projections.ts	W20d	take-upstream	unlisted: restored the 4th backgroundWork parameter that paseo-tools passes to buildStoredAgentPayload
 packages/server/src/server/session/checkout/checkout-session.ts	W20d	take-upstream	unlisted: restored emitStatusUpdate(..., {force}) and pushCurrentBranch's {paseoHome, worktreesRoot} context, without which a configured worktreesRoot was ignored and Push refused
 packages/server/src/server/agent/title-style/service.ts	W20d	merge	unlisted: fork-only file, absent at v0.20.2, so all 270 lines are the fork's; three-line async fix awaiting upstream's getTimeline
+packages/app/e2e/support/helpers/agent-timeline-gate.ts	W20e	merge	fork's waitForRequestCount counter kept (20 lines); upstream's gate has no request-count wait
+packages/app/e2e/support/helpers/onboarding.ts	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/e2e/support/helpers/timeline-resume.ts	W20e	merge	fork's returnWithFreshnessCheckUnanswered kept; upstream's cold-open, streaming-reply and loading-surface helpers not ported
+packages/app/e2e/support/helpers/workspace-tabs.ts	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/modules/paseo-scroll/ios/PaseoScrollViewComponentView.mm	W20e	merge	upstream's scrollsToTop taken; the getter stays contentView as this branch always had it, while v0.18.2 and v0.20.2 rename it
+packages/app/public/index.html	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/agent-stream/strategy-native.tsx	W20e	merge	fork's LoadingState initial fill kept; upstream's draw-distance expansion, scroll pause/resume and mobile-panel gate not ported
+packages/app/src/agent-stream/strategy.ts	W20e	merge	one fork comment on upstream's rail-offset constant; no behaviour differs
+packages/app/src/agent-stream/view.tsx	W20e	merge	fork's ChatBackdrop and Markdown prompt resolver kept; upstream's ProviderSwitchMarker row, rewind scoping and footer metrics not ported
+packages/app/src/app/_layout.tsx	W20e	merge	fork's warmMarkdownEngine boot call kept on upstream's layout
+packages/app/src/changelog/internal/changelog-sheet.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/components/context-window-meter.tsx	W20e	merge	fork's ContextWindowSheet and isNative press path kept; upstream's sessionMetrics pane, finePointer probe and DetailsSheet not ported
+packages/app/src/components/diff-viewer.tsx	W20e	merge	fork's maxHeight cap and its comment kept on upstream's viewer
+packages/app/src/components/left-sidebar.tsx	W20e	merge	fork's TitlebarDragRegion and inline nav scroller kept; upstream's SidebarNavScroll wrapper, drag strip and settings-nav helpers not ported
+packages/app/src/components/markdown/styles.ts	W20e	merge	fork's markdownSurface1/2 tokens kept where upstream uses surface1/2
+packages/app/src/components/message.tsx	W20e	merge	fork's shimmer band, retained panel and masked badge kept; upstream's ProviderSwitchMarker, AppearanceText and LabelShimmer not ported
+packages/app/src/components/model-browser.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/components/settings/detail-header.tsx	W20e	merge	fork's SettingsBackLink header kept; upstream's PageTitle parent title and its compact split not ported
+packages/app/src/components/settings/row-header.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/components/sidebar-workspace-list.tsx	W20e	merge	fork's manual isPressed rows and project press-out kept; upstream's PressHighlight, expandedProjects and toast clearance not ported
+packages/app/src/components/sidebar/display-preferences/menu.tsx	W20e	merge	fork's two-group menu kept; upstream's plugin row-badge-item group not ported
+packages/app/src/components/sidebar/sidebar-header-row.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/components/sidebar/sidebar-row-backdrop.ts	W20e	merge	fork's isPressed precedence kept over upstream's isHighlighted, painting surface2 while pressed
+packages/app/src/components/sidebar/sidebar-status-list.tsx	W20e	merge	fork's isPressed handling and archive action kept; upstream's PressHighlight, Service badge and archive-controller flags not ported
+packages/app/src/components/split-container.tsx	W20e	merge	fork's TitlebarDragRegion and compact header actions kept; upstream's AdaptiveWorkspaceChrome and WorkspaceCompactHeaderTabs not ported
+packages/app/src/components/status-ring/clock.ts	W20e	take-upstream	deleted here as upstream deleted it; the clock lives in components/indicator-motion/clock.ts
+packages/app/src/components/status-ring/clock.web.ts	W20e	take-upstream	deleted here as upstream deleted it; the clock lives in components/indicator-motion/clock.ts
+packages/app/src/components/synced-loader.tsx	W20e	take-upstream	deleted here as upstream deleted it; the flat file gave way to upstream's synced-loader/ directory
+packages/app/src/components/tool-call-details.tsx	W20e	merge	fork renders agent messages through MarkdownRenderer; upstream's ScrollablePlainTextSection and capped SectionScrollView not ported
+packages/app/src/components/ui/autocomplete.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/components/ui/menu/menu-overlay.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/components/ui/menu/menu-surface.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/components/ui/modal.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/components/workspace-hover-card.tsx	W20e	merge	pure fork addition: the running-subagents row (35 lines) on upstream's card
+packages/app/src/components/workspace-setup-dialog.tsx	W20e	merge	fork's inline error row kept; upstream's draftCreationKey call and still-active guard not taken
+packages/app/src/composer/draft/input-draft.ts	W20e	merge	fork drops upstream's ultracode shim: findThinkingOptionReplacement, retainLegacyUltracode and the thinking-option COMPAT stay out
+packages/app/src/composer/draft/workspace-tab.tsx	W20e	merge	fork's draft-creation retry and inline error row kept; upstream's ComposerError prop not ported
+packages/app/src/composer/index.tsx	W20e	merge	upstream's rewrite taken; the onPasteFiles thread and EMPTY_METRICS fallback not taken, and one comment records the two-arg state.ts
+packages/app/src/composer/input/input.tsx	W20e	merge	one fork line: sendIconSize handed to the toolbar glyph; otherwise upstream's shape
+packages/app/src/composer/input/presentation.tsx	W20e	merge	fork's sendIconSize parameter and its -6 bleed offset kept; upstream's shared-text-rail placement not taken
+packages/app/src/composer/input/state.ts	W20e	merge	fork's 3-arg resolveGlyphRailOffset and 2-arg resolveActiveSendBehavior kept; upstream's hostHasMessageQueue arg and steer fallback not taken
+packages/app/src/data/push-router.ts	W20e	merge	fork's route-cwd comparison kept; upstream's unobserved-directory refetch and normalizeWorkspacePath not taken
+packages/app/src/git/checkout-status-cache.ts	W20e	merge	fork's resetDraftAgentCommandsForCheckout name kept where upstream renamed it to invalidate*
+packages/app/src/git/diff-pane.tsx	W20e	merge	fork's expandedFilePaths state kept where upstream inverted it to collapsedFilePaths
+packages/app/src/git/file-header.tsx	W20e	merge	fork's PressableStateCallbackType pressed feedback kept; upstream's highlightStyle prop not taken
+packages/app/src/git/policy.ts	W20e	take-upstream	byte-identical to v0.20.2: upstream's readBaseBranchRelation taken whole
+packages/app/src/git/working-diff-comparison/state.ts	W20e	merge	fork's DEFAULT_WORKING_DIFF_COMPARISON of uncommitted kept; upstream defaults to all
+packages/app/src/hooks/use-settings/storage.ts	W20e	merge	fork's userMessageBubbleOpacity setting and its contentFullWidth COMPAT kept on upstream's schema
+packages/app/src/i18n/resources/ar.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/i18n/resources/en.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/i18n/resources/es.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/i18n/resources/fr.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/i18n/resources/ja.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/i18n/resources/ko.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/i18n/resources/pt-BR.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/i18n/resources/ru.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/i18n/resources/zh-CN.ts	W20e	merge	fork's subagent, usage, appearance and sandbox keys kept; uninstall text names the fork's three skill roots, not upstream's four
+packages/app/src/panels/agent-panel.tsx	W20e	merge	upstream's AgentPanelContent taken; the fork's onInitialHistoryVisibilityChange prop and its pass-through not ported
+packages/app/src/panels/diff-panel.tsx	W20e	merge	fork's read-only collapseState added on upstream's pane, every file expanded
+packages/app/src/plugins/react-native/ui.ts	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/runtime/directory-sync/index.ts	W20e	merge	fork's baseline and cursor bookkeeping kept; upstream's subscribeRawMessages and applyWorkspaceUpdatesBeforeReplies ordering not ported
+packages/app/src/screens/new-workspace-screen.tsx	W20e	merge	fork's draft-store error row and Cmd/Ctrl+P project picker kept; upstream's LaunchTarget, actionScope and delivery model not ported
+packages/app/src/screens/project-settings-screen.tsx	W20e	merge	fork's BackToProjectsButton, SettingsBackLink and inline field errors kept; upstream's PageTitle header not taken
+packages/app/src/screens/settings-screen.tsx	W20e	merge	two fork props kept: showBack and showBackToProjects only off the compact layout
+packages/app/src/screens/settings/appearance/appearance-section.tsx	W20e	merge	fork's chat-background row, bubble opacity and subscribed inputs kept; upstream's frameStyle form fields not taken
+packages/app/src/screens/settings/client-hosts-page.tsx	W20e	merge	fork's SettingsDetailHeader back link kept; upstream's parent/PageTitleParent shape not taken
+packages/app/src/screens/settings/host-page.tsx	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/screens/workspace/workspace-screen.tsx	W20e	merge	rebuilt on upstream with the duplicate close machinery gone; fork's compact header actions, maximize chord and cursor epoch kept
+packages/app/src/stores/navigation-active-workspace-store/index.ts	W20e	merge	fork's single-arg revealWorkspace kept; upstream's sidebar reveal surface not taken because this branch's navigation.ts has none
+packages/app/src/stores/workspace-layout-store.ts	W20e	merge	fork's intent-based tab ids and crypto.randomUUID kept; upstream's allocateWorkspaceTabId, occupiedTabIds and reservedTabIds not taken
+packages/app/src/styles/theme.ts	W20e	merge	fork's bubble-opacity levels, markdown surfaces and chat-background scrim kept on upstream's palette
+packages/app/src/subagents/track.tsx	W20e	merge	fork's provider-subagent rows, control actions and reported-elapsed ticker kept wholesale (194 lines)
+packages/app/src/terminal/runtime/terminal-emulator-runtime.ts	W20e	merge	fork's Cmd+K scrollback clear and meta-key forwarding kept; upstream's mouse, paste and USER_INPUT_EVENT_TYPES dispatch not taken
+packages/app/src/usage/card.tsx	W20e	merge	fork's on/off card switch and collapsed header kept; upstream's always-open card not taken
+packages/app/src/usage/format.ts	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/usage/list.tsx	W20e	merge	fork's arrange and isCardOn switches kept on upstream's card list
+packages/app/src/usage/options.tsx	W20e	merge	fork's compact single-surface options kept; upstream's sources page, arrangedReports and UsageDisplay submenus not taken
+packages/app/src/usage/sidebar-item.tsx	W20e	merge	fork's plain Pressable trigger kept instead of upstream's PressHighlight
+packages/app/src/usage/window-bar.tsx	W20e	merge	fork's PaceLabel and UsageResetLine kept; upstream's datapoint line and window tone not taken
+packages/app/src/workspace/use-workspace-archive.ts	W20e	take-upstream	byte-identical to v0.20.2
+packages/app/src/keyboard/actions.ts	W20f	take-upstream	deleted here and at v0.20.2; the old keyboard-action model gives way to core-actions
+packages/app/src/keyboard/internal/sources/electron-browser.test.ts	W20f	merge	upstream plus the fork's pane-maximize chord test (28 lines) over the Electron browser pane
+packages/app/src/keyboard/keyboard-action-dispatcher.ts	W20f	take-upstream	deleted here and at v0.20.2; the dispatch path moved to core-actions' provider
+packages/app/src/keyboard/keyboard-shortcuts.ts	W20f	take-upstream	deleted here and at v0.20.2; the shortcut table moved to core-actions' bindings
+packages/app/src/keyboard/route-shortcut.test.ts	W20f	take-upstream	deleted here and at v0.20.2 with the route-shortcut module it tested
+packages/app/src/keyboard/route-shortcut.ts	W20f	take-upstream	deleted here and at v0.20.2; core-actions owns routing now
+packages/app/e2e/browser/acp-provider-catalog.spec.ts	W20g	merge	fork's spec kept; upstream's ProviderCatalogDaemonClient, addGooseFromSettings and catalog before/after hooks not ported
+packages/app/e2e/browser/agent-timeline-resume.spec.ts	W20g	merge	rewritten on the fork's returnWithFreshnessCheckUnanswered; upstream's cold-open, display-only cache and loading-surface cases not ported
+packages/app/e2e/browser/branch-switcher.spec.ts	W20g	merge	waits on raw JSON.parse frames instead of upstream's parseWsJsonFrame helper, which this branch lacks
+packages/app/e2e/browser/composer-autocomplete.spec.ts	W20g	merge	fork decodes frames inline with JSON.parse; upstream's decodeWsTextFrame and Check helpers not ported
+packages/app/e2e/browser/composer-focus.spec.ts	W20g	merge	fork's surface4 focus colours and single Copy turn assertion kept; upstream's pointer and touch submission steps not ported
+packages/app/e2e/browser/explorer-sidebar.spec.ts	W20g	merge	fork drives the sidebar over raw frames; upstream's LAYOUT_VIEWPORTS matrix and Search/Select helpers not ported
+packages/app/e2e/browser/turn-collapse.spec.ts	W20g	merge	fork's per-stretch fold summaries and Expand-thinking reasoning cases kept; upstream's heartbeat and background-work steps not ported
+packages/app/e2e/browser/workspace-labels.spec.ts	W20g	merge	fork reads frames with JSON.parse; upstream's parseWsJsonFrame and openWorkspaceSidebarKebab helper not ported
+packages/app/e2e/browser/worktree-archive-risk-warning.spec.ts	W20g	merge	fork's archive-risk cases kept on raw frames; upstream's theme, switch and shortcut matrix and its archiveRequests harness not ported
+packages/app/src/agent-stream/disclosure.browser.test.tsx	W20g	merge	fork's 204-line disclosure suite kept; upstream's 132 lines of tool-badge file-action cases not ported
+packages/app/src/components/import-session-sheet.test.tsx	W20g	merge	fork adds the recent-sessions fetch-error and retry case (20 lines)
+packages/app/src/components/markdown/renderer.test.ts	W20g	merge	expectations follow the fork's markdownSurface1/2 tokens instead of upstream's surface1/2
+packages/app/src/composer/input/state.test.ts	W20g	merge	asserts the fork's 2-arg resolveActiveSendBehavior and 3-arg resolveGlyphRailOffset; upstream's submit-behavior and 2-arg rail cases dropped
+packages/app/src/data/push-router.test.ts	W20g	merge	fork's router suite kept; upstream's 234 lines of cache-announcement and Windows-cwd cases not ported
+packages/app/src/git/working-diff-comparison/state.test.ts	W20g	merge	asserts the fork's uncommitted default; upstream's Windows path and all-changes cases dropped
+packages/app/src/plugins/timeline/view.test.tsx	W20g	merge	one fork comment on the unapproved-bundle registry case
+packages/app/src/stores/workspace-layout-persistence.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/app/src/stores/workspace-layout-store.test.ts	W20g	merge	fork's tab-id and folder cases kept; upstream's agent-id allocation, compact-sheet and reservedTabIds blocks not ported (257 lines)
+packages/app/src/styles/theme.test.ts	W20g	merge	fork adds the sidebar hover/selected step assertions for both themes (12 lines)
+packages/app/src/subagents/archive-finished.test.ts	W20g	merge	fork's controls: null row, the only no-controls state
+packages/app/src/terminal/runtime/terminal-emulator-runtime.browser.test.ts	W20g	merge	fork's Cmd+Shift+Enter, Cmd+K scrollback and shifted-variant cases kept; upstream's mouse, paste and clipboard cases not ported
+packages/client/src/daemon-client.test.ts	W20g	merge	features typed Record<string, unknown> because frameCodecs is a string array on the same record
+packages/server/src/server/agent/agent-manager.test.ts	W20g	merge	fork's provider-child control, capability-push and refusal cases kept (391 lines); upstream's cancelRun and describe.each blocks not ported
+packages/server/src/server/agent/agent-messages/delivery.test.ts	W20g	merge	takes the fork's source.kind narrowing and its non-null parseAgentMessages assertions
+packages/server/src/server/agent/agent-projections.test.ts	W20g	merge	one upstream line (a sessionId field) not taken
+packages/server/src/server/agent/agent-prompt.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/agent-storage.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/host-operations/index.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/mcp-server.test.ts	W20g	merge	fork's suite and its own fakes kept; upstream's newer boundary, cancellation and provider-snapshot blocks not ported (1569 lines)
+packages/server/src/server/agent/provider-registry.test.ts	W20g	merge	fork adds the xhigh-replaces-ultracode expectation for an independent-ultracode Claude (7 lines)
+packages/server/src/server/agent/provider-subagents/store.test.ts	W20g	merge	fork adds the sticky control-id/capabilities upsert and the duplicate-id resolution cases (70 lines)
+packages/server/src/server/agent/providers/acp-agent.test.ts	W20g	merge	fork asserts the provider-prefixed model labels rather than upstream's split-on-vendor labels
+packages/server/src/server/agent/providers/claude/agent.background-subagent.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/providers/claude/agent.redesign.test.ts	W20g	merge	fork adds the Bedrock auto-mode rejection and the Vertex turn failure cases (51 lines)
+packages/server/src/server/agent/providers/claude/agent.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/providers/codex-app-server-agent.local.e2e.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/providers/codex-app-server-agent.test.ts	W20g	merge	fork's codex suite keeps the sandbox-gate cases (289 lines); upstream's newer client blocks not ported (1457 lines)
+packages/server/src/server/agent/providers/omp/agent.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/providers/opencode-agent.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/providers/opencode/v2/agent.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/providers/pi/agent.test.ts	W20g	merge	fork's Pi subagent control, bg-run and background-settlement cases kept (320 lines)
+packages/server/src/server/agent/providers/pi/cli-runtime.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/agent/providers/pi/extensions/edxeth-pi-subagents/index.test.ts	W20g	merge	fork filters presentation-only upserts out of the status list
+packages/server/src/server/agent/providers/pi/extensions/index.test.ts	W20g	merge	fork adds the removed-row transcript and producer-authored subtitle cases (105 lines)
+packages/server/src/server/browser-tools/tools.test.ts	W20g	merge	asserts the fork's single browser-timeout message instead of upstream's per-tool text
+packages/server/src/server/connected-hosts/hosts.e2e.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/daemon-e2e/checkout-diff-subscription.e2e.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/daemon-e2e/models.e2e.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/file-observer/index.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/owned-subscriptions.e2e.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/plugins/index.posix.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/plugins/lifecycle.e2e.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/plugins/lifecycle/handlers.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/plugins/runtime.posix.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/session.workspaces.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/workspace-archive-operations.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/workspace-archive-service.test.ts	W20g	take-upstream	byte-identical to v0.20.2; its one red assertion is the macOS /var vs /private/var spelling, unchanged upstream and green on CI's Linux
+packages/server/src/server/workspace-create-worktree-source.e2e.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/workspace-directory.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/workspace-git-service.primitive.test.ts	W20g	take-upstream	byte-identical to v0.20.2
+packages/server/src/server/worktree-core.posix.test.ts	W20g	merge	fork adds the forge stub's PR timeline, check details and auto-merge methods (19 lines)
+packages/server/src/services/github-service.test.ts	W20g	merge	uses the fork's GitHubForgeSpecificStatusFacts and ForgeReadOptions types
+packages/server/src/terminal/worker-terminal-manager.test.ts	W20g	merge	fork keeps its worker identity requirement and sandbox-adoption cases; upstream's identity-less, ConPTY and override cases not ported
+packages/server/src/utils/checkout-git.test.ts	W20g	merge	fork adds the getRootCommit cases (149 lines): clone, unrelated history, shallow, non-git and RootGit failure
+packages/server/src/utils/worktree.test.ts	W20g	take-upstream	byte-identical to v0.20.2
