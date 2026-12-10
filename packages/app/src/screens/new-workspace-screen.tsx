@@ -1,3 +1,4 @@
+import { useActionHandler } from "@/actions";
 import { useAddHost } from "@/hosts/add-host";
 import type {
   CreateAgentRequestOptions,
@@ -62,8 +63,6 @@ import {
   useWorkspaceDraftSubmissionStore,
   type PendingWorkspaceDraftSetup,
 } from "@/stores/workspace-draft-submission-store";
-import { useKeyboardActionHandler } from "@/hooks/use-keyboard-action-handler";
-import type { KeyboardActionId } from "@/keyboard/keyboard-action-dispatcher";
 import { useFormPreferences } from "@/hooks/use-form-preferences";
 import type { CreateAgentInitialValues } from "@/hooks/use-agent-form-state";
 import { toErrorMessage } from "@/utils/error-messages";
@@ -205,7 +204,7 @@ function noopClearDraft() {}
 const getTerminalDraftRevision = () => 0;
 
 // Stable reference so the keyboard-action handler doesn't re-register each render.
-const PROJECT_PICK_ACTIONS: readonly KeyboardActionId[] = ["workspace.project.pick"];
+const PROJECT_PICK_ACTIONS = ["paseo/workspace.project.pick"] as const;
 
 interface WorkspaceIsolationState {
   isolation: "local" | "worktree";
@@ -1276,14 +1275,9 @@ export function NewWorkspaceScreen({
   // elsewhere; gated on having projects to pick.
   const handleProjectPick = useCallback(() => {
     openProjectPicker();
-    return true;
   }, [openProjectPicker]);
-  useKeyboardActionHandler({
-    handlerId: "new-workspace-project-pick",
-    actions: PROJECT_PICK_ACTIONS,
+  useActionHandler(PROJECT_PICK_ACTIONS, handleProjectPick, {
     enabled: projectPickerOptions.length > 0,
-    priority: 0,
-    handle: handleProjectPick,
   });
 
   const openIsolationPicker = useCallback(() => {

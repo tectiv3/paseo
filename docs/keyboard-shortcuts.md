@@ -1,6 +1,40 @@
 # Keyboard shortcuts
 
-Define shortcuts in [the shared binding table](../packages/app/src/keyboard/keyboard-shortcuts.ts). Platforms contribute key sources, not separate action maps, so matching and user rebinds stay consistent across runtimes. Add a shortcut through a binding; add platform support through a key source.
+A shortcut is two registrations. An action in the action registry (`@/actions`) is
+something the app can run; a binding in the keybinding registry (`@/keyboard`)
+connects keys to it. `@/keyboard` imports `@/actions`; `@/actions` knows nothing
+about keys.
+
+Paseo's own actions and default bindings are in
+[`core-actions/internal/actions.ts`](../packages/app/src/core-actions/internal/actions.ts)
+and [`bindings.ts`](../packages/app/src/core-actions/internal/bindings.ts).
+`CoreActionsProvider` registers both at app start, so Settings, badges and the
+Command Center see every core shortcut before any surface mounts. Add a shortcut
+through a binding; add platform support through a key source.
+
+An action id such as `paseo/workspace.tab.next` is the only key for dispatch,
+badges (`useShortcutKeys`, `Shortcut`), Command Center rows and Settings rows. A
+mounted surface supplies behaviour with `useActionHandler(actionId, handler, {
+enabled, scope })`; when every handler declines, the action's `run` handles it.
+The app shell supplies `run` for the core actions no screen owns
+(`APP_SHELL_ACTION_IDS` in
+[`app-shell-runs.ts`](../packages/app/src/core-actions/internal/app-shell-runs.ts)).
+Every other core action has no `run`, so it runs only while a surface handles it.
+Do not give such an action a declining `run`: an action with a `run` counts as
+available, and its chords then reserve a first step another shortcut needs.
+
+A handler declines only by returning `{ handled: false }` synchronously. Any other
+return, including a promise, counts as handled. Dispatch tries handlers in active
+action scopes innermost first, then unscoped handlers while no overlay covers the
+app, and the earliest registration wins among equals. Express which handler wins
+with `enabled` and scopes rather than relying on mount order.
+
+Finite variants are separate actions: `workspace.tab.next` and
+`workspace.tab.previous`, one action per `message-input.*` operation. Only a
+binding declared with `Digit` supplies data, as `index`.
+
+Tests that drive real keys through the real table use
+`createRecordingCoreRegistries` from `@/core-actions/testing`.
 
 ## Badges and routing
 
@@ -98,9 +132,9 @@ focused terminal takes the key, clears its scrollback, and sends meta+k to the P
 The row has to stop matching instead of being shadowed, because the web source
 listens in the capture phase on `window` and would win before xterm. Enter bindings
 in the table carry at least two modifiers, because single-modifier Enter is how both
-the terminal's enhanced input and the composer's newline/send work. The binding table
-is checked for this; give a new Enter row a second modifier instead of narrowing the
-check to one scope. The one exception is the dictation-confirm row, which hands plain
+the terminal's enhanced input and the composer's newline/send work. Give a new Enter
+row a second modifier rather than narrowing the rule to one scope. The one exception
+is the dictation-confirm row, which hands plain
 Enter back to the composer when no dictation is running.
 
 Cmd/Ctrl+Shift+Enter toggles maximize for the focused pane. The row carries no

@@ -387,6 +387,23 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     combo: "Cmd+Shift+W",
     when: { mac: true, commandCenter: false },
   },
+  // --- Maximize the focused pane ---
+  // Ghostty and iTerm2 both zoom the split the app is focused on, so these bindings carry no
+  // `terminal: false`: the chord has to arrive while a terminal pane owns the keyboard.
+  // This chord also preempts the composer's Shift+Mod+Enter newline path on purpose: Shift+Enter
+  // already inserts a newline, so that path is redundant and the pane action costs nothing.
+  {
+    id: "workspace-pane-maximize-toggle-cmd-shift-enter-mac",
+    actionId: "paseo/workspace.pane.maximize-toggle",
+    combo: "Cmd+Shift+Enter",
+    when: { mac: true },
+  },
+  {
+    id: "workspace-pane-maximize-toggle-ctrl-shift-enter-non-mac",
+    actionId: "paseo/workspace.pane.maximize-toggle",
+    combo: "Ctrl+Shift+Enter",
+    when: { mac: false },
+  },
   // --- New terminal ---
   {
     id: "workspace-terminal-new-cmd-shift-t-mac",
@@ -401,11 +418,13 @@ export const CORE_BINDINGS: readonly KeybindingInput[] = [
     when: { mac: false, commandCenter: false, terminal: false },
   },
   // --- Command center ---
+  // No `terminal: false` here: a focused terminal takes Cmd+K to clear its scrollback and
+  // send meta+k to the PTY, so the row has to stop matching rather than be shadowed.
   {
     id: "command-center-toggle-cmd-k-mac",
     actionId: "paseo/command-center.toggle",
     combo: "Cmd+K",
-    when: { mac: true },
+    when: { mac: true, terminal: false },
   },
   {
     id: "command-center-toggle-ctrl-k-non-mac",

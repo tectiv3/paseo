@@ -133,6 +133,10 @@ const SHORTCUT_SECTIONS: readonly ShortcutSectionDefinition[] = [
         labelKey: "settings.shortcuts.help.moveTabDown",
       },
       { actionId: "paseo/workspace.pane.close", labelKey: "settings.shortcuts.help.closePane" },
+      {
+        actionId: "paseo/workspace.pane.maximize-toggle",
+        labelKey: "settings.shortcuts.help.maximizePane",
+      },
     ],
   },
   {

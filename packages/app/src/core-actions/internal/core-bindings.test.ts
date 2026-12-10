@@ -345,6 +345,32 @@ describe("keyboard-shortcuts", () => {
       action: "paseo/workspace.pane.close",
     },
     {
+      name: "matches Cmd+Shift+Enter to toggle pane maximize on macOS",
+      event: { key: "Enter", code: "Enter", metaKey: true, shiftKey: true },
+      context: { isMac: true },
+      action: "paseo/workspace.pane.maximize-toggle",
+    },
+    // Ghostty/iTerm2 zoom the split the keyboard is in, so the binding must survive a focused
+    // terminal. `terminal: false` on this row would make the chord a terminal keystroke instead.
+    {
+      name: "matches Cmd+Shift+Enter while a terminal pane is focused",
+      event: { key: "Enter", code: "Enter", metaKey: true, shiftKey: true },
+      context: { isMac: true, focusScope: "terminal" },
+      action: "paseo/workspace.pane.maximize-toggle",
+    },
+    {
+      name: "matches Ctrl+Shift+Enter to toggle pane maximize on non-mac",
+      event: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, usesDesktopBindings: true },
+      action: "paseo/workspace.pane.maximize-toggle",
+    },
+    {
+      name: "matches Ctrl+Shift+Enter while a terminal pane is focused on non-mac",
+      event: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+      context: { isMac: false, usesDesktopBindings: true, focusScope: "terminal" },
+      action: "paseo/workspace.pane.maximize-toggle",
+    },
+    {
       name: "matches Cmd+B sidebar toggle on macOS",
       event: { key: "b", code: "KeyB", metaKey: true },
       context: { isMac: true },
@@ -496,6 +522,16 @@ describe("keyboard-shortcuts", () => {
   });
 
   const nonMatchingCases: NonMatchingShortcutCase[] = [
+    {
+      name: "does not toggle pane maximize with Cmd+Enter (the chord carries Shift)",
+      event: { key: "Enter", code: "Enter", metaKey: true },
+      context: { isMac: true },
+    },
+    {
+      name: "does not toggle pane maximize with Ctrl+Shift+Enter on mac",
+      event: { key: "Enter", code: "Enter", ctrlKey: true, shiftKey: true },
+      context: { isMac: true },
+    },
     {
       name: "does not keep old Mod+Alt+N binding",
       event: { key: "n", code: "KeyN", metaKey: true, altKey: true },
@@ -1010,6 +1046,23 @@ describe("shortcut sections", () => {
       expect(formatShortcut(left?.[0] ?? [], "non-mac")).toBe("Ctrl+B");
       expect(formatShortcut(both?.[0] ?? [], "non-mac")).toBe("Ctrl+.");
     });
+  });
+
+  it("lists the pane maximize toggle in the tabs & panes section on both platforms", () => {
+    const macRow = findRow(
+      sectionsFor({ isMac: true, usesDesktopBindings: true }),
+      "paseo/workspace.pane.maximize-toggle",
+    );
+    expect(macRow?.label).toBe("t:settings.shortcuts.help.maximizePane");
+    expect(macRow?.chord).toEqual([["mod", "shift", "Enter"]]);
+    expect(formatShortcut(macRow?.chord?.[0] ?? [], "mac")).toBe("⇧⌘⏎");
+
+    const nonMacRow = findRow(
+      sectionsFor({ isMac: false, usesDesktopBindings: false }),
+      "paseo/workspace.pane.maximize-toggle",
+    );
+    expect(nonMacRow?.chord).toEqual([["ctrl", "shift", "Enter"]]);
+    expect(formatShortcut(nonMacRow?.chord?.[0] ?? [], "non-mac")).toBe("Ctrl+Shift+⏎");
   });
 
   it("resolves section titles, row labels and notes through the caller's translate", () => {
