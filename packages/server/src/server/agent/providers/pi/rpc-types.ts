@@ -12,6 +12,7 @@ export interface PiPromptAck {
 export interface PiPromptAck {
   requestId?: string;
   agentInvoked?: boolean;
+  handledByExtension?: true;
 }
 
 export interface PiTextContent {
