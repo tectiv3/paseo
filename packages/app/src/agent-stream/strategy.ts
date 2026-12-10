@@ -94,6 +94,8 @@ export interface StreamRenderInput {
   isAuthoritativeHistoryReady: boolean;
   isInitialHistoryLoading?: boolean;
   revealInitialHistory?: boolean;
+  /** When supplied, the host pane owns the full-pane initial-fill loading overlay. */
+  onInitialHistoryVisibilityChange?: (visible: boolean) => void;
   onNearBottomChange: (value: boolean) => void;
   // The history row under the top of the viewport, for surfaces that mark where the reader
   // is in the transcript. Only the web viewport measures it today.
@@ -106,7 +108,7 @@ export interface StreamRenderInput {
   listStyle: StyleProp<ViewStyle>;
   baseListContentContainerStyle: StyleProp<ViewStyle>;
   forwardListContentContainerStyle: StyleProp<ViewStyle>;
-  // The chat column’s max width. The web viewport estimates unmeasured row heights with it.
+  // The chat column's max width. The web viewport estimates unmeasured row heights with it.
   contentMaxWidth: number | undefined;
   // Space the chat outline rail takes in the column, so rows and the composer share one rail.
   outlineInset?: number;

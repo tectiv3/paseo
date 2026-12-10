@@ -1,5 +1,8 @@
+import { normalizeWorkspacePath } from "@/utils/workspace-identity";
+
 export type WorkingDiffComparison = "uncommitted" | "base" | "all";
 
+/** A checkout with no explicit choice opens on its uncommitted changes, not on every branch diff. */
 export const DEFAULT_WORKING_DIFF_COMPARISON: WorkingDiffComparison = "uncommitted";
 
 export interface WorkingDiffComparisonOverride {
@@ -17,8 +20,7 @@ export interface WorkingDiffCheckoutIdentity {
 }
 
 function normalizeCwd(cwd: string): string {
-  const trimmed = cwd.trim();
-  return trimmed === "/" ? trimmed : trimmed.replace(/\/+$/, "");
+  return normalizeWorkspacePath(cwd) ?? cwd.trim();
 }
 
 export function workingDiffComparisonKey(input: WorkingDiffCheckoutIdentity): string {
