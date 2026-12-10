@@ -20,6 +20,7 @@ import {
   RequestPermissionRequest,
   SessionConfigOption,
   SessionUpdate,
+  type NewSessionResponse,
 } from "@agentclientprotocol/sdk";
 
 import {
@@ -59,6 +60,7 @@ import type {
   AgentCapabilityFlags,
   AgentPersistenceHandle,
   AgentSession,
+  AgentSessionConfig,
   ProviderRefreshContext,
 } from "../agent-sdk-types.js";
 import { buildProviderRegistry } from "../provider-registry.js";
@@ -634,6 +636,104 @@ describe("createLoggedNdJsonStream", () => {
     await writer.close();
     reader.releaseLock();
   });
+
+  test("ignores non-object JSON stdout lines instead of ending the chat", async () => {
+    const input = new TransformStream<Uint8Array, Uint8Array>();
+    const output = new TransformStream<Uint8Array, Uint8Array>();
+    const logger = {
+      warn: vi.fn(),
+    };
+
+    const stream = createLoggedNdJsonStream(output.writable, input.readable, {
+      logger: asInternals<ReturnType<typeof createTestLogger>>(logger),
+      provider: "antigravity",
+    });
+    const reader = stream.readable.getReader();
+    const writer = input.writable.getWriter();
+
+    await writer.write(
+      new TextEncoder().encode(
+        'null\n42\n"debug"\n{"jsonrpc":"2.0","id":1,"result":{"ok":true}}\n',
+      ),
+    );
+
+    const parsed = await reader.read();
+
+    expect(parsed.value).toEqual({ jsonrpc: "2.0", id: 1, result: { ok: true } });
+    expect(logger.warn).toHaveBeenCalledTimes(3);
+
+    await writer.close();
+    reader.releaseLock();
+  });
+
+  test("rejects an oversized non-response line at 64 MiB without parsing it", async () => {
+    const input = new TransformStream<Uint8Array, Uint8Array>();
+    const output = new TransformStream<Uint8Array, Uint8Array>();
+    const logger = {
+      warn: vi.fn(),
+    };
+
+    const stream = createLoggedNdJsonStream(output.writable, input.readable, {
+      logger: asInternals<ReturnType<typeof createTestLogger>>(logger),
+      provider: "antigravity",
+    });
+    const reader = stream.readable.getReader();
+    const writer = input.writable.getWriter();
+
+    const chunk = Buffer.alloc(64 * 1024, "x");
+    const writeOversized = (async () => {
+      await writer.write(Buffer.from('{"jsonrpc":"2.0","method":"session/update","params":"'));
+      for (let index = 0; index < 1025; index += 1) {
+        await writer.write(chunk);
+      }
+    })();
+
+    await expect(reader.read()).rejects.toThrow(
+      /Start a new thread or reduce the provider response size/,
+    );
+    await writeOversized.catch(() => undefined);
+    reader.releaseLock();
+  });
+
+  test("turns an oversized JSON-RPC response into a per-request error and keeps the stream open", async () => {
+    const input = new TransformStream<Uint8Array, Uint8Array>();
+    const output = new TransformStream<Uint8Array, Uint8Array>();
+    const logger = {
+      warn: vi.fn(),
+    };
+
+    const stream = createLoggedNdJsonStream(output.writable, input.readable, {
+      logger: asInternals<ReturnType<typeof createTestLogger>>(logger),
+      provider: "antigravity",
+    });
+    const reader = stream.readable.getReader();
+    const writer = input.writable.getWriter();
+
+    const chunk = Buffer.alloc(64 * 1024, "x");
+    const writeStream = (async () => {
+      await writer.write(Buffer.from('{"jsonrpc":"2.0","id":7,"result":"'));
+      for (let index = 0; index < 1025; index += 1) {
+        await writer.write(chunk);
+      }
+      await writer.write(Buffer.from('"}\n{"jsonrpc":"2.0","id":8,"result":{"ok":true}}\n'));
+      await writer.close();
+    })();
+
+    const first = await reader.read();
+    expect(first.value).toEqual({
+      jsonrpc: "2.0",
+      id: 7,
+      error: {
+        code: -32603,
+        message: expect.stringMatching(/Start a new thread or reduce the provider response size/),
+      },
+    });
+    const second = await reader.read();
+    expect(second.value).toEqual({ jsonrpc: "2.0", id: 8, result: { ok: true } });
+
+    await writeStream;
+    reader.releaseLock();
+  });
 });
 
 describe("ACPAgentSession terminal tools", () => {
@@ -1084,6 +1184,152 @@ describe("ACP selection validity helpers", () => {
       hasAvailableModels: true,
     });
     expect(result.configOption?.id).toBe("model");
+  });
+});
+
+describe("ACP search tool details", () => {
+  function completedSearchDetail(
+    start: Record<string, unknown>,
+    end: Record<string, unknown>,
+  ): unknown {
+    const internals = asInternals<ACPSessionInternals>(createSession());
+    internals.translateSessionUpdate({
+      sessionUpdate: "tool_call",
+      toolCallId: "ws-1",
+      kind: "search",
+      status: "in_progress",
+      title: "Web search:",
+      ...start,
+    } as SessionUpdate);
+    const events = internals.translateSessionUpdate({
+      sessionUpdate: "tool_call_update",
+      toolCallId: "ws-1",
+      status: "completed",
+      ...end,
+    } as SessionUpdate);
+    const last = events.at(-1);
+    if (last?.type !== "timeline" || last.item.type !== "tool_call") {
+      throw new Error("Expected a tool call timeline item");
+    }
+    return last.item.detail;
+  }
+
+  test("reads a Grok web search query and its sources", () => {
+    const detail = completedSearchDetail(
+      { rawInput: { variant: "WebSearch", backend: true } },
+      {
+        title: "Web search:",
+        rawOutput: {
+          action: {
+            type: "search",
+            query: "react native onLayout nativeEvent",
+            sources: [
+              { type: "url", url: "https://reactnative.dev/docs/layoutevent" },
+              { type: "url", url: "https://stackoverflow.com/questions/56738500" },
+              { type: "url", url: "https://reactnative.dev/docs/layoutevent" },
+            ],
+          },
+          id: "ws-1",
+          status: "completed",
+        },
+      },
+    );
+    expect(detail).toEqual({
+      type: "search",
+      query: "react native onLayout nativeEvent",
+      toolName: "web_search",
+      webResults: [
+        {
+          title: "https://reactnative.dev/docs/layoutevent",
+          url: "https://reactnative.dev/docs/layoutevent",
+        },
+        {
+          title: "https://stackoverflow.com/questions/56738500",
+          url: "https://stackoverflow.com/questions/56738500",
+        },
+      ],
+    });
+  });
+
+  test("shows the page a Grok open_page action opened", () => {
+    const detail = completedSearchDetail(
+      { rawInput: { variant: "WebSearch", backend: true } },
+      {
+        rawOutput: {
+          action: { type: "open_page", url: "https://reactnative.dev/docs/view" },
+          id: "ws-1",
+          status: "completed",
+        },
+      },
+    );
+    expect(detail).toEqual({
+      type: "search",
+      query: "https://reactnative.dev/docs/view",
+      toolName: "web_search",
+      webResults: [
+        { title: "https://reactnative.dev/docs/view", url: "https://reactnative.dev/docs/view" },
+      ],
+    });
+  });
+
+  test("lists web resource_link content blocks as results", () => {
+    const detail = completedSearchDetail(
+      { title: "Search the web", rawInput: { query: "acp spec" } },
+      {
+        content: [
+          {
+            type: "content",
+            content: {
+              type: "resource_link",
+              uri: "https://agentclientprotocol.com/",
+              name: "ACP",
+            },
+          },
+          {
+            type: "content",
+            content: {
+              type: "resource_link",
+              uri: "https://github.com/agentclientprotocol",
+              name: "repo",
+              title: "ACP on GitHub",
+            },
+          },
+        ],
+      },
+    );
+    expect(detail).toEqual({
+      type: "search",
+      query: "acp spec",
+      toolName: "web_search",
+      content: "https://agentclientprotocol.com/\nACP on GitHub",
+      webResults: [
+        { title: "ACP", url: "https://agentclientprotocol.com/" },
+        { title: "ACP on GitHub", url: "https://github.com/agentclientprotocol" },
+      ],
+    });
+  });
+
+  test("keeps a file search as a plain search", () => {
+    const detail = completedSearchDetail(
+      { title: "Find a.ts", rawInput: { pattern: "*.ts" } },
+      {
+        content: [
+          {
+            type: "content",
+            content: { type: "resource_link", uri: "file:///repo/a.ts", name: "a.ts" },
+          },
+          { type: "content", content: { type: "text", text: "a.ts:1" } },
+        ],
+        locations: [{ path: "/repo/a.ts" }],
+      },
+    );
+    expect(detail).toEqual({
+      type: "search",
+      query: "*.ts",
+      toolName: "search",
+      content: "file:///repo/a.ts\na.ts:1",
+      filePaths: ["/repo/a.ts"],
+    });
   });
 });
 
@@ -2117,6 +2363,117 @@ describe("deriveModelDefinitionsFromACP", () => {
       },
     ]);
   });
+
+  test("gives a model that reports its own reasoning levels those levels and default", () => {
+    const models = deriveModelDefinitionsFromACP(
+      "acp",
+      {
+        currentModelId: "startup",
+        availableModels: [
+          { modelId: "startup", name: "Startup" },
+          {
+            modelId: "other",
+            name: "Other",
+            _meta: {
+              reasoningEffort: "xhigh",
+              reasoningEfforts: [
+                { id: "high", label: "High" },
+                { id: "xhigh", label: "Extra high" },
+              ],
+            },
+          },
+        ],
+      },
+      [selectConfigOption("thought_level", ["none", "low"], "low")],
+    );
+
+    expect(models[0]).toMatchObject({
+      thinkingOptions: [{ id: "none" }, { id: "low" }],
+      defaultThinkingOptionId: "low",
+    });
+    expect(models[1]).toMatchObject({
+      thinkingOptions: [
+        { id: "high", label: "High", isDefault: false },
+        { id: "xhigh", label: "Extra high", isDefault: true },
+      ],
+      defaultThinkingOptionId: "xhigh",
+    });
+  });
+
+  test("uses the wire value and a model's marked default when no reasoningEffort is provided", () => {
+    const models = deriveModelDefinitionsFromACP("acp", {
+      currentModelId: "current",
+      availableModels: [
+        {
+          modelId: "current",
+          name: "Current",
+          _meta: {
+            reasoningEfforts: [
+              {
+                id: "display-id",
+                value: "wire/id@large",
+                label: "Custom",
+                default: true,
+              },
+            ],
+          },
+        },
+      ],
+    });
+
+    expect(models[0]).toMatchObject({
+      thinkingOptions: [{ id: "wire/id@large", label: "Custom", isDefault: true }],
+      defaultThinkingOptionId: "wire/id@large",
+    });
+  });
+
+  test.each([{ supportsReasoningEffort: false }, { reasoningEfforts: [] }])(
+    "shows no thinking options for a model that reports none: %j",
+    (metadata) => {
+      const models = deriveModelDefinitionsFromACP(
+        "acp",
+        {
+          currentModelId: "current",
+          availableModels: [{ modelId: "current", name: "Current", _meta: metadata }],
+        },
+        [selectConfigOption("thought_level", ["low", "high"], "high")],
+      );
+
+      expect(models[0].thinkingOptions).toBeUndefined();
+      expect(models[0].defaultThinkingOptionId).toBeUndefined();
+    },
+  );
+
+  test.each([
+    { supportsReasoningEffort: true },
+    { reasoningEfforts: [{ id: "high", label: "High", description: 42 }] },
+    {
+      reasoningEfforts: [
+        { id: "high", label: "High" },
+        { id: "high", label: "Duplicate" },
+      ],
+    },
+  ])(
+    "keeps session thinking options when a model's reasoning table is unusable: %j",
+    (metadata) => {
+      const models = deriveModelDefinitionsFromACP(
+        "acp",
+        {
+          currentModelId: "default",
+          availableModels: [
+            { modelId: "default", name: "Default" },
+            { modelId: "other", name: "Other", _meta: metadata },
+          ],
+        },
+        [selectConfigOption("thought_level", ["off", "on"], "on")],
+      );
+
+      expect(models[1]).toMatchObject({
+        thinkingOptions: [{ id: "off" }, { id: "on" }],
+        defaultThinkingOptionId: "on",
+      });
+    },
+  );
 });
 
 describe("ACPAgentClient modelTransformer", () => {
@@ -2174,6 +2531,165 @@ describe("ACPAgentClient modelTransformer", () => {
 });
 
 describe("ACPAgentClient catalog discovery without a model resolver", () => {
+  test.each(["magpie/workbuddy/deepseek-v4.1-flash", "grok-4.7"])(
+    "reads each exact model's reasoning metadata through the ACP response schema with default %s without switching models",
+    async (currentModelId) => {
+      const requests: string[] = [];
+      const response: NewSessionResponse = {
+        sessionId: "catalog-session",
+        models: {
+          currentModelId,
+          availableModels: [
+            {
+              modelId: "grok-4.7",
+              name: "Grok 4.7",
+              _meta: {
+                supportsReasoningEffort: true,
+                reasoningEffort: "high",
+                reasoningEfforts: [
+                  { id: "xhigh", value: "xhigh", label: "Extra High", default: false },
+                  { id: "high", value: "high", label: "High", default: true },
+                  { id: "medium", value: "medium", label: "Medium", default: false },
+                  { id: "low", value: "low", label: "Low", default: false },
+                ],
+              },
+            },
+            {
+              modelId: "magpie/codex/gpt-6.1-sol",
+              name: "Sol",
+              _meta: {
+                supportsReasoningEffort: true,
+                reasoningEffort: "low",
+                reasoningEfforts: [
+                  { id: "low", value: "low", label: "Low", description: null, default: false },
+                  { id: "medium", value: "medium", label: "Medium", default: false },
+                  { id: "high", value: "high", label: "High", default: false },
+                  { id: "xhigh", value: "xhigh", label: "X-High", default: false },
+                  { id: "max", value: "max", label: "Max", default: false },
+                ],
+              },
+            },
+            {
+              modelId: "magpie/workbuddy/deepseek-v4.1-flash",
+              name: "DeepSeek",
+              _meta: {
+                supportsReasoningEffort: true,
+                reasoningEffort: "high",
+                reasoningEfforts: [
+                  { id: "none", value: "none", label: "None", default: false },
+                  { id: "low", value: "low", label: "Low", default: false },
+                  { id: "high", value: "high", label: "High", default: false },
+                  { id: "max", value: "max", label: "Max", default: false },
+                ],
+              },
+            },
+          ],
+        },
+        configOptions: [
+          selectConfigOption(
+            "thought_level",
+            currentModelId === "grok-4.7"
+              ? ["xhigh", "high", "medium", "low"]
+              : ["none", "low", "high", "max"],
+            currentModelId === "grok-4.7" ? "medium" : "high",
+          ),
+          selectConfigOption("mode", ["https://example.com/modes#agent"]),
+        ],
+      };
+      const clientToAgent = new TransformStream<Uint8Array, Uint8Array>();
+      const agentToClient = new TransformStream<Uint8Array, Uint8Array>();
+      const agent: Agent = {
+        async initialize() {
+          return { protocolVersion: PROTOCOL_VERSION, agentCapabilities: {} };
+        },
+        async newSession({ cwd }) {
+          requests.push(`session/new:${cwd}`);
+          return response;
+        },
+        async setSessionConfigOption() {
+          throw new Error("Catalog discovery must not change the selected model");
+        },
+        async prompt() {
+          throw new Error("Catalog discovery must not send a prompt");
+        },
+        async authenticate() {},
+        async cancel() {},
+      };
+      const agentConnection = new AgentSideConnection(
+        () => agent,
+        ndJsonStream(agentToClient.writable, clientToAgent.readable),
+      );
+      const connection = new ClientSideConnection(
+        () => ({
+          async requestPermission() {
+            return { outcome: { outcome: "cancelled" } };
+          },
+          async sessionUpdate() {},
+        }),
+        ndJsonStream(clientToAgent.writable, agentToClient.readable),
+      );
+      const initialize = await connection.initialize({ protocolVersion: PROTOCOL_VERSION });
+      class CatalogClient extends GenericACPAgentClient {
+        protected override async spawnProcess(): Promise<SpawnedACPProcess> {
+          return { child: createProbeChildStub(), connection, initialize };
+        }
+        protected override async closeProbe(): Promise<void> {
+          requests.push("close");
+        }
+      }
+      const client = new CatalogClient({
+        logger: createTestLogger(),
+        command: ["test-acp"],
+        providerId: "grok",
+      });
+
+      const catalog = await client.fetchCatalog({
+        scope: "workspace",
+        cwd: "/tmp/sc/.worktrees/model-options",
+        force: false,
+      });
+
+      const modelOptions = [];
+      for (const model of catalog.models) {
+        modelOptions.push({
+          id: model.id,
+          isDefault: model.isDefault,
+          thinking: model.thinkingOptions?.map((option) => option.id),
+          defaultThinkingOptionId: model.defaultThinkingOptionId,
+        });
+      }
+      expect(modelOptions).toEqual([
+        {
+          id: "grok-4.7",
+          isDefault: currentModelId === "grok-4.7",
+          thinking: ["xhigh", "high", "medium", "low"],
+          defaultThinkingOptionId: currentModelId === "grok-4.7" ? "medium" : "high",
+        },
+        {
+          id: "magpie/codex/gpt-6.1-sol",
+          isDefault: false,
+          thinking: ["low", "medium", "high", "xhigh", "max"],
+          defaultThinkingOptionId: "low",
+        },
+        {
+          id: "magpie/workbuddy/deepseek-v4.1-flash",
+          isDefault: currentModelId === "magpie/workbuddy/deepseek-v4.1-flash",
+          thinking: ["none", "low", "high", "max"],
+          defaultThinkingOptionId: "high",
+        },
+      ]);
+      expect(catalog.models[1].thinkingOptions?.[0]).toMatchObject({
+        id: "low",
+        label: "Low",
+        isDefault: true,
+        description: undefined,
+      });
+      expect(catalog.modes.map(({ id }) => id)).toEqual(["https://example.com/modes#agent"]);
+      expect(requests).toEqual(["session/new:/tmp/sc/.worktrees/model-options", "close"]);
+      expect(agentConnection.signal.aborted).toBe(false);
+    },
+  );
+
   test("never switches models during catalog discovery even with multiple models and a thinking picker", async () => {
     // Model discovery extensions live on providers that opt in. The base
     // client ships no catalog model resolver, so a slow or nonconforming ACP can't
@@ -3340,6 +3856,92 @@ describe("ACPAgentSession", () => {
     );
 
     expect(asInternals<ACPSessionInternals>(session).acpMcpServers()).toEqual([]);
+  });
+
+  test("gates HTTP MCP servers and supportsHttpMcpServers on agentCapabilities.mcpCapabilities.http without breaking stdio MCP", async () => {
+    const newSession = vi.fn().mockResolvedValue({
+      sessionId: "acp-http-cap-session",
+      modes: null,
+      models: null,
+      configOptions: [],
+    });
+
+    class CapabilityTestSession extends ACPAgentSession {
+      constructor(
+        private readonly httpCap: boolean | undefined,
+        config: AgentSessionConfig,
+      ) {
+        super(config, {
+          provider: "test-acp",
+          logger: createTestLogger(),
+          defaultCommand: ["test-acp", "serve"],
+          defaultModes: [],
+          capabilities: {
+            supportsStreaming: true,
+            supportsSessionPersistence: true,
+            supportsDynamicModes: true,
+            supportsMcpServers: true,
+            supportsReasoningStream: true,
+            supportsToolInvocations: true,
+          },
+        });
+      }
+
+      protected override async spawnProcess(): Promise<SpawnedACPProcess> {
+        return {
+          child: createProbeChildStub(),
+          connection: {
+            newSession,
+          } as unknown as ClientSideConnection,
+          initialize: {
+            protocolVersion: PROTOCOL_VERSION,
+            agentCapabilities:
+              this.httpCap === undefined ? {} : { mcpCapabilities: { http: this.httpCap } },
+          },
+        };
+      }
+    }
+
+    const mcpServers: AgentSessionConfig["mcpServers"] = {
+      paseo: { type: "http", url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1" },
+      local: { type: "stdio", command: "node", args: ["mcp.js"] },
+    };
+
+    const unsupported = new CapabilityTestSession(false, {
+      provider: "test-acp",
+      cwd: "/tmp/paseo-acp-test",
+      mcpServers,
+    });
+    await unsupported.initializeNewSession();
+
+    expect(unsupported.capabilities.supportsMcpServers).toBe(true);
+    expect(unsupported.capabilities.supportsHttpMcpServers).toBe(false);
+    expect(newSession).toHaveBeenLastCalledWith({
+      cwd: "/tmp/paseo-acp-test",
+      mcpServers: [{ name: "local", command: "node", args: ["mcp.js"], env: [] }],
+    });
+
+    const supported = new CapabilityTestSession(true, {
+      provider: "test-acp",
+      cwd: "/tmp/paseo-acp-test",
+      mcpServers,
+    });
+    await supported.initializeNewSession();
+
+    expect(supported.capabilities.supportsMcpServers).toBe(true);
+    expect(supported.capabilities.supportsHttpMcpServers).toBe(true);
+    expect(newSession).toHaveBeenLastCalledWith({
+      cwd: "/tmp/paseo-acp-test",
+      mcpServers: [
+        {
+          type: "http",
+          name: "paseo",
+          url: "http://127.0.0.1:6767/mcp/agents?callerAgentId=agent-1",
+          headers: [],
+        },
+        { name: "local", command: "node", args: ["mcp.js"], env: [] },
+      ],
+    });
   });
 
   test("summarizes JSON-RPC error details without stringifying objects", () => {
@@ -5831,7 +6433,8 @@ describe("ACPAgentSession interrupt settlement and hung-cancel retirement (#3256
       resumeMode: "load",
       responsiveDelayMs: 60,
     });
-    const session = createLiveSession(dir, scriptPath, { interruptGraceMs: 500 });
+    // The default grace: a short one expires on a slow runner and retires the child under test.
+    const session = createLiveSession(dir, scriptPath);
     const events: AgentStreamEvent[] = [];
     session.subscribe((event) => events.push(event));
 
@@ -5858,7 +6461,7 @@ describe("ACPAgentSession interrupt settlement and hung-cancel retirement (#3256
       expect(pids).toEqual([firstPid]);
     } finally {
       await session.close();
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
 
@@ -5952,7 +6555,7 @@ describe("ACPAgentSession interrupt settlement and hung-cancel retirement (#3256
         ).toBe(true);
       } finally {
         await Promise.all(manager.listAgents().map((item) => manager.closeAgent(item.id)));
-        await rm(dir, { recursive: true, force: true });
+        await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
       }
     },
   );
@@ -6000,9 +6603,152 @@ describe("ACPAgentSession interrupt settlement and hung-cancel retirement (#3256
       );
     } finally {
       await session.close();
-      await rm(dir, { recursive: true, force: true });
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
     }
   });
+
+  test("fails only the affected session when history replay emits an oversized notification line", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "paseo-acp-oversized-replay-"));
+    const agentScript = path.join(dir, "agent.mjs");
+    const pidFile = path.join(dir, "agent.pid");
+    await writeFile(
+      agentScript,
+      `
+import { writeFileSync } from "node:fs";
+import { createInterface } from "node:readline";
+writeFileSync(${JSON.stringify(pidFile)}, String(process.pid));
+const lines = createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { protocolVersion: msg.params.protocolVersion, agentCapabilities: { loadSession: true } },
+    }) + "\\n");
+  } else if (msg.method === "session/load") {
+    const chunk = Buffer.alloc(64 * 1024, "x").toString("utf8");
+    process.stdout.write('{"jsonrpc":"2.0","method":"session/update","params":{"sessionId":"s1","update":{"sessionUpdate":"agent_message_chunk","content":{"type":"text","text":"');
+    for (let i = 0; i < 1025; i += 1) process.stdout.write(chunk);
+    process.stdout.write('"}}}}\\n');
+  }
+});
+`,
+    );
+    const session = new ACPAgentSession(
+      { provider: "oversized-acp", cwd: dir },
+      {
+        provider: "oversized-acp",
+        logger: createTestLogger(),
+        defaultCommand: [process.execPath, agentScript],
+        defaultModes: [],
+        capabilities: { supportsStreaming: true, supportsSessionPersistence: true },
+        handle: { provider: "oversized-acp", sessionId: "s1" },
+        resumePurpose: "history",
+      },
+    );
+    try {
+      await expect(session.initializeResumedSession()).rejects.toThrow(
+        /Start a new thread or reduce the provider response size/,
+      );
+      const pid = Number(await readFile(pidFile, "utf8"));
+      await vi.waitFor(() => expect(isProcessAlive(pid)).toBe(false), { timeout: 3_000 });
+    } finally {
+      await session.close();
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 15_000);
+
+  test("fails only the prompt turn when an ACP response exceeds 64 MiB and keeps the session open", async () => {
+    const dir = await mkdtemp(path.join(tmpdir(), "paseo-acp-oversized-response-"));
+    const agentScript = path.join(dir, "agent.mjs");
+    await writeFile(
+      agentScript,
+      `
+import { createInterface } from "node:readline";
+const lines = createInterface({ input: process.stdin });
+lines.on("line", (line) => {
+  const msg = JSON.parse(line);
+  if (msg.method === "initialize") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { protocolVersion: msg.params.protocolVersion, agentCapabilities: {} },
+    }) + "\\n");
+  } else if (msg.method === "session/new") {
+    process.stdout.write(JSON.stringify({
+      jsonrpc: "2.0",
+      id: msg.id,
+      result: { sessionId: "s1" },
+    }) + "\\n");
+  } else if (msg.method === "session/prompt") {
+    const promptText = msg.params?.prompt?.[0]?.text ?? "";
+    if (promptText === "oversized-response") {
+      const chunk = Buffer.alloc(64 * 1024, "x").toString("utf8");
+      process.stdout.write('{"jsonrpc":"2.0","id":' + JSON.stringify(msg.id) + ',"result":{"stopReason":"end_turn","extra":"');
+      for (let i = 0; i < 1025; i += 1) process.stdout.write(chunk);
+      process.stdout.write('"}}\\n');
+    } else {
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        method: "session/update",
+        params: {
+          sessionId: "s1",
+          update: { sessionUpdate: "agent_message_chunk", content: { type: "text", text: "still alive" } },
+        },
+      }) + "\\n");
+      process.stdout.write(JSON.stringify({
+        jsonrpc: "2.0",
+        id: msg.id,
+        result: { stopReason: "end_turn" },
+      }) + "\\n");
+    }
+  }
+});
+`,
+    );
+    const session = new ACPAgentSession(
+      { provider: "oversized-acp", cwd: dir },
+      {
+        provider: "oversized-acp",
+        logger: createTestLogger(),
+        defaultCommand: [process.execPath, agentScript],
+        defaultModes: [],
+        capabilities: { supportsStreaming: true },
+      },
+    );
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    try {
+      await session.initializeNewSession();
+      const first = await session.startTurn("oversized-response");
+      await vi.waitFor(
+        () =>
+          expect(terminalEvents(events)).toContainEqual(
+            expect.objectContaining({
+              type: "turn_failed",
+              turnId: first.turnId,
+              error: expect.stringMatching(
+                /Start a new thread or reduce the provider response size/,
+              ),
+            }),
+          ),
+        { timeout: 10_000 },
+      );
+
+      const second = await session.startTurn("normal");
+      await vi.waitFor(
+        () =>
+          expect(terminalEvents(events)).toContainEqual(
+            expect.objectContaining({ type: "turn_completed", turnId: second.turnId }),
+          ),
+        { timeout: 5_000 },
+      );
+    } finally {
+      await session.close();
+      await rm(dir, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+    }
+  }, 15_000);
 
   test("waits a full 10s default grace window before escalating a slow cancel", async () => {
     vi.useFakeTimers();
