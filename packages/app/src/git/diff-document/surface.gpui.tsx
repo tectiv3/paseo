@@ -71,7 +71,7 @@ interface FileSectionProps {
 }
 
 function FileSection({ file, fileIndex, surface, code }: FileSectionProps) {
-  const isCollapsed = surface.collapsedFilePaths.has(file.path);
+  const isCollapsed = !surface.expandedFilePaths.has(file.path);
   const section = useMemo(
     () => ({ file, fileIndex, path: file.path, isCollapsed }),
     [file, fileIndex, isCollapsed],

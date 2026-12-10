@@ -779,7 +779,10 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
       />
       {!historyStartPaginationState.visible ? (
         <View pointerEvents="none" style={initialFillStyle}>
-          <LoadingState testID="agent-initial-fill" title={t("agentPanel.states.loadingHistory")} />
+          <LoadingState
+            testID="agent-initial-fill"
+            accessibilityLabel={t("agentPanel.states.loadingHistory")}
+          />
         </View>
       ) : null}
     </View>

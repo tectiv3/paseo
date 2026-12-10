@@ -92,7 +92,7 @@ import { useOwnsWindowChromeCorner, WindowChromeSafeArea } from "@/utils/desktop
 import { useCloseAgentListGesture } from "@/mobile-panels/gestures";
 import { useLeftPanelWidth } from "@/mobile-panels/provider";
 import { MobilePanelOverlay } from "@/mobile-panels/presentation";
-import { buildSettingsRoute } from "@/utils/host-routes";
+import { buildSettingsRoute, buildSettingsSectionRoute } from "@/utils/host-routes";
 import { openHostOverview } from "@/navigation/settings-navigation";
 import { UsageSidebarItem, UsageSidebarRoot, useUsageSummary, useOpenSidebarUsage } from "@/usage";
 import { SidebarAgentListSkeleton } from "./sidebar-agent-list-skeleton";
@@ -128,6 +128,7 @@ interface SidebarSharedProps {
   handleSettings: () => void;
   labels: SidebarLabels;
   handleAddHost: () => void;
+  handleManageHosts: () => void;
   handleOpenHostSettings: (serverId: string) => void;
 }
 
@@ -214,6 +215,11 @@ export const LeftSidebar = memo(function LeftSidebar({
 
   const handleAddHost = useAddHost();
 
+  const handleManageHosts = useCallback(() => {
+    showMobileAgent();
+    router.push(buildSettingsSectionRoute("hosts"));
+  }, [showMobileAgent]);
+
   const handleOpenHostSettings = useCallback(
     (serverId: string) => {
       showMobileAgent();
@@ -259,6 +265,7 @@ export const LeftSidebar = memo(function LeftSidebar({
     handleImportSession: openImportSession,
     handleSettings,
     handleAddHost,
+    handleManageHosts,
     handleOpenHostSettings,
   };
 
@@ -422,6 +429,7 @@ function SidebarFooter({
   handleSettings,
   labels,
   handleAddHost,
+  handleManageHosts,
   handleOpenHostSettings,
   onBeforeNavigate,
 }: {
@@ -435,6 +443,7 @@ function SidebarFooter({
     usage: string;
   };
   handleAddHost: () => void;
+  handleManageHosts: () => void;
   handleOpenHostSettings: (serverId: string) => void;
   onBeforeNavigate?: () => void;
 }) {
@@ -494,6 +503,7 @@ function SidebarFooter({
               onAddProject={handleOpenProject}
               onSettings={handleSettings}
               onAddHost={handleAddHost}
+              onManageHosts={handleManageHosts}
               onOpenHostSettings={handleOpenHostSettings}
             />
           ) : null}
@@ -581,6 +591,7 @@ function MobileSidebar({
   handleSettings,
   labels,
   handleAddHost,
+  handleManageHosts,
   handleOpenHostSettings,
   insetsTop,
   insetsBottom,
@@ -692,6 +703,7 @@ function MobileSidebar({
           handleSettings={handleSettings}
           labels={labels}
           handleAddHost={handleAddHost}
+          handleManageHosts={handleManageHosts}
           handleOpenHostSettings={handleOpenHostSettings}
           onBeforeNavigate={closeSidebar}
         />
@@ -722,6 +734,7 @@ function DesktopSidebar({
   handleSettings,
   labels,
   handleAddHost,
+  handleManageHosts,
   handleOpenHostSettings,
   insetsTop,
   active,
@@ -897,6 +910,7 @@ function DesktopSidebar({
             handleSettings={handleSettings}
             labels={labels}
             handleAddHost={handleAddHost}
+            handleManageHosts={handleManageHosts}
             handleOpenHostSettings={handleOpenHostSettings}
             onBeforeNavigate={closeSidebar}
           />
