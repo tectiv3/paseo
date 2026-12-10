@@ -54,8 +54,9 @@ const GREETING_FILE: ParsedDiffFile = {
 };
 
 function renderSurface(overrides: Partial<DiffSurfaceProps> = {}): string {
+  const files = overrides.files ?? [GREETING_FILE];
   const props = {
-    files: [GREETING_FILE],
+    files,
     mode: { kind: "commit" },
     displayPreferences: {
       layout: "unified",
@@ -65,7 +66,8 @@ function renderSurface(overrides: Partial<DiffSurfaceProps> = {}): string {
     },
     palette: PALETTE,
     headerTypography: { family: "Inter", size: 14, statSize: 12 },
-    collapsedFilePaths: new Set<string>(),
+    // The fork's surface carries the expanded set, so "nothing collapsed" is every file listed.
+    expandedFilePaths: new Set<string>(files.map((file) => file.path)),
     onToggleFile: () => {},
     selectedPath: null,
     onSelectPath: () => {},
@@ -128,7 +130,7 @@ describe("GPUI DiffSurface", () => {
   });
 
   it("hides the body of a collapsed file", () => {
-    const markup = renderSurface({ collapsedFilePaths: new Set(["src/greeting.ts"]) });
+    const markup = renderSurface({ expandedFilePaths: new Set<string>() });
 
     expect(markup).toContain("greeting.ts");
     expect(markup).not.toContain("const greeting = prefix;");

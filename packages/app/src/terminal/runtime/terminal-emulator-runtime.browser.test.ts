@@ -743,18 +743,18 @@ describe("terminal emulator runtime in a real browser", () => {
     mounted.terminalKeys.length = 0;
     mounted.inputs.length = 0;
 
-    const { DEFAULT_BINDINGS } = await import("@/keyboard/keyboard-shortcuts");
+    const { createRecordingCoreRegistries } = await import("@/core-actions/testing");
     const { createKeyboardPipeline } = await import("@/keyboard/internal/pipeline");
     const { createOverlayRegistry } = await import("@/keyboard/internal/overlays");
     const { attachDomKeyboardSource } = await import("@/keyboard/internal/sources/dom.web");
-    const dispatched: Array<{ action: string; scope: string }> = [];
+    const core = createRecordingCoreRegistries();
+    const handled: Array<{ actionId: string | null; scope: string }> = [];
     const pipeline = createKeyboardPipeline({
       getContext: () => ({ isMac: true, usesDesktopBindings: true, commandCenterOpen: false }),
-      getBindings: () => DEFAULT_BINDINGS,
+      keybindings: core.keybindings,
       isCapturing: () => false,
-      dispatch: (match, input) => {
-        dispatched.push({ action: match.action, scope: input.focusScope });
-        return true;
+      handled: (result, input) => {
+        handled.push({ actionId: result.binding?.actionId ?? null, scope: input.focusScope });
       },
       overlays: createOverlayRegistry(),
     });
@@ -764,6 +764,8 @@ describe("terminal emulator runtime in a real browser", () => {
       blur() {},
       commandCenterOpen: () => false,
       subscribeCommandCenter: () => () => {},
+      activeScopes: () => core.scopes.getActiveScopes(),
+      subscribeScopes: (listener) => core.scopes.subscribe(listener),
     });
     const canceled = (() => {
       try {
@@ -771,12 +773,15 @@ describe("terminal emulator runtime in a real browser", () => {
       } finally {
         detach();
         pipeline.dispose();
+        core.keybindings.dispose();
       }
     })();
     await nextFrame();
 
     // The keyboard scope resolved to the terminal, and the chord still reached the app.
-    expect(dispatched).toEqual([{ action: "workspace.pane.maximize-toggle", scope: "terminal" }]);
+    expect(handled).toEqual([
+      { actionId: "paseo/workspace.pane.maximize-toggle", scope: "terminal" },
+    ]);
     expect(canceled).toBe(true);
     // xterm's own handler never ran, so nothing followed the chord into the shell.
     expect(mounted.terminalKeys).toEqual([]);

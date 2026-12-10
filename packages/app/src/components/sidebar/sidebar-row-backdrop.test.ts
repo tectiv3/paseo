@@ -12,8 +12,8 @@ describe("getSidebarRowBackdrop", () => {
     expect(getSidebarRowBackdrop({ isHovered: true })).toBe("surfaceSidebarHover");
   });
 
-  it("uses the selected sidebar surface when pressed or dragging", () => {
-    expect(getSidebarRowBackdrop({ isHighlighted: true })).toBe("surfaceSidebarSelected");
-    expect(getSidebarRowBackdrop({ isDragging: true })).toBe("surfaceSidebarSelected");
+  it("uses the pressed surface while pressed or dragging", () => {
+    expect(getSidebarRowBackdrop({ isPressed: true })).toBe("surface2");
+    expect(getSidebarRowBackdrop({ isDragging: true })).toBe("surface2");
   });
 });

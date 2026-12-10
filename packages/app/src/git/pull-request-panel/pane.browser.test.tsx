@@ -322,7 +322,6 @@ describe("pull request pane Markdown safety and forge shorthand", () => {
                 <ForgeShorthandProvider
                   forge="github"
                   remoteUrl="https://github.com/acme/widgets.git"
-                  forgeWeb={null}
                 >
                   <PullRequestPane
                     serverId="server-1"

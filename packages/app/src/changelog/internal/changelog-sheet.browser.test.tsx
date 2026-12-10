@@ -93,11 +93,7 @@ describe("changelog Markdown safety", () => {
             workspaceRoot="/repo"
             client={fakeClient}
           >
-            <ForgeShorthandProvider
-              forge="github"
-              remoteUrl="https://github.com/acme/widgets.git"
-              forgeWeb={null}
-            >
+            <ForgeShorthandProvider forge="github" remoteUrl="https://github.com/acme/widgets.git">
               <ChangelogBody
                 state={CHANGELOG_FIXTURE_STATE}
                 shownReleases={2}
