@@ -6,6 +6,7 @@ import { readSandboxState } from "../../../sandbox/sandbox-state.js";
 import { resolveCodexHomeDir } from "./codex/home-dir.js";
 import { CodexBackgroundInventory } from "./codex/background-inventory.js";
 import {
+  AgentTurnStartCanceledError,
   getAgentStreamEventTurnId,
   type AgentPermissionAction,
   type AgentCapabilityFlags,
@@ -71,6 +72,7 @@ import {
 import { normalizeCodexFilePath } from "./codex/tool-call-detail-parser.js";
 import {
   buildProviderUsageLaunch,
+  defaultProviderExecutableError,
   checkProviderLaunchAvailable,
   createProviderEnv,
   createProviderEnvSpec,
@@ -639,7 +641,7 @@ export function codexMicrosoftStoreBinaryCandidates(
     .sort();
 }
 
-export async function findCodexMicrosoftStoreBinary(): Promise<string | null> {
+export async function findCodexMicrosoftStoreBinary(probe = true): Promise<string | null> {
   if (process.platform !== "win32") {
     return null;
   }
@@ -657,7 +659,7 @@ export async function findCodexMicrosoftStoreBinary(): Promise<string | null> {
   }
 
   for (const candidate of codexMicrosoftStoreBinaryCandidates(packageRoot, entries)) {
-    if (await probeExecutable(candidate)) {
+    if (probe ? await probeExecutable(candidate) : await findExecutable(candidate, { probe })) {
       return candidate;
     }
   }
@@ -677,8 +679,13 @@ async function resolveCodexLaunchPrefix(
   const launch = await resolveCodexLaunch(runtimeSettings);
   const availability = await checkCodexLaunchAvailable(launch);
   if (!availability.available) {
-    throw new Error(
+    if (launch.source === "override") {
+      throw new Error(`Codex command '${launch.command}' not found`);
+    }
+    throw await defaultProviderExecutableError(
+      launch.command,
       "Codex binary not found. Install the Codex CLI (https://github.com/openai/codex) and ensure it is available in your shell PATH.",
+      () => findCodexMicrosoftStoreBinary(false),
     );
   }
   return {
@@ -4943,7 +4950,7 @@ export class CodexAppServerAgentSession implements AgentSession {
       // outlives it into the new turn.
       await this.waitForInterruptedTurnCleanup();
       if (pendingStart.cancelRequested) {
-        throw new Error("Codex turn start was interrupted before reaching Codex");
+        throw new AgentTurnStartCanceledError();
       }
       await this.client.request("turn/start", turnStart.params, TURN_START_TIMEOUT_MS);
       return { turnId };
