@@ -1,4 +1,5 @@
 import { mapCustomMessageToToolCall } from "../custom-message.js";
+import { modelDisplayLabel } from "../model-label.js";
 import { resolvePiAgentDir } from "./agent-dir.js";
 import {
   MessageContentStream,
@@ -380,6 +381,10 @@ function normalizePiModelLabel(label: string): string {
   return normalizedLabel.slice(vendorSeparatorIndex + 2).trim();
 }
 
+// Kept for the ACP `modelTransformer` hook, which hands this function labels that ACP derived
+// from `modelId` and therefore still carry the upstream provider path. Pi's own catalog does not
+// need it: `mapPiModel` labels entries with `modelDisplayLabel`, and re-splitting that label here
+// would truncate free-text names containing a slash ("... 52/56").
 export function transformPiModels(models: AgentModelDefinition[]): AgentModelDefinition[] {
   return models.map((model) => {
     if (!model.label.includes("/")) {
@@ -1446,7 +1451,7 @@ function mapPiModel(model: PiModel, provider: AgentProvider): AgentModelDefiniti
   return {
     provider,
     id: `${model.provider}/${model.id}`,
-    label: `${model.provider}/${model.name ?? model.id}`,
+    label: modelDisplayLabel(model),
     description: `${model.provider}/${model.id}`,
     metadata: {
       provider: model.provider,
@@ -3389,15 +3394,15 @@ export class PiRpcAgentClient implements AgentClient {
         "get_state",
         () => catalogSession.getState(),
       );
-      const models = transformPiModels(
-        piModels.map((model) => {
-          const mapped = mapPiModel(model, PI_PROVIDER);
-          const isConfigured =
-            model.provider === configuredModel?.provider && model.id === configuredModel?.id;
-          if (isConfigured) mapped.isDefault = true;
-          return mapped;
-        }),
-      );
+      // `mapPiModel` already derives the display label from the raw catalog entry; re-splitting
+      // the label it produced would truncate free-text names that contain a slash.
+      const models = piModels.map((model) => {
+        const mapped = mapPiModel(model, PI_PROVIDER);
+        const isConfigured =
+          model.provider === configuredModel?.provider && model.id === configuredModel?.id;
+        if (isConfigured) mapped.isDefault = true;
+        return mapped;
+      });
       return { models, modes: [] };
     } finally {
       context?.signal.removeEventListener("abort", handleAbort);
