@@ -9,9 +9,11 @@ import {
 import { z } from "zod";
 import {
   isGitHubHost,
+  normalizeHost,
   parseGitHubRemoteIdentity,
   parseGitHubRemoteUrl,
   parseGitRemoteLocation,
+  type GitRemoteLocation,
 } from "@getpaseo/protocol/git-remote";
 import { findExecutable } from "../executable-resolution/executable-resolution.js";
 import { runGitCommand } from "../utils/run-git-command.js";
@@ -988,6 +990,24 @@ interface GitHubServiceDependencies {
    * host included, which `resolveRepoSlug` leaves to `gh`.
    */
   resolveOriginRepository: (cwd: string) => Promise<string | null>;
+  /**
+   * The repository a workspace's pull requests belong to. `gh` derives it from
+   * the current branch's remote and aborts when that remote is not GitHub, so
+   * branch-level lookups name the repository explicitly instead.
+   * `host` is the host `gh` will be routed to (`null` for github.com).
+   */
+  resolvePullRequestRepository: (
+    cwd: string,
+    branch: string,
+    host: string | null,
+  ) => Promise<GitHubPullRequestRepository | null>;
+}
+
+export interface GitHubPullRequestRepository {
+  /** owner/name, as `gh --repo` expects it. */
+  slug: string;
+  /** Remote the slug was read from, or null when `GH_REPO` supplied it. */
+  remoteName: string | null;
 }
 
 export interface GitHubCommandRunnerOptions {
@@ -1082,6 +1102,11 @@ interface CreateGitHubServiceOptions {
   resolveRepoHost?: (cwd: string) => Promise<string | null>;
   resolveRepoSlug?: (cwd: string) => Promise<string | null>;
   resolveOriginRepository?: (cwd: string) => Promise<string | null>;
+  resolvePullRequestRepository?: (
+    cwd: string,
+    branch: string,
+    host: string | null,
+  ) => Promise<GitHubPullRequestRepository | null>;
 }
 
 type PullRequestCheckRunNode = z.infer<typeof PullRequestCheckRunNodeSchema>;
@@ -1156,6 +1181,8 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
     resolveRepoHost: options.resolveRepoHost ?? resolveGitHubEnterpriseHost,
     resolveRepoSlug: options.resolveRepoSlug ?? resolveGitHubSlugFromOrigin,
     resolveOriginRepository: options.resolveOriginRepository ?? resolveOriginRepositoryPath,
+    resolvePullRequestRepository:
+      options.resolvePullRequestRepository ?? resolveGitHubPullRequestRepository,
   };
   // A resolved enterprise host is cached permanently; a null resolution (no
   // host, or the auth probe said no) expires so `gh auth login --hostname`
@@ -1325,6 +1352,13 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
     return entry.resolved
       ? { settled: true, value: entry.resolved.value }
       : { settled: false, value: null };
+  }
+
+  async function resolvePullRequestRepository(
+    cwd: string,
+    branch: string,
+  ): Promise<GitHubPullRequestRepository | null> {
+    return deps.resolvePullRequestRepository(cwd, branch, await resolveRepoHostCached(cwd));
   }
 
   function resolveRepoSlugCached(cwd: string): Promise<string | null> {
@@ -2615,6 +2649,8 @@ export function createGitHubService(options: CreateGitHubServiceOptions = {}): G
             headRepositoryOwner: input.headRepositoryOwner,
             currentBranch: input.currentBranch,
             resolveOriginRepo: () => resolveRepoSlugCached(input.cwd),
+            resolveRepository: () =>
+              resolvePullRequestRepository(input.cwd, input.currentBranch ?? input.headRef),
             readRepoView: (repo) =>
               getRepoViewCached({ cwd: input.cwd, repo, force: input.force === true }),
             run,
@@ -3524,15 +3560,23 @@ function isGitHubRateLimitError(error: unknown): boolean {
 async function loadCurrentPullRequestView(
   options: CurrentPullRequestLookup & {
     resolveOriginRepo(): Promise<string | null>;
+    resolveRepository(): Promise<GitHubPullRequestRepository | null>;
     readRepoView?(repo?: string): Promise<z.infer<typeof GitHubRepoViewSchema> | null>;
     run: (args: string[], options: GitHubCommandRunnerOptions) => Promise<string>;
   },
 ): Promise<CurrentPullRequestStatus | null> {
+  // No resolvable GitHub repository means no pull request to report: the
+  // workspace stays on the unsupported/empty state instead of surfacing a gh
+  // failure that names a raw argv.
+  const repository = await options.resolveRepository();
+  if (!repository) {
+    return null;
+  }
   const fetchRepoView =
     options.readRepoView ?? ((repo?: string) => getGitHubRepoView({ ...options, repo }));
   let repoRead: ReturnType<typeof getGitHubRepoView> | undefined;
   const readRepo = () => (repoRead ??= fetchRepoView());
-  const status = await resolveCurrentPullRequestView({ ...options, readRepo });
+  const status = await resolveCurrentPullRequestView({ ...options, repository, readRepo });
   if (!status || status.state === "open") {
     return status;
   }
@@ -3549,6 +3593,7 @@ async function loadCurrentPullRequestView(
 
 async function resolveCurrentPullRequestView(
   options: CurrentPullRequestLookup & {
+    repository: GitHubPullRequestRepository;
     readRepo(): Promise<z.infer<typeof GitHubRepoViewSchema> | null>;
     run: (args: string[], options: GitHubCommandRunnerOptions) => Promise<string>;
   },
@@ -3590,6 +3635,7 @@ async function resolveCurrentPullRequestView(
   const candidates = await listCurrentPullRequestCandidates({
     cwd: options.cwd,
     headRef: options.headRef,
+    repository: options.repository,
     run: options.run,
   });
   const match = pickPullRequestCandidate({
@@ -3624,6 +3670,7 @@ async function resolveForkPullRequestView(options: {
       tryCurrentPullRequestView({
         cwd: options.cwd,
         headRef: options.headRef,
+        repository: { slug: options.repo, remoteName: null },
         run: options.run,
         args: ["pr", "view", String(number), "--repo", options.repo],
       }),
@@ -3735,10 +3782,13 @@ async function loadPullRequestGithubFacts(options: {
 async function tryCurrentPullRequestView(options: {
   cwd: string;
   headRef: string;
+  repository: GitHubPullRequestRepository;
   args?: string[];
   run: (args: string[], options: GitHubCommandRunnerOptions) => Promise<string>;
 }): Promise<ResolvedPullRequestCandidate | null> {
-  const args = options.args ?? ["pr", "view"];
+  // Both selectors are explicit: a bare `gh pr view` re-derives the repository
+  // from `branch.<name>.remote` and aborts when that remote is not GitHub.
+  const args = options.args ?? ["pr", "view", options.headRef, "--repo", options.repository.slug];
   try {
     const stdout = await runCurrentPullRequestStatusCommand({
       cwd: options.cwd,
@@ -3760,9 +3810,21 @@ async function tryCurrentPullRequestView(options: {
 async function listCurrentPullRequestCandidates(options: {
   cwd: string;
   headRef: string;
+  repository: GitHubPullRequestRepository;
   run: (args: string[], options: GitHubCommandRunnerOptions) => Promise<string>;
 }): Promise<ResolvedPullRequestCandidate[]> {
-  const args = ["pr", "list", "--state", "all", "--head", options.headRef, "--limit", "10"];
+  const args = [
+    "pr",
+    "list",
+    "--repo",
+    options.repository.slug,
+    "--state",
+    "all",
+    "--head",
+    options.headRef,
+    "--limit",
+    "10",
+  ];
   try {
     const stdout = await runCurrentPullRequestStatusCommand({
       cwd: options.cwd,
@@ -3853,6 +3915,170 @@ async function listRemotesForRepository(cwd: string, repo: string): Promise<stri
     }
   }
   return remoteNames;
+}
+
+// `gh` derives the repository for a branch-level lookup from
+// `branch.<name>.remote`, keeps only its GitHub-hosted remotes, and aborts with
+// "could not resolve remote" when the branch tracks a plain git remote (a
+// mirror, a build box). Name the repository explicitly instead.
+const GIT_REMOTE_CONFIG_KEY_PATTERN =
+  "^(remote\\..+\\.(url|pushurl)|remote\\.pushdefault|branch\\..+\\.(remote|pushremote))$";
+
+interface GitHubRemoteConfig {
+  /** Remotes in config order, each with its url and pushurl values. */
+  remotes: Array<{ name: string; urls: string[] }>;
+  pushDefault: string | null;
+  branchRemote: string | null;
+  branchPushRemote: string | null;
+}
+
+async function readGitHubRemoteConfig(cwd: string, branch: string): Promise<GitHubRemoteConfig> {
+  const empty: GitHubRemoteConfig = {
+    remotes: [],
+    pushDefault: null,
+    branchRemote: null,
+    branchPushRemote: null,
+  };
+  let stdout: string;
+  try {
+    ({ stdout } = await runGitCommand(["config", "--get-regexp", GIT_REMOTE_CONFIG_KEY_PATTERN], {
+      cwd,
+      env: { ...process.env, GIT_OPTIONAL_LOCKS: "0" },
+      timeout: GIT_ORIGIN_URL_READ_TIMEOUT_MS,
+      // 1 means no key matched, which is a checkout without remotes or branches.
+      acceptExitCodes: [0, 1],
+    }));
+  } catch {
+    return empty;
+  }
+
+  const config: GitHubRemoteConfig = {
+    remotes: [],
+    pushDefault: null,
+    branchRemote: null,
+    branchPushRemote: null,
+  };
+  const remotesByName = new Map<string, { name: string; urls: string[] }>();
+  for (const line of stdout.split("\n")) {
+    const separator = line.indexOf(" ");
+    if (separator === -1) continue;
+    const key = line.slice(0, separator);
+    const value = line.slice(separator + 1).trim();
+    if (!value) continue;
+    if (key === "remote.pushdefault") {
+      config.pushDefault = value;
+      continue;
+    }
+    if (key === `branch.${branch}.remote`) {
+      config.branchRemote = value;
+      continue;
+    }
+    if (key === `branch.${branch}.pushremote`) {
+      config.branchPushRemote = value;
+      continue;
+    }
+    // Remote names may contain dots, so the name is everything between the
+    // section prefix and the last key segment.
+    const remoteKey = /^remote\.(.+)\.(url|pushurl)$/u.exec(key);
+    if (!remoteKey?.[1]) continue;
+    const name = remoteKey[1];
+    let remote = remotesByName.get(name);
+    if (!remote) {
+      remote = { name, urls: [] };
+      remotesByName.set(name, remote);
+      config.remotes.push(remote);
+    }
+    if (!remote.urls.includes(value)) {
+      remote.urls.push(value);
+    }
+  }
+  return config;
+}
+
+async function resolveGitHubPullRequestRepository(
+  cwd: string,
+  branch: string,
+  enterpriseHost: string | null,
+): Promise<GitHubPullRequestRepository | null> {
+  const override = parseGitHubRepoOverride(process.env.GH_REPO ?? "");
+  if (override) {
+    // An explicit repository beats anything inferred from the remotes.
+    return { slug: override, remoteName: null };
+  }
+
+  // Whatever host `gh` is routed to decides which remotes are GitHub remotes.
+  const targetHost = resolveGitHubTargetHost(enterpriseHost);
+  const config = await readGitHubRemoteConfig(cwd, branch);
+  if (config.remotes.length === 0) {
+    return null;
+  }
+
+  const preferredNames = [
+    // Git's own answer to "where would a push of this branch go", in its order.
+    config.branchPushRemote,
+    config.branchRemote,
+    config.pushDefault,
+    "origin",
+    "upstream",
+  ];
+  const orderedNames = [
+    ...new Set([
+      ...preferredNames.filter((name): name is string => Boolean(name)),
+      ...config.remotes.map((remote) => remote.name),
+    ]),
+  ];
+  for (const name of orderedNames) {
+    const wanted = name.toLowerCase();
+    const remote = config.remotes.find((candidate) => candidate.name.toLowerCase() === wanted);
+    if (!remote) continue;
+    for (const url of remote.urls) {
+      const slug = await readGitHubRemoteSlug(url, targetHost);
+      if (slug) {
+        return { slug, remoteName: name };
+      }
+    }
+  }
+  return null;
+}
+
+/** `[HOST/]OWNER/REPO`, returned verbatim so an explicit host survives to `gh`. */
+function parseGitHubRepoOverride(value: string): string | null {
+  const segments = value.trim().split("/").filter(Boolean);
+  if (segments.length !== 2 && segments.length !== 3) return null;
+  return segments.join("/");
+}
+
+function resolveGitHubTargetHost(enterpriseHost: string | null): string {
+  const overrideHost = normalizeHost((process.env.GH_HOST ?? "").replace(/:\d+$/u, ""));
+  if (overrideHost) return overrideHost;
+  return normalizeHost(enterpriseHost ?? "") || "github.com";
+}
+
+async function readGitHubRemoteSlug(url: string, targetHost: string): Promise<string | null> {
+  const location = parseGitRemoteLocation(url);
+  if (!location) return null;
+  const identity = parseGitHubRemoteIdentity(location.path);
+  if (!identity) return null;
+  return (await isRemoteOnGitHubHost(location, targetHost)) ? identity.repo : null;
+}
+
+async function isRemoteOnGitHubHost(
+  location: GitRemoteLocation,
+  targetHost: string,
+): Promise<boolean> {
+  const host = normalizeHost(location.host);
+  if (isSameGitHubHost(host, targetHost)) return true;
+  if (location.transport !== "scp" && location.transport !== "ssh") return false;
+  // An SSH alias (`Host github-work` → `HostName ghe.acme.com`) hides the real
+  // host from the URL; resolve it the way repo-host routing already does.
+  const resolved = await resolveSshHostname(host);
+  return resolved !== null && isSameGitHubHost(normalizeHost(resolved), targetHost);
+}
+
+function isSameGitHubHost(host: string, targetHost: string): boolean {
+  if (host === targetHost) return true;
+  // Every cloud host of the forge (github.com, ssh.github.com) is one server.
+  return isGitHubHost(host) && isGitHubHost(targetHost);
 }
 
 interface GitHubRepoViewOptions {

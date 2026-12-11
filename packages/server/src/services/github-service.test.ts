@@ -13,6 +13,7 @@ import {
   parseStatusCheckRollup,
   type GitHubCommandRunner,
   type GitHubCommandRunnerOptions,
+  type GitHubPullRequestRepository,
   type CurrentPullRequestStatus,
   type GitHubPullRequestStatusFacts,
 } from "./github-service.js";
@@ -374,6 +375,23 @@ function recordCurrentPullRequestStatusReads(service: ReturnType<typeof createGi
   return reads;
 }
 
+const TEST_PULL_REQUEST_REPOSITORY: GitHubPullRequestRepository = {
+  slug: "acme/repo",
+  remoteName: "origin",
+};
+
+// Tests that only care about gh's answer still need a repository: the
+// current-PR lookup names it explicitly instead of letting gh derive it from
+// the branch's remote.
+function createTestGitHubService(
+  options: NonNullable<Parameters<typeof createGitHubService>[0]> = {},
+): ReturnType<typeof createGitHubService> {
+  return createGitHubService({
+    resolvePullRequestRepository: async () => TEST_PULL_REQUEST_REPOSITORY,
+    ...options,
+  });
+}
+
 function currentPullRequestStatusCalls(calls: RunnerCall[]): RunnerCall[] {
   return calls.filter(
     (call) => call.args[0] === "pr" && (call.args[1] === "view" || call.args[1] === "list"),
@@ -542,7 +560,7 @@ describe("ForgeService", () => {
 
     it("names the parent of a fork checkout, asking about the origin repository explicitly", async () => {
       const runner = createRunner([forkView]);
-      const service = createGitHubService({
+      const service = createTestGitHubService({
         runner: runner.runner,
         resolveRepoHost: async () => null,
         resolveOriginRepository: async () => "fork-owner/repo",
@@ -562,7 +580,7 @@ describe("ForgeService", () => {
     });
 
     it("rejects when gh cannot answer, so a failed lookup is not mistaken for a repository without a parent", async () => {
-      const service = createGitHubService({
+      const service = createTestGitHubService({
         runner: async () => {
           throw new GitHubCommandError({
             args: ["repo", "view"],
@@ -582,7 +600,7 @@ describe("ForgeService", () => {
 
     it("is null for a repository that is not a fork", async () => {
       const runner = createRunner([JSON.stringify({ owner: { login: "acme" }, name: "repo" })]);
-      const service = createGitHubService({
+      const service = createTestGitHubService({
         runner: runner.runner,
         resolveRepoHost: async () => null,
         resolveOriginRepository: async () => "acme/repo",
@@ -602,7 +620,7 @@ describe("ForgeService", () => {
     ["rebase", ["pr", "merge", "42", "--rebase"]],
   ] as const)("merges pull requests with gh using %s", async (mergeMethod, expectedArgs) => {
     const runner = createRunner([""]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
     });
 
@@ -628,7 +646,7 @@ describe("ForgeService", () => {
 
   it("rejects direct merge when GitHub facts are unavailable", async () => {
     const runner = createRunner([""]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
     });
 
@@ -648,7 +666,7 @@ describe("ForgeService", () => {
     "rejects direct merge when GitHub mergeStateStatus is %s",
     async (mergeStateStatus) => {
       const runner = createRunner([""]);
-      const service = createGitHubService({
+      const service = createTestGitHubService({
         runner: runner.runner,
       });
 
@@ -672,7 +690,7 @@ describe("ForgeService", () => {
     ["PR already in merge queue", { isInMergeQueue: true }],
   ] as const)("rejects direct merge when %s", async (_name, overrides) => {
     const runner = createRunner([""]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
     });
 
@@ -692,7 +710,7 @@ describe("ForgeService", () => {
 
   it("rejects direct merge when auto-merge is already enabled", async () => {
     const runner = createRunner([""]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
     });
 
@@ -718,7 +736,7 @@ describe("ForgeService", () => {
 
   it("rejects direct merge when the requested method is disabled by repository policy", async () => {
     const runner = createRunner([""]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
     });
 
@@ -750,7 +768,7 @@ describe("ForgeService", () => {
     ["rebase", ["pr", "merge", "42", "--auto", "--rebase"]],
   ] as const)("enables auto-merge with gh using %s", async (mergeMethod, expectedArgs) => {
     const runner = createRunner([""]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
     });
 
@@ -786,7 +804,7 @@ describe("ForgeService", () => {
 
   it("disables auto-merge with gh", async () => {
     const runner = createRunner([""]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
     });
 
@@ -841,7 +859,7 @@ describe("ForgeService", () => {
 
   it("loads pull request checkout target details through GraphQL", async () => {
     const runner = createRunner([repoViewJson(), pullRequestCheckoutTargetJson()]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -880,7 +898,7 @@ describe("ForgeService", () => {
     const runner = createRunner([
       currentPullRequestJson({ url: "https://github.acme.internal/acme/repo/pull/42" }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 0,
@@ -908,7 +926,7 @@ describe("ForgeService", () => {
         statusCheckRollup: [{ __typename: "StatusContext", context: "ci", state: "PENDING" }],
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -941,7 +959,7 @@ describe("ForgeService", () => {
         headRepositoryOwner: { login: "fork-owner" },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -983,7 +1001,7 @@ describe("ForgeService", () => {
         statusCheckRollup: [{ __typename: "StatusContext", context: "ci", state: "SUCCESS" }],
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1031,7 +1049,7 @@ describe("ForgeService", () => {
       }),
       currentPullRequestGithubFactsJson(),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1076,7 +1094,7 @@ describe("ForgeService", () => {
         statusCheckRollup: [{ __typename: "StatusContext", context: "ci", state: "PENDING" }],
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1107,7 +1125,7 @@ describe("ForgeService", () => {
         statusCheckRollup: [{ __typename: "StatusContext", context: "ci", state: "PENDING" }],
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1150,7 +1168,7 @@ describe("ForgeService", () => {
         }),
         batchPollStatusJson({ t0: batchPollChecksAliasJson([]) }),
       ]);
-      const service = createGitHubService({
+      const service = createTestGitHubService({
         runner: runner.runner,
         resolveGhPath: async () => "/usr/bin/gh",
         resolveRepoHost: async () => null,
@@ -1225,7 +1243,7 @@ describe("ForgeService", () => {
       }),
     ]);
     const slugs: Record<string, string> = { "/ws-a": "acme/widgets", "/ws-b": "acme/gadgets" };
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1319,7 +1337,7 @@ describe("ForgeService", () => {
       }),
     ]);
     const slugs: Record<string, string> = { "/ws-a": "acme/widgets", "/ws-b": "acme/gadgets" };
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1384,7 +1402,7 @@ describe("ForgeService", () => {
       }),
       batchPollStatusJson({ t0: batchPollChecksAliasJson([]) }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1439,7 +1457,7 @@ describe("ForgeService", () => {
       batchPollStatusJson({ t0: batchPollRepositoryJson([openNode]) }),
       batchPollStatusJson({ t0: pendingChecks }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1477,7 +1495,7 @@ describe("ForgeService", () => {
     let now = 0;
     const runner = createScriptedRunner([{ error: new Error("network down") }]);
     const slugs: Record<string, string> = { "/ws-a": "acme/widgets", "/ws-b": "acme/gadgets" };
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1516,7 +1534,7 @@ describe("ForgeService", () => {
       currentPullRequestJson({ headRefName: "feat-a" }),
       currentPullRequestGithubFactsJson(),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1569,7 +1587,7 @@ describe("ForgeService", () => {
         origin0: { defaultBranchRef: { name: "main" } },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1621,7 +1639,7 @@ describe("ForgeService", () => {
         t0: { isFork: false, autoMergeAllowed: true },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1657,7 +1675,7 @@ describe("ForgeService", () => {
       }),
       batchPollStatusJson({ t0: { pullRequest: {} } }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1697,7 +1715,7 @@ describe("ForgeService", () => {
       }),
       batchPollStatusJson({ t0: batchPollRepositoryJson([]) }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1744,7 +1762,7 @@ describe("ForgeService", () => {
       JSON.stringify({ resources: { graphql: { remaining: 0, reset: 300 } } }),
       batchPollStatusJson({ t0: batchPollRepositoryJson([]) }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1803,7 +1821,7 @@ describe("ForgeService", () => {
         ]),
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1855,7 +1873,7 @@ describe("ForgeService", () => {
       currentPullRequestJson({ headRefName: "feat-a" }),
       currentPullRequestGithubFactsJson(),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1898,7 +1916,7 @@ describe("ForgeService", () => {
         ]),
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1951,7 +1969,7 @@ describe("ForgeService", () => {
       }),
     ]);
     const slugs: Record<string, string> = { "/ws-a": "acme/widgets", "/ws-b": "acme/missing" };
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 0,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -1990,7 +2008,7 @@ describe("ForgeService", () => {
 
   it("fetches PR reviews and issue comments with one GraphQL call sorted chronologically", async () => {
     const runner = createRunner([pullRequestTimelineJson()]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2091,7 +2109,7 @@ describe("ForgeService", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2154,7 +2172,7 @@ describe("ForgeService", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2198,7 +2216,7 @@ describe("ForgeService", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2241,7 +2259,7 @@ describe("ForgeService", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2297,7 +2315,7 @@ describe("ForgeService", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2401,7 +2419,7 @@ describe("ForgeService", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2434,7 +2452,7 @@ describe("ForgeService", () => {
 
   it("uses the passed parent repository identity for fork PR timelines", async () => {
     const runner = createRunner([pullRequestTimelineJson()]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2474,7 +2492,7 @@ describe("ForgeService", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2505,7 +2523,7 @@ describe("ForgeService", () => {
         }),
       },
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2542,7 +2560,7 @@ describe("ForgeService", () => {
         }),
       },
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2572,7 +2590,7 @@ describe("ForgeService", () => {
         }),
       },
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2593,7 +2611,7 @@ describe("ForgeService", () => {
 
   it("maps a missing gh binary during PR timeline fetch to an unknown timeline error", async () => {
     const runner = createRunner([]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => null,
       now: () => 100,
@@ -2624,7 +2642,7 @@ describe("ForgeService", () => {
         }),
       },
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2654,7 +2672,7 @@ describe("ForgeService", () => {
         }),
       },
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2681,7 +2699,7 @@ describe("ForgeService", () => {
         }),
       },
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2702,7 +2720,7 @@ describe("ForgeService", () => {
 
   it("maps PR timeline JSON parse failures to unknown timeline errors", async () => {
     const runner = createRunner(["{"]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2752,7 +2770,7 @@ describe("ForgeService", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 1_000,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -2778,7 +2796,7 @@ describe("ForgeService", () => {
 
   it("does not cache a PR timeline result that resolves after cwd invalidation", async () => {
     const runner = createDeferredRunner();
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 1_000,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -2880,7 +2898,7 @@ describe("ForgeService", () => {
         ],
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -2891,7 +2909,15 @@ describe("ForgeService", () => {
       headRef: "feature/pr-pane",
     });
 
-    expect(runner.calls[0]?.args).toEqual(["pr", "view", "--json", CURRENT_PR_STATUS_FIELDS]);
+    expect(runner.calls[0]?.args).toEqual([
+      "pr",
+      "view",
+      "feature/pr-pane",
+      "--repo",
+      "acme/repo",
+      "--json",
+      CURRENT_PR_STATUS_FIELDS,
+    ]);
     expect(status).toEqual({
       number: 42,
       repoOwner: "acme",
@@ -2944,7 +2970,7 @@ describe("ForgeService", () => {
         },
       ],
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => null,
       runner: async (args) => {
@@ -3057,7 +3083,7 @@ describe("ForgeService", () => {
         ],
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3154,7 +3180,7 @@ describe("ForgeService", () => {
       oversizedLog,
       oversizedLog,
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3214,7 +3240,7 @@ describe("ForgeService", () => {
       JSON.stringify(annotations),
       JSON.stringify({ jobs: [] }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3252,7 +3278,7 @@ describe("ForgeService", () => {
       JSON.stringify([]),
       JSON.stringify({ jobs }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3279,7 +3305,7 @@ describe("ForgeService", () => {
         reviewDecision: "APPROVED",
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3291,8 +3317,16 @@ describe("ForgeService", () => {
     });
 
     expect(runner.calls.slice(0, 2).map((call) => call.args)).toEqual([
-      ["pr", "view", "--json", CURRENT_PR_STATUS_FIELDS],
-      ["pr", "view", "--json", CURRENT_PR_STATUS_BASE_FIELDS],
+      ["pr", "view", "feature/pr-pane", "--repo", "acme/repo", "--json", CURRENT_PR_STATUS_FIELDS],
+      [
+        "pr",
+        "view",
+        "feature/pr-pane",
+        "--repo",
+        "acme/repo",
+        "--json",
+        CURRENT_PR_STATUS_BASE_FIELDS,
+      ],
     ]);
     expect(status).toMatchObject({
       title: "Fork PR",
@@ -3309,7 +3343,7 @@ describe("ForgeService", () => {
         mergeable: "",
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
     });
@@ -3328,7 +3362,7 @@ describe("ForgeService", () => {
         headRefOid: "1111111111111111111111111111111111111111",
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
     });
@@ -3364,7 +3398,7 @@ describe("ForgeService", () => {
       }),
       currentPullRequestGithubFactsJson(),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3423,7 +3457,7 @@ describe("ForgeService", () => {
       JSON.stringify({ owner: { login: "acme" }, defaultBranchRef: { name: headRef } }),
       JSON.stringify([JSON.parse(historical)]),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
     });
@@ -3442,7 +3476,7 @@ describe("ForgeService", () => {
         headRefOid: headSha,
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
     });
@@ -3469,7 +3503,7 @@ describe("ForgeService", () => {
       JSON.stringify({ owner: { login: "parentOwner" }, name: "parentRepo", parent: null }),
       JSON.stringify([JSON.parse(stale)]),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
     });
@@ -3526,7 +3560,7 @@ describe("ForgeService", () => {
       ["other", 42],
     ] as const) {
       const runner = createScriptedRunner([JSON.stringify(older), JSON.stringify([older, newer])]);
-      const service = createGitHubService({
+      const service = createTestGitHubService({
         runner: runner.runner,
         resolveGhPath: async () => "/usr/bin/gh",
       });
@@ -3566,7 +3600,7 @@ describe("ForgeService", () => {
       JSON.stringify(closedDraft),
       JSON.stringify([closedDraft, merged]),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
     });
@@ -3606,7 +3640,7 @@ describe("ForgeService", () => {
       }),
     );
     const runner = createScriptedRunner([staleView, JSON.stringify([exactMerged, open])]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
     });
@@ -3638,7 +3672,7 @@ describe("ForgeService", () => {
       }),
       "[]",
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
     });
@@ -3686,7 +3720,7 @@ describe("ForgeService", () => {
         JSON.stringify([{ number: 8 }]),
         JSON.stringify(parent),
       ]);
-      const service = createGitHubService({
+      const service = createTestGitHubService({
         runner: runner.runner,
         resolveGhPath: async () => "/usr/bin/gh",
       });
@@ -3740,7 +3774,7 @@ describe("ForgeService", () => {
         headRepositoryOwner: { login: "forkOwner" },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3759,7 +3793,7 @@ describe("ForgeService", () => {
       headRefName: "feature/fork",
     });
     expect(runner.calls.slice(0, 5).map((call) => call.args)).toEqual([
-      ["pr", "view", "--json", CURRENT_PR_STATUS_FIELDS],
+      ["pr", "view", "feature/fork", "--repo", "acme/repo", "--json", CURRENT_PR_STATUS_FIELDS],
       ["repo", "view", "--json", "owner,name,parent,defaultBranchRef"],
       ["api", `repos/parentOwner/parentRepo/pulls?${FORK_PR_QUERY}`],
       ["pr", "view", "41", "--repo", "parentOwner/parentRepo", "--json", CURRENT_PR_STATUS_FIELDS],
@@ -3809,7 +3843,7 @@ describe("ForgeService", () => {
       }
       throw noPullRequestError(args);
     };
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3846,7 +3880,7 @@ describe("ForgeService", () => {
       }),
       { error: rateLimitError },
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3914,7 +3948,7 @@ describe("ForgeService", () => {
       }
       return { stdout: "{}", stderr: "" };
     };
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3971,7 +4005,7 @@ describe("ForgeService", () => {
         headRepositoryOwner: { login: "forkOwner" },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -3991,7 +4025,7 @@ describe("ForgeService", () => {
       checksStatus: "none",
     });
     expect(runner.calls.slice(0, 5).map((call) => call.args)).toEqual([
-      ["pr", "view", "--json", CURRENT_PR_STATUS_FIELDS],
+      ["pr", "view", "feature/fork", "--repo", "acme/repo", "--json", CURRENT_PR_STATUS_FIELDS],
       ["repo", "view", "--json", "owner,name,parent,defaultBranchRef"],
       ["api", `repos/parentOwner/parentRepo/pulls?${FORK_PR_QUERY}`],
       ["pr", "view", "42", "--repo", "parentOwner/parentRepo", "--json", CURRENT_PR_STATUS_FIELDS],
@@ -4043,7 +4077,7 @@ describe("ForgeService", () => {
         stderr: "",
       };
     };
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4056,11 +4090,13 @@ describe("ForgeService", () => {
       }),
     ).resolves.toBeNull();
     expect(calls.map((call) => call.args)).toEqual([
-      ["pr", "view", "--json", CURRENT_PR_STATUS_FIELDS],
+      ["pr", "view", "main", "--repo", "acme/repo", "--json", CURRENT_PR_STATUS_FIELDS],
       ["repo", "view", "--json", "owner,name,parent,defaultBranchRef"],
       [
         "pr",
         "list",
+        "--repo",
+        "acme/repo",
         "--state",
         "all",
         "--head",
@@ -4105,7 +4141,7 @@ describe("ForgeService", () => {
         },
       ]),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4124,10 +4160,12 @@ describe("ForgeService", () => {
       headRefName: "main",
     });
     expect(runner.calls.slice(0, 2).map((call) => call.args)).toEqual([
-      ["pr", "view", "--json", CURRENT_PR_STATUS_FIELDS],
+      ["pr", "view", "main", "--repo", "acme/repo", "--json", CURRENT_PR_STATUS_FIELDS],
       [
         "pr",
         "list",
+        "--repo",
+        "acme/repo",
         "--state",
         "all",
         "--head",
@@ -4163,7 +4201,7 @@ describe("ForgeService", () => {
         headRepositoryOwner: { login: "forkOwner" },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4191,7 +4229,7 @@ describe("ForgeService", () => {
       stderr: "could not resolve host: github.com",
     });
     const runner = createScriptedRunner([{ error: dnsError }]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4215,7 +4253,7 @@ describe("ForgeService", () => {
       }),
       "[]",
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4358,7 +4396,7 @@ describe("ForgeService", () => {
 
   it("returns cached results for identical calls within the TTL", async () => {
     const runner = createRunner([pullRequestJson("First result")]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 1_000,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -4379,7 +4417,7 @@ describe("ForgeService", () => {
       pullRequestJson("First result"),
       pullRequestJson("Second result"),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 50,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -4397,7 +4435,7 @@ describe("ForgeService", () => {
 
   it("coalesces concurrent identical calls into one runner invocation", async () => {
     const runner = createDeferredRunner();
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 1_000,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -4447,7 +4485,7 @@ describe("ForgeService", () => {
       pullRequestJson("Repo two"),
       pullRequestJson("Repo one refreshed"),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 1_000,
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
@@ -4467,7 +4505,7 @@ describe("ForgeService", () => {
 
   it("throws a typed missing-cli error when gh is unavailable", async () => {
     const runner = createRunner([]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => null,
       now: () => 100,
@@ -4480,7 +4518,7 @@ describe("ForgeService", () => {
   });
 
   it("throws a typed auth error for authentication failures", async () => {
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: async () => {
         throw new GitHubCommandError({
           args: ["auth", "status"],
@@ -4499,7 +4537,7 @@ describe("ForgeService", () => {
   });
 
   it("throws a typed command error for non-zero exits", async () => {
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: async () => {
         throw new GitHubCommandError({
           args: ["pr", "list"],
@@ -4521,7 +4559,7 @@ describe("ForgeService", () => {
 
   it("throws a typed command error for malformed JSON output", async () => {
     const runner = createRunner(["not-json"]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4547,7 +4585,7 @@ describe("ForgeService", () => {
 
   it("searches GitHub issues and PRs", async () => {
     const runner = createRunner([issueJson("Issue title"), searchPullRequestJson("PR title")]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4619,7 +4657,7 @@ describe("ForgeService", () => {
 
   it("treats a GitHub issue or PR URL as a search for that number", async () => {
     const runner = createRunner([issueJson("Issue title"), searchPullRequestJson("PR title")]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4657,7 +4695,7 @@ describe("ForgeService", () => {
 
   it("does not treat an unrelated tracker URL as a GitHub issue/PR number", async () => {
     const runner = createRunner([issueJson("Issue title"), searchPullRequestJson("PR title")]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => null,
@@ -4696,7 +4734,7 @@ describe("ForgeService", () => {
 
   it("treats a GitHub Enterprise issue/PR URL as a search for that number", async () => {
     const runner = createRunner([issueJson("Issue title"), searchPullRequestJson("PR title")]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => "github.acme.internal",
@@ -4735,7 +4773,7 @@ describe("ForgeService", () => {
 
   it("searches only GitHub PRs when the search kinds request excludes issues", async () => {
     const runner = createRunner([searchPullRequestJson("PR title")]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4788,7 +4826,7 @@ describe("ForgeService", () => {
   it("reuses cached PR status without another gh call", async () => {
     let now = 100;
     const runner = createRunner([currentPullRequestJson()]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => now,
@@ -4813,7 +4851,7 @@ describe("ForgeService", () => {
       currentPullRequestJson({ number: 42, title: "Forced" }),
       currentPullRequestGithubFactsJson(),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4836,7 +4874,7 @@ describe("ForgeService", () => {
 
   it("coalesces concurrent PR status callers", async () => {
     const runner = createDeferredRunner();
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => null,
@@ -4862,7 +4900,7 @@ describe("ForgeService", () => {
   });
 
   it("requires a reason for forced reads at runtime", async () => {
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: async () => ({ stdout: currentPullRequestJson(), stderr: "" }),
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => 100,
@@ -4895,7 +4933,7 @@ describe("ForgeService", () => {
         number: 7,
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveRepoHost: async () => null,
     });
@@ -4975,7 +5013,7 @@ describe("ForgeService", () => {
           cwd,
         });
         const calls: string[][] = [];
-        const service = createGitHubService({
+        const service = createTestGitHubService({
           resolveRepoHost: async () => null,
           runner: async (args) => {
             calls.push(args);
@@ -5021,7 +5059,7 @@ describe("ForgeService", () => {
         number: 7,
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveRepoHost: async () => "github.acme.internal",
     });
@@ -5061,7 +5099,7 @@ describe("ForgeService", () => {
         authStatusSucceeds: true,
       });
       try {
-        const service = createGitHubService();
+        const service = createTestGitHubService();
 
         await expect(
           service.createPullRequest({
@@ -5094,7 +5132,7 @@ describe("ForgeService", () => {
         authStatusMode: "transient-once",
       });
       try {
-        const service = createGitHubService();
+        const service = createTestGitHubService();
 
         await expect(
           service.createPullRequest({
@@ -5139,7 +5177,7 @@ describe("ForgeService", () => {
         authStatusSucceeds: false,
       });
       try {
-        const service = createGitHubService();
+        const service = createTestGitHubService();
 
         // An unauthenticated Enterprise host must fail, not silently proceed
         // against github.com (the default when GH_HOST is unset).
@@ -5170,7 +5208,7 @@ describe("ForgeService", () => {
       authStatusSucceeds: false,
     });
     try {
-      const service = createGitHubService();
+      const service = createTestGitHubService();
 
       await expect(
         service.createPullRequest({
@@ -5196,7 +5234,9 @@ describe("ForgeService", () => {
       authStatusSucceeds: true,
     });
     try {
-      await expect(createGitHubService().isAuthenticated({ cwd: fixture.cwd })).resolves.toBe(true);
+      await expect(createTestGitHubService().isAuthenticated({ cwd: fixture.cwd })).resolves.toBe(
+        true,
+      );
       expect(readFakeGitHubCliLog(fixture.logPath)).toContain(
         "api --hostname github.com --silent user|",
       );
@@ -5208,7 +5248,7 @@ describe("ForgeService", () => {
   it("caches definitive null repo host resolutions", async () => {
     const runner = createRunner(["[]", "[]"]);
     let hostResolutions = 0;
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => {
@@ -5228,7 +5268,7 @@ describe("ForgeService", () => {
     const runner = createRunner(["[]", "[]"]);
     let hostResolutions = 0;
     let nowMs = 0;
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => nowMs,
@@ -5251,7 +5291,7 @@ describe("ForgeService", () => {
   it("re-resolves the host after invalidation when the remote changes", async () => {
     const runner = createRunner([]);
     let hostCall = 0;
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => (hostCall++ === 0 ? "host-a.internal" : "host-b.internal"),
@@ -5268,7 +5308,7 @@ describe("ForgeService", () => {
 
   it("throws when the workspace repository cannot be resolved for pull request creation", async () => {
     const runner = createRunner([JSON.stringify({})]);
-    const service = createGitHubService({ runner: runner.runner });
+    const service = createTestGitHubService({ runner: runner.runner });
 
     await expect(
       service.createPullRequest({
@@ -5278,6 +5318,371 @@ describe("ForgeService", () => {
         base: "main",
       }),
     ).rejects.toThrow("Unable to resolve GitHub repository for pull request creation");
+  });
+});
+
+describe("current pull request repository resolution", () => {
+  const previousGhRepo = process.env.GH_REPO;
+  const previousGhHost = process.env.GH_HOST;
+
+  beforeEach(() => {
+    delete process.env.GH_REPO;
+    delete process.env.GH_HOST;
+  });
+
+  afterEach(() => {
+    restoreEnv("GH_REPO", previousGhRepo);
+    restoreEnv("GH_HOST", previousGhHost);
+  });
+
+  function restoreEnv(name: string, value: string | undefined): void {
+    if (value === undefined) {
+      delete process.env[name];
+      return;
+    }
+    process.env[name] = value;
+  }
+
+  function createRemoteFixture(input: {
+    remotes: Array<{ name: string; url: string }>;
+    branch?: string;
+    branchRemote?: string;
+    branchPushRemote?: string;
+    pushDefault?: string;
+  }): { cwd: string; dispose: () => void } {
+    const cwd = mkdtempSync(join(tmpdir(), "github-service-remotes-"));
+    execFileSync("git", ["init", "-q"], { cwd });
+    for (const remote of input.remotes) {
+      execFileSync("git", ["remote", "add", remote.name, remote.url], { cwd });
+    }
+    const setConfig = (key: string, value: string) =>
+      execFileSync("git", ["config", key, value], { cwd });
+    if (input.branchRemote)
+      setConfig(`branch.${input.branch ?? "main"}.remote`, input.branchRemote);
+    if (input.branchPushRemote) {
+      setConfig(`branch.${input.branch ?? "main"}.pushRemote`, input.branchPushRemote);
+    }
+    if (input.pushDefault) setConfig("remote.pushDefault", input.pushDefault);
+    return { cwd, dispose: () => rmSync(cwd, { recursive: true, force: true }) };
+  }
+
+  function createRepositoryService(
+    runner: TestRunner,
+    overrides: NonNullable<Parameters<typeof createGitHubService>[0]> = {},
+  ) {
+    return createGitHubService({
+      runner: runner.runner,
+      resolveGhPath: async () => "/usr/bin/gh",
+      resolveRepoHost: async () => null,
+      now: () => 100,
+      ...overrides,
+    });
+  }
+
+  it("names the origin repository when the branch tracks a non-GitHub remote", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [
+        { name: "origin", url: "git@github.com:acme/app.git" },
+        { name: "casa", url: "ubuntu@casa.example.internal:code/git/app" },
+      ],
+      branch: "main",
+      branchRemote: "casa",
+    });
+    const runner = createScriptedRunner([
+      currentPullRequestJson({ url: "https://github.com/acme/app/pull/42", headRefName: "main" }),
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await expect(
+        service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" }),
+      ).resolves.toMatchObject({ number: 42, repoOwner: "acme", repoName: "app" });
+      expect(runner.calls[0]?.args).toEqual([
+        "pr",
+        "view",
+        "main",
+        "--repo",
+        "acme/app",
+        "--json",
+        CURRENT_PR_STATUS_FIELDS,
+      ]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("prefers origin over the other GitHub remotes", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [
+        { name: "upstream", url: "git@github.com:getpaseo/app.git" },
+        { name: "origin", url: "https://github.com/acme/app.git" },
+      ],
+    });
+    const runner = createScriptedRunner([
+      currentPullRequestJson({ url: "https://github.com/acme/app/pull/42", headRefName: "main" }),
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" });
+      expect(runner.calls[0]?.args).toEqual([
+        "pr",
+        "view",
+        "main",
+        "--repo",
+        "acme/app",
+        "--json",
+        CURRENT_PR_STATUS_FIELDS,
+      ]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("prefers the branch's GitHub push remote over origin", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [
+        { name: "origin", url: "git@github.com:acme/app.git" },
+        { name: "work", url: "https://github.com/acme/app-fork.git" },
+      ],
+      branch: "feature/x",
+      branchPushRemote: "work",
+    });
+    const runner = createScriptedRunner([
+      currentPullRequestJson({
+        url: "https://github.com/acme/app-fork/pull/42",
+        headRefName: "feature/x",
+      }),
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "feature/x" });
+      expect(runner.calls[0]?.args).toEqual([
+        "pr",
+        "view",
+        "feature/x",
+        "--repo",
+        "acme/app-fork",
+        "--json",
+        CURRENT_PR_STATUS_FIELDS,
+      ]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("falls back to the first GitHub remote when origin and upstream are not GitHub", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [
+        { name: "origin", url: "https://gitlab.com/acme/app.git" },
+        { name: "upstream", url: "https://gitlab.com/acme/app-upstream.git" },
+        { name: "github", url: "ssh://git@github.com/acme/app.git" },
+      ],
+    });
+    const runner = createScriptedRunner([
+      currentPullRequestJson({ url: "https://github.com/acme/app/pull/42", headRefName: "main" }),
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" });
+      expect(runner.calls[0]?.args).toContain("acme/app");
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it.each([
+    ["git@github.com:acme/app.git", "scp with a .git suffix"],
+    ["git@github.com:acme/app", "scp"],
+    ["ssh://git@github.com/acme/app.git", "ssh with .git"],
+    ["ssh://git@github.com:22/acme/app", "ssh with the default port"],
+    ["https://github.com/acme/app.git", "https with .git"],
+    ["https://github.com/acme/app/", "https with a trailing slash"],
+    ["http://github.com/acme/app", "http"],
+  ])("reads the repository out of a %s remote", async (url, _label) => {
+    const fixture = createRemoteFixture({ remotes: [{ name: "origin", url }] });
+    const runner = createScriptedRunner([
+      currentPullRequestJson({ url: "https://github.com/acme/app/pull/42", headRefName: "main" }),
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" });
+      expect(runner.calls[0]?.args).toEqual([
+        "pr",
+        "view",
+        "main",
+        "--repo",
+        "acme/app",
+        "--json",
+        CURRENT_PR_STATUS_FIELDS,
+      ]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("returns the empty state without calling gh when no remote is a GitHub remote", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [{ name: "origin", url: "https://gitlab.com/acme/app.git" }],
+    });
+    const runner = createRunner([]);
+    const service = createRepositoryService(runner);
+    try {
+      await expect(
+        service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" }),
+      ).resolves.toBeNull();
+      expect(runner.calls).toEqual([]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("returns the empty state for a checkout without remotes", async () => {
+    const fixture = createRemoteFixture({ remotes: [] });
+    const runner = createRunner([]);
+    const service = createRepositoryService(runner);
+    try {
+      await expect(
+        service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" }),
+      ).resolves.toBeNull();
+      expect(runner.calls).toEqual([]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("honors GH_REPO over the remotes on disk", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [{ name: "origin", url: "https://github.com/acme/app.git" }],
+    });
+    process.env.GH_REPO = "other-owner/other-app";
+    const runner = createScriptedRunner([
+      currentPullRequestJson({
+        url: "https://github.com/other-owner/other-app/pull/42",
+        headRefName: "main",
+      }),
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" });
+      expect(runner.calls[0]?.args).toEqual([
+        "pr",
+        "view",
+        "main",
+        "--repo",
+        "other-owner/other-app",
+        "--json",
+        CURRENT_PR_STATUS_FIELDS,
+      ]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("honors GH_HOST and only keeps remotes on that host", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [
+        { name: "origin", url: "https://github.com/acme/app.git" },
+        { name: "enterprise", url: "git@ghe.acme.internal:acme/enterprise-app.git" },
+      ],
+    });
+    process.env.GH_HOST = "ghe.acme.internal";
+    const runner = createScriptedRunner([
+      currentPullRequestJson({ url: "https://ghe.acme.internal/acme/enterprise-app/pull/42" }),
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" });
+      expect(runner.calls[0]?.args).toEqual([
+        "pr",
+        "view",
+        "main",
+        "--repo",
+        "acme/enterprise-app",
+        "--json",
+        CURRENT_PR_STATUS_FIELDS,
+      ]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("accepts a remote on the workspace's GitHub Enterprise host", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [{ name: "origin", url: "git@ghe.acme.internal:acme/app.git" }],
+    });
+    const runner = createScriptedRunner([
+      currentPullRequestJson({ url: "https://ghe.acme.internal/acme/app/pull/42" }),
+    ]);
+    const service = createRepositoryService(runner, {
+      resolveRepoHost: async () => "ghe.acme.internal",
+    });
+    try {
+      await service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "main" });
+      expect(runner.calls[0]?.args).toEqual([
+        "pr",
+        "view",
+        "main",
+        "--repo",
+        "acme/app",
+        "--json",
+        CURRENT_PR_STATUS_FIELDS,
+      ]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("reports no pull request as the empty state instead of an error", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [{ name: "origin", url: "git@github.com:acme/app.git" }],
+    });
+    const runner = createScriptedRunner([
+      { error: noPullRequestError(["pr", "view", "feature/x", "--repo", "acme/app"]) },
+      JSON.stringify({ owner: { login: "acme" }, name: "app", parent: null }),
+      "[]",
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await expect(
+        service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "feature/x" }),
+      ).resolves.toBeNull();
+      expect(runner.calls.map((call) => call.args)).toEqual([
+        ["pr", "view", "feature/x", "--repo", "acme/app", "--json", CURRENT_PR_STATUS_FIELDS],
+        ["repo", "view", "--json", "owner,name,parent,defaultBranchRef"],
+        [
+          "pr",
+          "list",
+          "--repo",
+          "acme/app",
+          "--state",
+          "all",
+          "--head",
+          "feature/x",
+          "--limit",
+          "10",
+          "--json",
+          CURRENT_PR_STATUS_FIELDS,
+        ],
+      ]);
+    } finally {
+      fixture.dispose();
+    }
+  });
+
+  it("keeps an authentication failure as an error", async () => {
+    const fixture = createRemoteFixture({
+      remotes: [{ name: "origin", url: "git@github.com:acme/app.git" }],
+    });
+    const runner = createScriptedRunner([
+      { error: new GitHubAuthenticationError({ stderr: "gh auth login required" }) },
+    ]);
+    const service = createRepositoryService(runner);
+    try {
+      await expect(
+        service.getCurrentPullRequestStatus({ cwd: fixture.cwd, headRef: "feature/x" }),
+      ).rejects.toBeInstanceOf(GitHubAuthenticationError);
+    } finally {
+      fixture.dispose();
+    }
   });
 });
 
@@ -5317,7 +5722,7 @@ describe("exact GitHub pull request observations", () => {
         },
       }),
     ]);
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       runner: runner.runner,
       resolveGhPath: async () => "gh",
       resolveRepoHost: async () => {
@@ -5411,7 +5816,7 @@ it("batches co-due workspace discovery and exact PR reads with one check rollup"
       },
     }),
   ]);
-  const service = createGitHubService({
+  const service = createTestGitHubService({
     runner: runner.runner,
     now: () => now,
     resolveGhPath: async () => "gh",
@@ -5464,7 +5869,10 @@ it("batches co-due workspace discovery and exact PR reads with one check rollup"
 it("skips pagination after the last exact observer releases its PR", async () => {
   vi.useFakeTimers();
   const runner = createDeferredRunner();
-  const service = createGitHubService({ runner: runner.runner, resolveGhPath: async () => "gh" });
+  const service = createTestGitHubService({
+    runner: runner.runner,
+    resolveGhPath: async () => "gh",
+  });
   const snapshots: unknown[] = [];
   const errors: unknown[] = [];
   try {
@@ -5512,7 +5920,7 @@ it("skips pagination after the last exact observer releases its PR", async () =>
 
 it("forwards the resolved gh executablePath to the command runner", async () => {
   const seenExecutablePaths: Array<string | undefined> = [];
-  const service = createGitHubService({
+  const service = createTestGitHubService({
     resolveGhPath: async () => "/opt/github-cli/bin/gh",
     resolveRepoHost: async () => null,
     runner: async (_args, options) => {
@@ -5528,7 +5936,7 @@ it("forwards the resolved gh executablePath to the command runner", async () => 
 it("re-resolves gh and retries when the previously cached executable disappears", async () => {
   let availablePath = "/first/bin/gh";
   const seenExecutablePaths: Array<string | undefined> = [];
-  const service = createGitHubService({
+  const service = createTestGitHubService({
     resolveGhPath: async () => availablePath,
     resolveRepoHost: async () => null,
     runner: async (_args, options) => {
@@ -5562,7 +5970,7 @@ describe("cold-start host auth, repo-view dedup, and active-wave batch coalescin
   it("deduplicates and caches isAuthenticated per host across many workspaces and respects invalidate", async () => {
     let now = 1_000;
     const calls: Array<{ args: string[]; cwd: string }> = [];
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 30_000,
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async (cwd) => (cwd.startsWith("/ghe/") ? "ghe.corp.test" : null),
@@ -5617,7 +6025,7 @@ describe("cold-start host auth, repo-view dedup, and active-wave batch coalescin
       parent: { owner: { login: "getpaseo" }, name: "paseo" },
       defaultBranchRef: { name: "main" },
     });
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 30_000,
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => null,
@@ -5651,7 +6059,7 @@ describe("cold-start host auth, repo-view dedup, and active-wave batch coalescin
     });
     const graphqlQueries: string[] = [];
 
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       ttlMs: 30_000,
       resolveGhPath: async () => "/usr/bin/gh",
       now: () => now,
@@ -5740,7 +6148,7 @@ describe("cold-start host auth, repo-view dedup, and active-wave batch coalescin
   it("scopes bare repo view defaults per clone while sharing explicit repo views across clones", async () => {
     const repoViewCalls: Array<{ cwd: string; repo: string | null }> = [];
     const graphqlCalls: Array<{ cwd: string; owner: string; name: string }> = [];
-    const service = createGitHubService({
+    const service = createTestGitHubService({
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => null,
       resolveRepoSlug: async () => "alice/widgets",

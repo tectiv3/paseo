@@ -1085,6 +1085,7 @@ describe("WorkspaceGitServiceImpl primitive refresh entrypoint", () => {
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => null,
       resolveRepoSlug: async () => null,
+      resolvePullRequestRepository: async () => ({ slug: "acme/repo", remoteName: "origin" }),
       now: () => nowMs,
     });
     const getCurrentPullRequestStatus = github.getCurrentPullRequestStatus.bind(github);
@@ -1192,6 +1193,7 @@ describe("WorkspaceGitServiceImpl primitive refresh entrypoint", () => {
       resolveGhPath: async () => "/usr/bin/gh",
       resolveRepoHost: async () => null,
       resolveRepoSlug: async () => null,
+      resolvePullRequestRepository: async () => ({ slug: "acme/repo", remoteName: "origin" }),
       now: () => nowMs,
     });
     const getCurrentPullRequestStatus = github.getCurrentPullRequestStatus.bind(github);
