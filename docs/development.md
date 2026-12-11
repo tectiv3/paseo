@@ -408,6 +408,25 @@ the launch environment remains authoritative. Lower values reduce machine pressu
 Git RPCs wait longer. See [Git process limits](data-model.md#git-process-limits) for defaults,
 semantics, and environment-variable overrides.
 
+### Unused-code checks (knip)
+
+`npm run knip` dies with `TypeError: specifier.charCodeAt is not a function` in knip 5.86.0, before it
+prints anything. `knip.json` lists `packages/app/app.config.js` as an entry, and that file passes plugin
+*functions* (`withPasteInput`, `withAndroidScroll`, …) in its `plugins` array; knip's expo plugin maps
+every entry through `getPackageNameFromModuleSpecifier`, which expects strings. It is knip's bug, not
+our config: the same `knip.json` and the same plugin array produce the same crash on the upstream tag.
+
+The one-line guard is to return `undefined` for a non-string entry in
+`node_modules/knip/dist/plugins/expo/helpers.js`:
+
+```js
+        return typeof pluginName === "string" ? getPackageNameFromModuleSpecifier(pluginName) : undefined;
+```
+
+Apply it with `git apply` from the repo root (write the diff with
+`a/node_modules/knip/dist/plugins/expo/helpers.js` paths). `npm ci` replaces `node_modules`, so the guard
+is gone after every install and has to be re-applied.
+
 ### Agent Tool Catalog Measurement
 
 Measure the MCP `tools/list` payload that Paseo injects into agents with:
