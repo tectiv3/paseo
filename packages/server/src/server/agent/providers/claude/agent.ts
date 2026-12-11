@@ -1,6 +1,6 @@
 import { readSandboxState } from "../../../../sandbox/sandbox-state.js";
 import { setImmediate } from "node:timers/promises";
-import { ClaudeResultMeter } from "./metrics.js";
+import { ClaudeRequestSpeedMeter, ClaudeResultMeter } from "./metrics.js";
 import { ClaudeRuntimeSafety } from "./runtime-safety.js";
 import type { ProviderOptions } from "@getpaseo/protocol/agent-types";
 import { applyProviderOptionsPatch } from "../../option-controls.js";
@@ -2742,6 +2742,7 @@ class ClaudeAgentSession implements AgentSession {
   private lastOptionsModel: string | null = null;
   private lastRuntimeModel: string | null = null;
   private readonly resultMeter = new ClaudeResultMeter();
+  private readonly requestSpeed = new ClaudeRequestSpeedMeter();
   private compacting = false;
   private compactionMarkerOpen = false;
   private queryRestartNeeded = false;
@@ -2932,6 +2933,7 @@ class ClaudeAgentSession implements AgentSession {
     this.activeTurnHasAssistantText = false;
     this.withheldErrorReply = [];
     this.contextUsage.beginTurn();
+    this.requestSpeed.reset();
     this.transitionTurnState("foreground", "foreground turn started");
     this.clearRecentStderr();
     if (sdkUserMessageId) this.unstartedMessages.set(sdkUserMessageId, "prompt");
@@ -4705,6 +4707,7 @@ class ClaudeAgentSession implements AgentSession {
       this.flushPendingToolCalls();
     }
     this.notifySubscribers(event);
+    this.requestSpeed.reset();
     this.activeForegroundTurnId = null;
     this.activeForegroundQuery = null;
     this.activeForegroundInput = null;
@@ -4722,6 +4725,7 @@ class ClaudeAgentSession implements AgentSession {
     }
 
     if (terminalSeen) {
+      this.requestSpeed.reset();
       this.compactionMarkerOpen = false;
       if (this.activeForegroundTurnId) {
         this.activeForegroundTurnId = null;
@@ -4752,6 +4756,8 @@ class ClaudeAgentSession implements AgentSession {
     this.activeForegroundInput = this.input;
     this.activeTurnHasAssistantText = false;
     this.contextUsage.beginTurn();
+    this.requestSpeed.reset();
+    this.requestSpeed.inputArrived(Date.now());
     this.notifySubscribers({ type: "turn_started", provider: "claude" });
     this.syncTurnState("autonomous turn started");
   }
@@ -4761,6 +4767,7 @@ class ClaudeAgentSession implements AgentSession {
       return;
     }
     this.notifySubscribers({ type: "turn_completed", provider: "claude" });
+    this.requestSpeed.reset();
     this.autonomousTurn = null;
     this.activeForegroundQuery = null;
     this.activeForegroundInput = null;
@@ -4865,6 +4872,8 @@ class ClaudeAgentSession implements AgentSession {
     };
     const handlePumpedMessage = async (message: SDKMessage): Promise<boolean> => {
       if (!this.ownsQuery(activeQuery)) return true;
+      // Timed on arrival: nothing below may delay it, or the wait would count as model time.
+      this.observeRequestTiming(message, Date.now());
       this.processingSdkMessages++;
       try {
         const backgroundWork = this.runtimeSafety.observe(message);
@@ -4927,6 +4936,40 @@ class ClaudeAgentSession implements AgentSession {
       if (this.query === activeQuery) {
         this.detachQuery();
       }
+    }
+  }
+
+  /** Only the main conversation is timed: a subagent's requests run beside it, not in turn. */
+  private observeRequestTiming(message: SDKMessage, nowMs: number): void {
+    if (readClaudeParentToolUseId(message)) return;
+    // Claude announces a turn once it has started up and taken the prompt; timing from the send
+    // would count that startup as model time.
+    if (isClaudeTurnInit(message)) {
+      this.requestSpeed.inputArrived(nowMs);
+      return;
+    }
+    if (message.type === "user") {
+      if (!(message as { isReplay?: unknown }).isReplay) this.requestSpeed.inputArrived(nowMs);
+      return;
+    }
+    if (message.type !== "stream_event") return;
+    const event = toObjectRecord(message.event);
+    switch (readTrimmedString(event?.type)) {
+      case "message_start":
+        this.requestSpeed.requestStarted(
+          typeof message.ttft_ms === "number" ? nowMs - message.ttft_ms : undefined,
+        );
+        break;
+      case "message_delta": {
+        const outputTokens = event ? readStreamRequestOutputTokens(event) : undefined;
+        if (outputTokens !== undefined) this.requestSpeed.requestOutputTokens(outputTokens);
+        break;
+      }
+      case "message_stop":
+        this.requestSpeed.requestStopped(nowMs);
+        break;
+      default:
+        break;
     }
   }
 
@@ -5793,6 +5836,7 @@ class ClaudeAgentSession implements AgentSession {
     const metrics = this.resultMeter.observe(
       message,
       this.lastRuntimeModel ?? this.config.model ?? null,
+      this.requestSpeed,
     );
     this.appendTurnOutcomeEvents(message, metrics.turn, events);
     if (metrics.session?.length) {

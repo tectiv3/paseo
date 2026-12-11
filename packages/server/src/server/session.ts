@@ -1744,7 +1744,12 @@ export class Session {
 
   // COMPAT(timelineItemCapabilities): plugin items added in v0.8.0, notifications in v0.7.2,
   // provider switches in v0.18.0. Remove each gate after its client floor advances.
-  private supportsTimelineItem(item: { type: string }, source?: object): boolean {
+  private supportsTimelineItem(
+    item: { type: string; pluginId?: string },
+    source?: object,
+  ): boolean {
+    // COMPAT(turnSpeedRows): daemons built before 2026-12-11 stored turn speed as plugin rows; remove after 2027-06-11.
+    if (item.type === "plugin" && item.pluginId === "turn-speed") return false;
     let capability: ClientCapability;
     if (item.type === "notification") capability = CLIENT_CAPS.timelineNotifications;
     else if (item.type === "plugin") capability = CLIENT_CAPS.pluginTimelineItems;

@@ -145,7 +145,6 @@ import { ScheduleNotFoundError, ScheduleService } from "./schedule/service.js";
 import { createLiveActivity } from "./live-activity/index.js";
 import { readLocalSnapshot } from "./live-activity/local-source.js";
 import { LiveActivityRpcHandlers, registerLiveActivityHandlers } from "./live-activity/rpc.js";
-import { TurnSpeedService } from "./agent/turn-speed/turn-speed-service.js";
 import { TitleStyleService } from "./agent/title-style/service.js";
 import { isTitleStyleEnabled, type TitleStyleConfig } from "./agent/title-style/settings.js";
 import { DaemonConfigStore, type MutableDaemonConfig } from "./daemon-config-store.js";
@@ -1135,13 +1134,6 @@ async function assemblePaseoDaemon({
     pluginRuntime.subscribeProviderRegistrations(syncPluginProviders);
   const unsubscribeObservedUsage = agentManager.onUsageObserved((agentId, observation) =>
     pluginRuntime.observeUsage(agentId, observation),
-  );
-  const turnSpeed = new TurnSpeedService({
-    appendTimelineItem: (agentId, item) => agentManager.appendTimelineItem(agentId, item),
-    logger,
-  });
-  const unsubscribeTurnSpeed = agentManager.onAgentStream((agent, event) =>
-    turnSpeed.handleStreamEvent(agent, event),
   );
   const titleStyle = new TitleStyleService({
     agentManager,
@@ -2288,9 +2280,6 @@ async function assemblePaseoDaemon({
         logger.warn({ err: error }, "Agent message dispatches did not finish before shutdown"),
       );
       agentManager.prepareForShutdown();
-      // Stop the pending log reads and their backoff sleeps before the agents they measure go away.
-      unsubscribeTurnSpeed();
-      turnSpeed.dispose();
       unsubscribeTitleStyle();
       titleStyle.dispose();
       liveActivity.dispose();

@@ -5,6 +5,7 @@ import { assertChangesAreLive, validateProviderOptions } from "../provider-optio
 import { readSandboxState } from "../../../sandbox/sandbox-state.js";
 import { resolveCodexHomeDir } from "./codex/home-dir.js";
 import { CodexBackgroundInventory } from "./codex/background-inventory.js";
+import { CodexTurnMeter, isCodexLocalToolItemType } from "./codex/turn-meter.js";
 import {
   AgentTurnStartCanceledError,
   getAgentStreamEventTurnId,
@@ -3918,6 +3919,9 @@ export class CodexAppServerAgentSession implements AgentSession {
   private warnedInvalidNotificationPayloads = new Set<string>();
   private warnedIncompleteEditToolCallIds = new Set<string>();
   private latestUsage: AgentUsage | undefined;
+  private readonly turnMeter = new CodexTurnMeter();
+  /** When the notification being processed arrived, before it queued behind earlier ones. */
+  private notificationReceivedAt = 0;
   private latestPlanResult: { callId: string; text: string; turnId: string | null } | null = null;
   private readonly userMessageTurnIndexes = new Map<string, number>();
   private readonly userMessageTurnIds: string[] = [];
@@ -6235,8 +6239,9 @@ export class CodexAppServerAgentSession implements AgentSession {
   private handleNotification(method: string, params: unknown): Promise<void> {
     // An image must exist before its event, and completion must follow that event.
     // Transport callbacks cannot await: the session owns their ordered drain.
+    const receivedAt = Date.now();
     const next = this.pendingNotifications.then(() => {
-      return this.closed ? undefined : this.processNotification(method, params);
+      return this.closed ? undefined : this.processNotification(method, params, receivedAt);
     });
     this.pendingNotifications = next.catch((error: unknown) => {
       this.handleUnexpectedTermination(error instanceof Error ? error : new Error(String(error)));
@@ -6244,7 +6249,12 @@ export class CodexAppServerAgentSession implements AgentSession {
     return this.pendingNotifications;
   }
 
-  private async processNotification(method: string, params: unknown): Promise<void> {
+  private async processNotification(
+    method: string,
+    params: unknown,
+    receivedAt: number,
+  ): Promise<void> {
+    this.notificationReceivedAt = receivedAt;
     if (method === CODEX_MCP_STARTUP_STATUS_METHOD) {
       this.logMcpStartupStatus(params);
       return;
@@ -6295,7 +6305,24 @@ export class CodexAppServerAgentSession implements AgentSession {
       this.settleStreamRetry({ status: "completed" });
     }
     if (this.backgroundWorkChanged(parsed)) this.background.changed(this.currentThreadId);
+    this.meterRootItem(parsed);
     await this.dispatchParsedNotification(parsed);
+  }
+
+  // Only root-route notifications get here: a sub-agent's tools run in its own thread and
+  // must not count as root tool time. The mirrored `codex/event/*` copy is skipped so one
+  // item is not started twice.
+  private meterRootItem(parsed: ParsedCodexNotification): void {
+    if (parsed.kind !== "item_started" && parsed.kind !== "item_completed") return;
+    if (parsed.source !== "item" || !parsed.item.id) return;
+    const itemType = normalizeCodexThreadItemType(parsed.item.type);
+    if (itemType === "userMessage") this.turnMeter.userMessage(this.notificationReceivedAt);
+    if (!isCodexLocalToolItemType(itemType)) return;
+    if (parsed.kind === "item_started") {
+      this.turnMeter.toolStarted(parsed.item.id, this.notificationReceivedAt);
+    } else {
+      this.turnMeter.toolEnded(parsed.item.id, this.notificationReceivedAt);
+    }
   }
 
   private backgroundWorkChanged(parsed: ParsedCodexNotification): boolean {
@@ -6994,6 +7021,7 @@ export class CodexAppServerAgentSession implements AgentSession {
     }
     this.markCurrentThreadSaved(parsed.threadId);
     this.currentTurnId = parsed.turnId;
+    this.turnMeter.begin(this.notificationReceivedAt);
     const pendingIdentification = this.pendingForegroundTurnIdentification;
     if (
       pendingIdentification &&
@@ -7033,6 +7061,11 @@ export class CodexAppServerAgentSession implements AgentSession {
       return;
     }
     this.completePendingRootCompactions();
+    const metrics =
+      parsed.status === "failed" || parsed.status === "interrupted"
+        ? []
+        : this.turnMeter.finish(this.notificationReceivedAt);
+    this.turnMeter.reset();
     // What a turn that was not interrupted leaves running, it left on purpose; no later
     // interrupt may end it.
     if (parsed.status !== "interrupted" && this.currentTurnId) {
@@ -7059,6 +7092,7 @@ export class CodexAppServerAgentSession implements AgentSession {
         type: "turn_completed",
         provider: CODEX_PROVIDER,
         usage: this.latestUsage,
+        ...(metrics.length > 0 ? { metrics } : {}),
       });
     }
     this.activeForegroundTurnId = null;
@@ -7196,6 +7230,12 @@ export class CodexAppServerAgentSession implements AgentSession {
     parsed: Extract<ParsedCodexNotification, { kind: "token_usage_updated" }>,
   ): void {
     this.latestUsage = toAgentUsage(parsed.tokenUsage);
+    if (!this.getSubAgentCallIdForThread(parsed.threadId)) {
+      this.turnMeter.tokenUsage(
+        { tokenUsage: parsed.tokenUsage, model: this.config.model ?? null },
+        this.notificationReceivedAt,
+      );
+    }
     if (this.latestUsage) {
       this.notifySubscribers({
         type: "usage_updated",

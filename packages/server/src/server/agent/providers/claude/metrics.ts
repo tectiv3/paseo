@@ -1,6 +1,6 @@
 import type { SDKResultMessage } from "@anthropic-ai/claude-agent-sdk";
 import type { AgentMetric } from "../../agent-sdk-types.js";
-import { formatMetricDuration } from "../metrics.js";
+import { formatMetricDuration, formatMetricRate } from "../metrics.js";
 import { cacheMetric, costMetric, type MeasuredTokens, tokensMetric } from "../turn-metrics.js";
 
 /**
@@ -63,7 +63,12 @@ export class ClaudeResultMeter {
     this.totalCostUsd = null;
   }
 
-  observe(result: SDKResultMessage, model: string | null): ClaudeResultMetrics {
+  /** `requests` supplies the speed and model time, which a result cannot give for one turn. */
+  observe(
+    result: SDKResultMessage,
+    model: string | null,
+    requests?: ClaudeRequestSpeedMeter,
+  ): ClaudeResultMetrics {
     const total = amount(result.total_cost_usd);
     const previous = this.totalCostUsd;
     // A crashed run reports zero; keep counting from the last real total.
@@ -74,8 +79,9 @@ export class ClaudeResultMeter {
     const steps = amount(result.num_turns);
     const turn = [
       ...(model ? [{ label: "Model", value: model }] : []),
+      ...(requests?.metrics() ?? []),
       ...duration("Elapsed", amount(result.duration_ms)),
-      ...duration("Model time", amount(result.duration_api_ms)),
+      ...duration("Model time", requests?.modelTimeMs() ?? null),
       ...duration("TTFT", "ttft_ms" in result ? amount(result.ttft_ms) : null),
       ...(steps !== null && steps > 1 ? [{ label: "Steps", value: String(steps) }] : []),
       ...(tokens ? [...tokensMetric(tokens), ...cacheMetric(tokens, "Cache")] : []),
@@ -91,5 +97,75 @@ export class ClaudeResultMeter {
         ...costMetric(total),
       ],
     };
+  }
+}
+
+interface OpenRequest {
+  startedAt: number;
+  outputTokens: number | null;
+}
+
+/**
+ * Times the model requests of one turn from the live stream. The result message's
+ * `duration_api_ms` is a running total for the query, so it cannot time a turn.
+ * Callers pass wall-clock milliseconds, taken when each message arrives.
+ */
+export class ClaudeRequestSpeedMeter {
+  private inputAt: number | null = null;
+  private lastRequestEnd: number | null = null;
+  private open: OpenRequest | null = null;
+  private tokens = 0;
+  private durationMs = 0;
+
+  reset(): void {
+    this.inputAt = null;
+    this.lastRequestEnd = null;
+    this.open = null;
+    this.tokens = 0;
+    this.durationMs = 0;
+  }
+
+  /** The turn's prompt or a tool result reached the model. */
+  inputArrived(atMs: number): void {
+    this.inputAt = atMs;
+  }
+
+  requestStarted(sentAtMs?: number): void {
+    // The wait for the first token counts, so a request starts when it was sent. Without a send
+    // time that is taken as its input, or the previous request's end when nothing came between.
+    this.open = {
+      startedAt: Math.max(
+        this.inputAt ?? Number.NEGATIVE_INFINITY,
+        this.lastRequestEnd ?? Number.NEGATIVE_INFINITY,
+        sentAtMs ?? Number.NEGATIVE_INFINITY,
+      ),
+      outputTokens: null,
+    };
+  }
+
+  requestOutputTokens(tokens: number): void {
+    if (this.open) this.open.outputTokens = tokens;
+  }
+
+  requestStopped(atMs: number): void {
+    const request = this.open;
+    this.open = null;
+    if (!request) return;
+    this.lastRequestEnd = atMs;
+    const { startedAt, outputTokens } = request;
+    if (!Number.isFinite(startedAt) || !outputTokens || outputTokens <= 0 || atMs <= startedAt)
+      return;
+    this.tokens += outputTokens;
+    this.durationMs += atMs - startedAt;
+  }
+
+  modelTimeMs(): number | null {
+    return this.durationMs > 0 ? this.durationMs : null;
+  }
+
+  metrics(): AgentMetric[] {
+    if (this.tokens <= 0 || this.durationMs <= 0) return [];
+    const value = formatMetricRate(this.tokens / (this.durationMs / 1000));
+    return value ? [{ label: "Speed", value }] : [];
   }
 }

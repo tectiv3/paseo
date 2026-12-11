@@ -24,7 +24,8 @@ not installed, so `packages/app/src/plugins/timeline/view.tsx` renders its place
   next live row looks like a gap, so regular Paseo drops it and runs a catch-up fetch on most turns.
 - **A native-only field and event.** It keeps exact numbers but adds protocol and storage code to
   carry through every upstream sync.
-- **Speed from Claude's result message.** `duration_api_ms` does not match time spent generating.
+- **Speed from Claude's result message.** `duration_api_ms` is a running total for the
+  query, so it cannot time one turn.
 
   | Turn     | Session log | Result message |
   | -------- | ----------- | -------------- |
@@ -43,7 +44,9 @@ stamped on an existing row and consume no sequence number.
 Time each model request of the main conversation from the live SDK stream, which already includes
 partial messages.
 
-- **Start:** the turn's prompt or the latest tool result, whichever is later.
+- **Start:** when the request was sent: `message_start` arrival minus its `ttft_ms`. Without
+  `ttft_ms`, the latest of the turn's `init` message, the last tool result and the previous
+  request's end. Claude's own startup is not model time.
 - **End:** `message_stop`.
 - **Tokens:** the last `message_delta.usage.output_tokens` of that request.
 - Ignore messages with a `parent_tool_use_id`. They belong to subagents.
@@ -51,14 +54,15 @@ partial messages.
 - Reset at every turn start, including autonomous turns, and on cancel and failure.
 
 Speed is total tokens divided by total request time. Insert it after `Model` in the turn's metrics.
-The other Claude metrics do not change, so `Model time` still comes from the result message.
+`Model time` comes from the same measurement. It used to come from `duration_api_ms`, which grew with every turn.
 
 ### Codex
 
 Codex reports no turn metrics today. Feed `TurnMeter` (`providers/turn-metrics.ts`) and attach
 `measuredTurnMetrics` to the root thread's `turn_completed`.
 
-- **Start:** turn start or the latest tool completion.
+- **Start:** when Codex accepts the turn's prompt, then each time the previous response's tools finish.
+  Codex can take seconds to start up after `turn/started`.
 - **End:** `thread/tokenUsage/updated`, with `tokenUsage.last` as that response's tokens.
 - Ignore notifications whose thread is a subagent's.
 - Skip a repeated notification for the same response, so its tokens count once.
@@ -104,8 +108,12 @@ A client that already cached one of these rows can keep showing it in that chat.
 - `selective-timeline-delivery.e2e.test.ts`: `turn-speed` rows are withheld live and on fetch, and
   other plugin rows still arrive.
 - `AgentTimelineTests.swift`: metrics from a live event, from history, and the old-row fallback.
-- **Accuracy gate, before deleting the log parser:** run real Claude and Codex turns, with and without
-  tools, and compare with the log parser's figure. They must agree within 5%.
+- **Accuracy gate:** real turns compared with the old log parser, which must agree within 5%.
+
+  | Provider | No tools     | Tools       |
+  | -------- | ------------ | ----------- |
+  | Claude   | -0.6%, -0.2% | 0.0%, -0.8% |
+  | Codex    | -0.2%        | -2.0%       |
 
 ## Rollout
 

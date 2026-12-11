@@ -8816,3 +8816,399 @@ describe("Codex session under the daemon sandbox", () => {
     expect(() => createSession({ modeId: "read-only" })).not.toThrow();
   });
 });
+
+describe("Codex turn metrics", () => {
+  function usage(
+    threadId: string,
+    last: { input: number; cached: number; output: number },
+    total: { input: number; cached: number; output: number },
+  ) {
+    const breakdown = (value: { input: number; cached: number; output: number }) => ({
+      inputTokens: value.input,
+      cachedInputTokens: value.cached,
+      outputTokens: value.output,
+      reasoningOutputTokens: 0,
+      totalTokens: value.input + value.output,
+    });
+    return {
+      threadId,
+      turnId: "codex-turn",
+      tokenUsage: { last: breakdown(last), total: breakdown(total), modelContextWindow: 200000 },
+    };
+  }
+
+  function metricsOf(events: AgentStreamEvent[]) {
+    const completed = events.findLast((event) => event.type === "turn_completed");
+    if (completed?.type !== "turn_completed") throw new Error("no turn_completed event");
+    return completed.metrics;
+  }
+
+  async function at(session: CodexTestSession, ms: number, method: string, params: unknown) {
+    vi.setSystemTime(ms);
+    await asInternals(session).handleNotification(method, params);
+  }
+
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
+  test("times a turn's first request from its prompt, not from Codex's startup or a steer", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const prompt = (id: string) => ({
+      threadId: "test-thread",
+      item: { type: "userMessage", id, content: [{ type: "text", text: id }] },
+    });
+
+    await at(session, 10_000, "turn/started", {
+      threadId: "test-thread",
+      turn: { id: "codex-turn" },
+    });
+    // Codex takes 4s to start up and accept the prompt.
+    await at(session, 14_000, "item/started", prompt("prompt"));
+    await at(session, 14_000, "item/completed", prompt("prompt"));
+    await at(session, 15_000, "item/completed", prompt("steer"));
+    await at(
+      session,
+      16_000,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 100, cached: 0, output: 200 },
+        { input: 100, cached: 0, output: 200 },
+      ),
+    );
+    await at(session, 16_000, "turn/completed", {
+      threadId: "test-thread",
+      turn: { id: "codex-turn", status: "completed", error: null },
+    });
+
+    expect(metricsOf(events)).toContainEqual({ label: "Speed", value: "~100 tok/s" });
+    expect(metricsOf(events)).toContainEqual({ label: "Elapsed", value: "6.0s" });
+    expect(metricsOf(events)).toContainEqual({ label: "Model time", value: "2.0s" });
+  });
+
+  test("keeps tool time out of model time when the tool finishes before its response's usage arrives", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const turn = { threadId: "test-thread", turn: { id: "codex-turn" } };
+    const done = {
+      threadId: "test-thread",
+      turn: { id: "codex-turn", status: "completed", error: null },
+    };
+
+    await at(session, 10_000, "turn/started", turn);
+    await at(session, 12_000, "item/started", {
+      threadId: "test-thread",
+      item: {
+        type: "commandExecution",
+        id: "cmd-1",
+        command: "ls",
+        cwd: "/tmp",
+        status: "inProgress",
+      },
+    });
+    await at(session, 15_000, "item/completed", {
+      threadId: "test-thread",
+      item: {
+        type: "commandExecution",
+        id: "cmd-1",
+        command: "ls",
+        cwd: "/tmp",
+        status: "completed",
+        aggregatedOutput: "",
+        exitCode: 0,
+      },
+    });
+    await at(
+      session,
+      15020,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 1000, cached: 400, output: 100 },
+        { input: 1000, cached: 400, output: 100 },
+      ),
+    );
+    await at(
+      session,
+      17000,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 1500, cached: 500, output: 300 },
+        { input: 2500, cached: 900, output: 400 },
+      ),
+    );
+    await at(session, 17_500, "turn/completed", done);
+
+    // Generation ran 10.0s to 12.0s and 15.0s to 17.0s; the tool ran 12.0s to 15.0s.
+    expect(metricsOf(events)).toEqual([
+      { label: "Model", value: "gpt-5.4" },
+      { label: "Speed", value: "~100 tok/s" },
+      { label: "Elapsed", value: "7.5s" },
+      { label: "Model time", value: "4.0s" },
+      { label: "Tool time", value: "3.0s" },
+      { label: "Steps", value: "2" },
+      { label: "Tokens", value: "1.6K ↑ · 400 ↓" },
+      { label: "Cache", value: "36%" },
+    ]);
+  });
+
+  test("keeps tool time out of model time when the tool finishes after its response's usage", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const turn = { threadId: "test-thread", turn: { id: "codex-turn" } };
+    const done = {
+      threadId: "test-thread",
+      turn: { id: "codex-turn", status: "completed", error: null },
+    };
+
+    await at(session, 10_000, "turn/started", turn);
+    await at(session, 11_900, "item/started", {
+      threadId: "test-thread",
+      item: {
+        type: "commandExecution",
+        id: "cmd-1",
+        command: "ls",
+        cwd: "/tmp",
+        status: "inProgress",
+      },
+    });
+    await at(
+      session,
+      12000,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 1000, cached: 400, output: 100 },
+        { input: 1000, cached: 400, output: 100 },
+      ),
+    );
+    await at(session, 15_000, "item/completed", {
+      threadId: "test-thread",
+      item: {
+        type: "commandExecution",
+        id: "cmd-1",
+        command: "ls",
+        cwd: "/tmp",
+        status: "completed",
+        aggregatedOutput: "",
+        exitCode: 0,
+      },
+    });
+    await at(
+      session,
+      17000,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 1500, cached: 500, output: 300 },
+        { input: 2500, cached: 900, output: 400 },
+      ),
+    );
+    await at(session, 17_500, "turn/completed", done);
+
+    // Generation ran 10.0s to 11.9s and 15.0s to 17.0s; the tool ran 11.9s to 15.0s.
+    expect(metricsOf(events)).toEqual([
+      { label: "Model", value: "gpt-5.4" },
+      { label: "Speed", value: "~103 tok/s" },
+      { label: "Elapsed", value: "7.5s" },
+      { label: "Model time", value: "3.9s" },
+      { label: "Tool time", value: "3.1s" },
+      { label: "Steps", value: "2" },
+      { label: "Tokens", value: "1.6K ↑ · 400 ↓" },
+      { label: "Cache", value: "36%" },
+    ]);
+  });
+
+  test("ignores usage, turn lifecycle and tool items from a sub-agent thread", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+
+    await at(session, 10_000, "turn/started", {
+      threadId: "test-thread",
+      turn: { id: "codex-turn" },
+    });
+    await at(session, 10_000, "item/completed", {
+      threadId: "test-thread",
+      item: {
+        type: "collabAgentToolCall",
+        id: "spawn-1",
+        tool: "spawnAgent",
+        status: "completed",
+        prompt: "Report findings.",
+        receiverThreadIds: ["child-thread"],
+        agentsStates: { "child-thread": { status: "pendingInit", message: null } },
+      },
+    });
+    await at(session, 11_000, "turn/started", {
+      threadId: "child-thread",
+      turn: { id: "child-turn" },
+    });
+    await at(
+      session,
+      11_500,
+      "thread/tokenUsage/updated",
+      usage(
+        "child-thread",
+        { input: 50000, cached: 0, output: 9999 },
+        { input: 50000, cached: 0, output: 9999 },
+      ),
+    );
+    await at(session, 11_500, "item/started", {
+      threadId: "child-thread",
+      item: {
+        type: "commandExecution",
+        id: "child-cmd",
+        command: "ls",
+        cwd: "/tmp",
+        status: "inProgress",
+      },
+    });
+    await at(session, 14_000, "item/completed", {
+      threadId: "child-thread",
+      item: {
+        type: "commandExecution",
+        id: "child-cmd",
+        command: "ls",
+        cwd: "/tmp",
+        status: "completed",
+        aggregatedOutput: "",
+        exitCode: 0,
+      },
+    });
+    await at(session, 14_500, "turn/completed", {
+      threadId: "child-thread",
+      turn: { id: "child-turn", status: "completed", error: null },
+    });
+    await at(
+      session,
+      15_000,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 100, cached: 0, output: 500 },
+        { input: 100, cached: 0, output: 500 },
+      ),
+    );
+    await at(session, 15_000, "turn/completed", {
+      threadId: "test-thread",
+      turn: { id: "codex-turn", status: "completed", error: null },
+    });
+
+    expect(metricsOf(events)).toEqual([
+      { label: "Model", value: "gpt-5.4" },
+      { label: "Speed", value: "~100 tok/s" },
+      { label: "Elapsed", value: "5.0s" },
+      { label: "Model time", value: "5.0s" },
+      { label: "Tokens", value: "100 ↑ · 500 ↓" },
+      { label: "Cache", value: "0%" },
+    ]);
+  });
+
+  test("counts a repeated usage notification once", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+    const notification = usage(
+      "test-thread",
+      { input: 100, cached: 0, output: 200 },
+      { input: 100, cached: 0, output: 200 },
+    );
+
+    await at(session, 0, "turn/started", { threadId: "test-thread", turn: { id: "codex-turn" } });
+    await at(session, 2_000, "thread/tokenUsage/updated", notification);
+    await at(session, 2_050, "thread/tokenUsage/updated", notification);
+    await at(session, 2_100, "turn/completed", {
+      threadId: "test-thread",
+      turn: { id: "codex-turn", status: "completed", error: null },
+    });
+
+    expect(metricsOf(events)).toContainEqual({ label: "Speed", value: "~100 tok/s" });
+    expect(metricsOf(events)).toContainEqual({ label: "Model time", value: "2.0s" });
+    expect(metricsOf(events)).not.toContainEqual(expect.objectContaining({ label: "Steps" }));
+  });
+
+  test("omits metrics when usage arrives outside a turn or no request was measured", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+
+    await at(
+      session,
+      0,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 100, cached: 0, output: 200 },
+        { input: 100, cached: 0, output: 200 },
+      ),
+    );
+    await at(session, 1_000, "turn/started", {
+      threadId: "test-thread",
+      turn: { id: "codex-turn" },
+    });
+    await at(session, 2_000, "turn/completed", {
+      threadId: "test-thread",
+      turn: { id: "codex-turn", status: "completed", error: null },
+    });
+
+    expect(metricsOf(events)).toBeUndefined();
+    expect(events.findLast((event) => event.type === "turn_completed")).not.toHaveProperty(
+      "metrics",
+    );
+  });
+
+  test("starts each turn clean after an interrupted one", async () => {
+    vi.useFakeTimers({ toFake: ["Date"] });
+    const session = createSession();
+    const events: AgentStreamEvent[] = [];
+    session.subscribe((event) => events.push(event));
+
+    await at(session, 0, "turn/started", { threadId: "test-thread", turn: { id: "turn-1" } });
+    await at(
+      session,
+      1_000,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 100, cached: 0, output: 200 },
+        { input: 100, cached: 0, output: 200 },
+      ),
+    );
+    await at(session, 1_500, "turn/completed", {
+      threadId: "test-thread",
+      turn: { id: "turn-1", status: "interrupted", error: null },
+    });
+    await at(session, 3_000, "turn/started", { threadId: "test-thread", turn: { id: "turn-2" } });
+    await at(
+      session,
+      5_000,
+      "thread/tokenUsage/updated",
+      usage(
+        "test-thread",
+        { input: 120, cached: 0, output: 400 },
+        { input: 220, cached: 0, output: 600 },
+      ),
+    );
+    await at(session, 5_000, "turn/completed", {
+      threadId: "test-thread",
+      turn: { id: "turn-2", status: "completed", error: null },
+    });
+
+    expect(events.some((event) => event.type === "turn_canceled")).toBe(true);
+    expect(metricsOf(events)).toContainEqual({ label: "Elapsed", value: "2.0s" });
+    expect(metricsOf(events)).toContainEqual({ label: "Speed", value: "~200 tok/s" });
+  });
+});

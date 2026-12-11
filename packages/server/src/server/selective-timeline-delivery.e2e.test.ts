@@ -470,6 +470,78 @@ test("plugin timeline items are sent only to clients that advertise support", as
   }
 });
 
+test("saved turn-speed rows are withheld from clients that support plugin items", async () => {
+  await daemon.close();
+  daemon = await createTestPaseoDaemon({
+    isDev: true,
+    agentClients: { mock: new MockLoadTestAgentClient() },
+  });
+  const capable = await connect({
+    clientId: "turn-speed-capable",
+    selective: false,
+    pluginTimelineItems: true,
+  });
+  const agent = await capable.client.createAgent({
+    provider: "mock",
+    cwd: "/tmp",
+    title: "Turn speed rows",
+    model: "ten-second-stream",
+  });
+  capable.clear();
+
+  await daemon.daemon.agentManager.appendTimelineItem(agent.id, {
+    type: "plugin",
+    id: "other-plugin-row",
+    pluginId: "timeline-items",
+    kind: "notice",
+    version: 1,
+    data: { text: "Another plugin" },
+  });
+  await daemon.daemon.agentManager.appendTimelineItem(agent.id, {
+    type: "assistant_message",
+    text: "Reply",
+  });
+  const { seq: turnSpeedSeq } = await daemon.daemon.agentManager.appendTimelineItem(agent.id, {
+    type: "plugin",
+    id: "turn-1",
+    pluginId: "turn-speed",
+    kind: "speed",
+    version: 1,
+    data: { tokensPerSecond: 90 },
+  });
+  await capable.next(
+    (message) =>
+      message.type === "agent_stream" &&
+      message.payload.agentId === agent.id &&
+      message.payload.event.type === "timeline" &&
+      message.payload.event.item.type === "assistant_message",
+    "assistant row delivery",
+  );
+  await capable.barrier("turn-speed-capable");
+
+  const liveItems = capable.messages.flatMap((message) =>
+    message.type === "agent_stream" && message.payload.event.type === "timeline"
+      ? [message.payload.event.item]
+      : [],
+  );
+  expect(liveItems).toContainEqual(expect.objectContaining({ pluginId: "timeline-items" }));
+  expect(liveItems).not.toContainEqual(expect.objectContaining({ pluginId: "turn-speed" }));
+
+  for (const projection of ["canonical", "projected"] as const) {
+    const timeline = await capable.client.fetchAgentTimeline(agent.id, {
+      direction: "tail",
+      projection,
+    });
+    const pluginIds = timeline.entries.flatMap((entry) =>
+      entry.item.type === "plugin" ? [entry.item.pluginId] : [],
+    );
+    expect(pluginIds).toContain("timeline-items");
+    expect(pluginIds).not.toContain("turn-speed");
+    expect(timeline.window.maxSeq).toBe(turnSpeedSeq);
+    expect(timeline.endCursor?.seq).toBe(turnSpeedSeq);
+  }
+});
+
 test("a rewind reaches each client in the shape it can apply", async () => {
   await daemon.close();
   daemon = await createTestPaseoDaemon({
