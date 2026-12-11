@@ -33,6 +33,11 @@ interface WorkspaceAutoNameOptions {
   emitWorkspaceUpdateForWorkspaceId: (workspaceId: string) => Promise<void>;
   logger: pino.Logger;
   generateWorkspaceName?: WorkspaceNameGenerator;
+  /**
+   * True while `agents.titleStyle` owns workspace titles. Branch naming still runs; only the
+   * title write and the directory-workspace naming are skipped, so one namer owns the title.
+   */
+  isTitleStyleEnabled?: () => boolean;
 }
 
 interface ScheduleContext {
@@ -50,6 +55,7 @@ export class WorkspaceAutoName {
   private readonly emitWorkspaceUpdateForWorkspaceId: (workspaceId: string) => Promise<void>;
   private readonly logger: pino.Logger;
   private readonly generateWorkspaceName: WorkspaceNameGenerator;
+  private readonly isTitleStyleEnabled: () => boolean;
 
   constructor(options: WorkspaceAutoNameOptions) {
     this.agentManager = options.agentManager;
@@ -63,6 +69,7 @@ export class WorkspaceAutoName {
     this.logger = options.logger;
     this.generateWorkspaceName =
       options.generateWorkspaceName ?? generateBranchNameFromFirstAgentContext;
+    this.isTitleStyleEnabled = options.isTitleStyleEnabled ?? (() => false);
   }
 
   scheduleForWorktree(
@@ -132,8 +139,8 @@ export class WorkspaceAutoName {
         currentSelection: input.currentSelection,
       });
     }
-    const generatedTitle = generated?.title ?? null;
-    if (!generatedTitle) {
+    const generatedTitle = this.isTitleStyleEnabled() ? null : (generated?.title ?? null);
+    if (!generatedTitle && !result.renamed) {
       return;
     }
 
@@ -158,6 +165,9 @@ export class WorkspaceAutoName {
     firstAgentContext: FirstAgentContext;
     currentSelection: CurrentSelection;
   }): Promise<void> {
+    if (this.isTitleStyleEnabled()) {
+      return;
+    }
     const generated = await this.generateFromContext({
       cwd: input.cwd,
       firstAgentContext: input.firstAgentContext,
@@ -178,11 +188,11 @@ export class WorkspaceAutoName {
 
   private async applyGeneratedWorkspaceTitle(
     workspaceId: string,
-    input: { title: string; branch?: string | null; promptTitle?: string | null },
+    input: { title?: string | null; branch?: string | null; promptTitle?: string | null },
   ): Promise<void> {
     await this.workspaceRegistry.update(workspaceId, (current) => {
       let title = current.title;
-      if (!title || (input.promptTitle && title === input.promptTitle)) {
+      if (input.title && (!title || (input.promptTitle && title === input.promptTitle))) {
         title = input.title;
       }
       return {

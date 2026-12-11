@@ -1,4 +1,5 @@
 import { randomUUID } from "node:crypto";
+import type { AgentBackgroundWorkSummary } from "@getpaseo/protocol/messages";
 
 export interface AgentBackgroundWorkInput {
   id: string;
@@ -16,7 +17,7 @@ export interface AgentBackgroundWorkItem extends AgentBackgroundWorkInput {
 
 export interface DaemonBackgroundWorkKey {
   agentId: string;
-  namespace: "change-request-watch";
+  namespace: "heartbeat" | "change-request-watch";
   id: string;
 }
 
@@ -24,32 +25,43 @@ export interface DaemonBackgroundWorkInput extends DaemonBackgroundWorkKey {
   kind: string;
   description: string | null;
   startedAt: string;
+  countsAsRunning?: boolean;
   stop: () => Promise<void>;
 }
 
 interface DaemonBackgroundWork {
   item: AgentBackgroundWorkItem;
+  countsAsRunning: boolean;
   stop: DaemonBackgroundWorkInput["stop"];
 }
 
+const HEARTBEAT_ID_PREFIX = "heartbeat:";
 const DAEMON_ID_PREFIX = "daemon:";
+const PROVIDER_ID_ESCAPE = "provider:";
 
-/** Daemon work is published item by item and outlives provider sessions. */
 export function isDaemonBackgroundWorkItem(item: { id: string }): boolean {
-  return item.id.startsWith(DAEMON_ID_PREFIX);
+  return item.id.startsWith(HEARTBEAT_ID_PREFIX) || item.id.startsWith(DAEMON_ID_PREFIX);
 }
 
 function daemonItemId({ namespace, id }: DaemonBackgroundWorkKey): string {
-  return `${DAEMON_ID_PREFIX}${namespace}:${id}`;
+  return namespace === "heartbeat"
+    ? HEARTBEAT_ID_PREFIX + id
+    : `${DAEMON_ID_PREFIX}${namespace}:${id}`;
+}
+
+function encodeProviderItemId(id: string): string {
+  // Preserve existing wire IDs outside the reserved namespaces.
+  return isDaemonBackgroundWorkItem({ id }) || id.startsWith(PROVIDER_ID_ESCAPE)
+    ? PROVIDER_ID_ESCAPE + id
+    : id;
 }
 
 /**
- * Live background work per agent. Providers report the whole list on every change, so `apply`
- * replaces it. `startedAt` is stamped the first time an id is seen and kept while it stays listed.
- * Nothing is persisted; providers determine when their live inventory is no longer available.
+ * Live inventory per agent. Providers replace their entire contribution with `apply`.
+ * Daemon services publish individual items that outlive provider sessions.
  */
 export class AgentBackgroundWorkStore {
-  private readonly items = new Map<string, AgentBackgroundWorkItem[]>();
+  private readonly providerItems = new Map<string, AgentBackgroundWorkItem[]>();
   private readonly daemonItems = new Map<string, Map<string, DaemonBackgroundWork>>();
 
   apply(
@@ -57,53 +69,56 @@ export class AgentBackgroundWorkStore {
     inputs: readonly AgentBackgroundWorkInput[],
     timestamp: string = new Date().toISOString(),
   ): AgentBackgroundWorkItem[] | null {
-    const known = this.items.has(agentId);
-    const previous = this.items.get(agentId) ?? [];
-    const previousById = new Map(previous.map((item) => [item.id, item]));
+    const previous = this.providerItems.get(agentId);
+    const previousById = new Map(previous?.map((item) => [item.id, item]));
     const seen = new Set<string>();
     const next: AgentBackgroundWorkItem[] = [];
     for (const input of inputs) {
-      if (seen.has(input.id)) continue;
-      seen.add(input.id);
+      const id = encodeProviderItemId(input.id);
+      if (seen.has(id)) continue;
+      seen.add(id);
       next.push({
-        id: input.id,
+        id,
         kind: input.kind,
         description: input.description,
         ...(input.command ? { command: input.command } : {}),
         ...(input.canStop
-          ? { canStop: true, stopToken: previousById.get(input.id)?.stopToken ?? randomUUID() }
+          ? { canStop: true, stopToken: previousById.get(id)?.stopToken ?? randomUUID() }
           : {}),
-        startedAt: previousById.get(input.id)?.startedAt ?? timestamp,
+        startedAt: previousById.get(id)?.startedAt ?? timestamp,
       });
     }
-    if (known && sameItems(previous, next)) return null;
-    this.items.set(agentId, next);
+    if (previous && sameItems(previous, next)) return null;
+    this.providerItems.set(agentId, next);
     return this.list(agentId);
   }
 
   setDaemonBackgroundWork(input: DaemonBackgroundWorkInput): AgentBackgroundWorkItem[] | null {
-    const { agentId, kind, description, startedAt, stop } = input;
+    const { agentId, kind, description, startedAt, countsAsRunning = true, stop } = input;
     const id = daemonItemId(input);
-    const daemonItems = this.daemonItems.get(agentId) ?? new Map<string, DaemonBackgroundWork>();
-    const previous = daemonItems.get(id)?.item;
+    const items = this.daemonItems.get(agentId) ?? new Map<string, DaemonBackgroundWork>();
+    const previous = items.get(id);
     const item: AgentBackgroundWorkItem = {
       id,
       kind,
       description,
       startedAt,
       canStop: true,
-      stopToken: previous?.stopToken ?? randomUUID(),
+      stopToken: previous?.item.stopToken ?? randomUUID(),
     };
-    daemonItems.set(id, { item, stop });
-    this.daemonItems.set(agentId, daemonItems);
-    return previous && sameItems([previous], [item]) ? null : this.list(agentId);
+    items.set(id, { item, countsAsRunning, stop });
+    this.daemonItems.set(agentId, items);
+    return previous?.countsAsRunning === countsAsRunning && sameItems([previous.item], [item])
+      ? null
+      : this.list(agentId);
   }
 
   removeDaemonBackgroundWork(key: DaemonBackgroundWorkKey): AgentBackgroundWorkItem[] | null {
-    const daemonItems = this.daemonItems.get(key.agentId);
-    if (!daemonItems?.delete(daemonItemId(key))) return null;
-    if (daemonItems.size === 0) this.daemonItems.delete(key.agentId);
-    return this.list(key.agentId);
+    const { agentId } = key;
+    const items = this.daemonItems.get(agentId);
+    if (!items?.delete(daemonItemId(key))) return null;
+    if (items.size === 0) this.daemonItems.delete(agentId);
+    return this.list(agentId);
   }
 
   async stopDaemon(agentId: string, itemId: string, stopToken: string): Promise<void> {
@@ -114,21 +129,37 @@ export class AgentBackgroundWorkStore {
     await work.stop();
   }
 
+  authorizeProviderStop(agentId: string, itemId: string, stopToken: string): string {
+    const item = this.providerItems.get(agentId)?.find(({ id }) => id === itemId);
+    if (!item?.canStop || item.stopToken !== stopToken) {
+      throw new Error("Background work is no longer available to stop");
+    }
+    return itemId.startsWith(PROVIDER_ID_ESCAPE) ? itemId.slice(PROVIDER_ID_ESCAPE.length) : itemId;
+  }
+
   list(agentId: string): AgentBackgroundWorkItem[] {
-    const items = [...(this.items.get(agentId) ?? [])];
-    for (const { item } of this.daemonItems.get(agentId)?.values() ?? []) items.push(item);
+    const items = [...(this.providerItems.get(agentId) ?? [])];
+    for (const { item } of this.daemonItems.get(agentId)?.values() ?? []) {
+      items.push(item);
+    }
     return items;
   }
 
-  summary(agentId: string): { count: number } | undefined {
-    const items = this.items.get(agentId);
+  summary(agentId: string): AgentBackgroundWorkSummary | undefined {
+    const items = this.providerItems.get(agentId);
     const daemonItems = this.daemonItems.get(agentId);
     if (!items && !daemonItems) return undefined;
-    return { count: (items?.length ?? 0) + (daemonItems?.size ?? 0) };
+
+    const count = (items?.length ?? 0) + (daemonItems?.size ?? 0);
+    let runningCount = items?.length ?? 0;
+    for (const work of daemonItems?.values() ?? []) {
+      if (work.countsAsRunning) runningCount++;
+    }
+    return runningCount === count ? { count } : { count, runningCount };
   }
 
   clear(agentId: string): AgentBackgroundWorkItem[] | null {
-    if (!this.items.delete(agentId)) return null;
+    if (!this.providerItems.delete(agentId)) return null;
     return this.list(agentId);
   }
 }

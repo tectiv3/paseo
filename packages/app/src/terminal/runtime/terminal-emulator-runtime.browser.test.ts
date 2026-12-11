@@ -743,18 +743,18 @@ describe("terminal emulator runtime in a real browser", () => {
     mounted.terminalKeys.length = 0;
     mounted.inputs.length = 0;
 
-    const { DEFAULT_BINDINGS } = await import("@/keyboard/keyboard-shortcuts");
+    const { createRecordingCoreRegistries } = await import("@/core-actions/testing");
     const { createKeyboardPipeline } = await import("@/keyboard/internal/pipeline");
     const { createOverlayRegistry } = await import("@/keyboard/internal/overlays");
     const { attachDomKeyboardSource } = await import("@/keyboard/internal/sources/dom.web");
-    const dispatched: Array<{ action: string; scope: string }> = [];
+    const core = createRecordingCoreRegistries();
+    const handled: Array<{ actionId: string | null; scope: string }> = [];
     const pipeline = createKeyboardPipeline({
       getContext: () => ({ isMac: true, usesDesktopBindings: true, commandCenterOpen: false }),
-      getBindings: () => DEFAULT_BINDINGS,
+      keybindings: core.keybindings,
       isCapturing: () => false,
-      dispatch: (match, input) => {
-        dispatched.push({ action: match.action, scope: input.focusScope });
-        return true;
+      handled: (result, input) => {
+        handled.push({ actionId: result.binding?.actionId ?? null, scope: input.focusScope });
       },
       overlays: createOverlayRegistry(),
     });
@@ -764,6 +764,8 @@ describe("terminal emulator runtime in a real browser", () => {
       blur() {},
       commandCenterOpen: () => false,
       subscribeCommandCenter: () => () => {},
+      activeScopes: () => core.scopes.getActiveScopes(),
+      subscribeScopes: (listener) => core.scopes.subscribe(listener),
     });
     const canceled = (() => {
       try {
@@ -771,12 +773,15 @@ describe("terminal emulator runtime in a real browser", () => {
       } finally {
         detach();
         pipeline.dispose();
+        core.keybindings.dispose();
       }
     })();
     await nextFrame();
 
     // The keyboard scope resolved to the terminal, and the chord still reached the app.
-    expect(dispatched).toEqual([{ action: "workspace.pane.maximize-toggle", scope: "terminal" }]);
+    expect(handled).toEqual([
+      { actionId: "paseo/workspace.pane.maximize-toggle", scope: "terminal" },
+    ]);
     expect(canceled).toBe(true);
     // xterm's own handler never ran, so nothing followed the chord into the shell.
     expect(mounted.terminalKeys).toEqual([]);
@@ -806,8 +811,10 @@ describe("terminal emulator runtime in a real browser", () => {
     { name: "DSR-5", bytes: "\x1b[5n" },
     { name: "DSR-6", bytes: "\x1b[6n" },
     { name: "DSR-?6", bytes: "\x1b[?6n" },
+    { name: "DSR-?996-color-scheme", bytes: "\x1b[?996n" },
     { name: "DECRQM", bytes: "\x1b[1$p" },
     { name: "DECRQM-?", bytes: "\x1b[?1$p" },
+    { name: "DECRQM-?2031", bytes: "\x1b[?2031$p" },
     { name: "DECRQSS", bytes: "\x1bP$qm\x1b\\" },
     { name: "OSC-10-foreground-color", bytes: "\x1b]10;?\x07" },
     { name: "OSC-11-background-color", bytes: "\x1b]11;?\x07" },
@@ -820,6 +827,29 @@ describe("terminal emulator runtime in a real browser", () => {
 
     mounted.runtime.write({ data: terminalOutput(bytes) });
     await nextFrame();
+    await nextFrame();
+
+    expect(mounted.inputs).toEqual([]);
+  });
+
+  // The daemon owns DEC 2031: it sends one ESC[?997;Nn per palette switch. A browser
+  // report on top of that delivers the switch twice.
+  it("does not emit a PTY input report when the theme changes under DEC 2031", async () => {
+    await page.viewport(900, 600);
+    const mounted = createTerminalHost({ width: 720, height: 360 });
+
+    await waitFor({ predicate: () => mounted.sizes.length > 0 });
+
+    const writeCommitted = (bytes: string) =>
+      new Promise<void>((resolve) =>
+        mounted.runtime.write({ data: terminalOutput(bytes), onCommitted: resolve }),
+      );
+
+    mounted.runtime.setTheme({ theme: { background: "#ffffff", foreground: "#1a1a1e" } });
+    await writeCommitted("\x1b[?2031h");
+    mounted.runtime.setTheme({ theme: { background: "#181b1a", foreground: "#fafafa" } });
+    mounted.runtime.setTheme({ theme: { background: "#ffffff", foreground: "#1a1a1e" } });
+    await writeCommitted("\x1b]11;#000000\x07");
     await nextFrame();
 
     expect(mounted.inputs).toEqual([]);

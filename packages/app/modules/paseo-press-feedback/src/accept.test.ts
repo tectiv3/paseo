@@ -65,6 +65,20 @@ it.each([
   },
   { name: "hidden sidebar", sidebar: "hidden", target: "agent", native: true, accepted: false },
   {
+    name: "suspended open overlay",
+    sidebar: "suspended",
+    target: "agent-list",
+    native: true,
+    accepted: true,
+  },
+  {
+    name: "suspended closed overlay",
+    sidebar: "suspended",
+    target: "agent",
+    native: true,
+    accepted: false,
+  },
+  {
     name: "web sidebar independent of native panel target",
     sidebar: "overlay",
     target: "agent",

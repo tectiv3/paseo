@@ -1,8 +1,13 @@
 {
   "name": "@getpaseo/protocol",
-  "version": "0.17.4",
+  "version": "0.20.2",
   "description": "Paseo shared protocol schemas and wire types",
   "license": "Apache-2.0",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/getpaseo/paseo.git",
+    "directory": "packages/protocol"
+  },
   "files": [
     "dist",
     "!dist/**/*.map",
@@ -17,6 +22,10 @@
     "./addresses": {
       "types": "./dist/addresses.d.ts",
       "default": "./dist/addresses.js"
+    },
+    "./network-tunnel": {
+      "types": "./dist/network-tunnel/index.d.ts",
+      "default": "./dist/network-tunnel/index.js"
     }
   },
   "publishConfig": {
@@ -33,8 +42,8 @@
     "watch": "concurrently --kill-others --names validation,tsc --prefix-colors green,yellow \"node scripts/watch-validation-aot.mjs\" \"tsc -p tsconfig.json --watch --preserveWatchOutput\""
   },
   "dependencies": {
-    "semver": "^7.8.5",
-    "zod": "^4.4.3"
+    "semver": "7.8.5",
+    "zod": "4.4.3"
   },
   "devDependencies": {
     "@types/node": "^20.9.0",

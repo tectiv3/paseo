@@ -10,11 +10,15 @@ import { inlineUnistylesStyle } from "@/styles/unistyles-inline-style";
 import { getCodeInsets } from "./code-insets";
 import { CODE_SURFACE_DATASET } from "@/styles/code-surface";
 import { isWeb } from "@/constants/platform";
+import { ScrollView } from "@/components/ui/scroll-view";
 
-const ScrollView = isWeb ? RNScrollView : GHScrollView;
+// Horizontal code scrolls through the shared ScrollView, which keeps its swipes from the mobile
+// panels. Vertical section scrolling keeps its own scroller.
+const SectionScrollView = isWeb ? RNScrollView : GHScrollView;
 
 interface DiffViewerProps {
   diffLines: DiffLine[];
+  /** Caps the diff's own vertical scroller; tool call details rely on it instead of one outside. */
   maxHeight?: number;
   emptyLabel?: string;
   fillAvailableHeight?: boolean;
@@ -184,15 +188,18 @@ export function DiffViewer({
     </ScrollView>
   );
 
+  // Without a cap or a fill request the diff's consumer owns vertical scrolling.
+  if (maxHeight === undefined && !fillAvailableHeight) return horizontalScroll;
+
   const content = (
-    <ScrollView
+    <SectionScrollView
       style={outerScrollStyle}
       contentContainerStyle={webVerticalContentStyle}
       nestedScrollEnabled
       showsVerticalScrollIndicator
     >
       {horizontalScroll}
-    </ScrollView>
+    </SectionScrollView>
   );
 
   return content;

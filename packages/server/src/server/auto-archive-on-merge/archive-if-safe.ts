@@ -1,3 +1,4 @@
+import type { PluginLifecycle } from "../plugins/lifecycle/index.js";
 import type { Logger } from "pino";
 
 import type { AgentManager } from "../agent/agent-manager.js";
@@ -16,10 +17,17 @@ import type { ForgeService } from "../../services/forge-service.js";
 import type { TerminalManager } from "../../terminal/terminal-manager.js";
 import { isPaseoOwnedWorktreeCwd } from "../../utils/worktree.js";
 import type { WorkspaceArchiveContext } from "../workspace-registry.js";
+import { type ArchiveDependencies } from "../workspace-archive-service.js";
+import type { PluginWorktreeManagerRuntime } from "../plugins/runtime.js";
 
 export interface AutoArchiveArchiveOptions {
   paseoHome: string;
   paseoWorktreesBaseRoot?: string;
+  worktreeManagers?: Pick<PluginWorktreeManagerRuntime, "removeWorktree">;
+  workspaceArchiveOperations?: ArchiveDependencies["workspaceArchiveOperations"];
+  getWorkspace?: ArchiveDependencies["getWorkspace"];
+  assertWorkspaceAutomationAllowed: ArchiveDependencies["assertWorkspaceAutomationAllowed"];
+  isCheckoutUntrusted: ArchiveDependencies["isCheckoutUntrusted"];
   daemonConfigStore: DaemonConfigStore;
   workspaceGitService: WorkspaceGitServiceImpl;
   github: ForgeService;
@@ -37,6 +45,7 @@ export interface AutoArchiveArchiveOptions {
   markWorkspaceArchiving: (workspaceIds: Iterable<string>, archivingAt: string) => void;
   clearWorkspaceArchiving: (workspaceIds: Iterable<string>) => void;
   emitWorkspaceUpdatesForWorkspaceIds: (workspaceIds: Iterable<string>) => Promise<void>;
+  lifecycle: Pick<PluginLifecycle, "before"> | null;
 }
 
 export interface ArchiveIfSafeDependencies {
@@ -97,6 +106,7 @@ export async function archiveIfSafe(input: {
 
     await deps.archiveByScope(
       {
+        lifecycle: options.lifecycle,
         paseoHome: options.paseoHome,
         paseoWorktreesBaseRoot: options.paseoWorktreesBaseRoot,
         github: options.github,
@@ -104,6 +114,9 @@ export async function archiveIfSafe(input: {
         agentManager: options.agentManager,
         agentStorage: options.agentStorage,
         findWorkspaceIdForCwd: options.findWorkspaceIdForCwd,
+        getWorkspace: options.getWorkspace,
+        assertWorkspaceAutomationAllowed: options.assertWorkspaceAutomationAllowed,
+        isCheckoutUntrusted: options.isCheckoutUntrusted,
         listActiveWorkspaces: options.listActiveWorkspaces,
         archiveWorkspaceRecord: (workspaceIdToArchive, archivedAt) =>
           options.archiveWorkspaceRecord(

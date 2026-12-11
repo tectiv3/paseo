@@ -29,9 +29,15 @@ import { TitlebarDragRegion } from "@/components/desktop/titlebar-drag-region";
 import { SidebarCloseButton } from "@/components/headers/sidebar-close-button";
 import {
   resolveDesktopSidebarInsetLeft,
+  resolveDesktopSidebarInsetTop,
   resolveDesktopSidebarWidth,
 } from "@/components/desktop-sidebar-layout";
-import { useTopBand, useWindowLayout, resolveDesktopDivisionLayout } from "@/window-layout";
+import {
+  useTopBand,
+  useWindowLayout,
+  useWindowSafeAreaInsets,
+  resolveDesktopDivisionLayout,
+} from "@/window-layout";
 import {
   SIDEBAR_RESIZE_ACTIVATION_OFFSET,
   SIDEBAR_RESIZE_FAIL_OFFSET,
@@ -40,6 +46,7 @@ import { HostPicker } from "@/components/hosts/host-picker";
 import { SidebarDisplayPreferencesMenu } from "@/components/sidebar/display-preferences/menu";
 import { SidebarSeparator } from "@/components/sidebar/sidebar-separator";
 import { SidebarToastRegion } from "@/components/sidebar/sidebar-toast-region";
+import { SidebarSelectionHost } from "@/sidebar-selection";
 import { SidebarNavRows } from "@/components/sidebar/sidebar-nav-rows";
 import { SidebarFooterIconHighlight } from "@/components/sidebar/sidebar-footer-icon-highlight";
 import { SidebarHelpMenu } from "@/components/sidebar/sidebar-help-menu";
@@ -61,9 +68,9 @@ import { Shortcut } from "@/components/ui/shortcut";
 import { Tooltip, TooltipContent, TooltipTrigger } from "@/components/ui/tooltip";
 import { HEADER_INNER_HEIGHT, useIsCompactFormFactor } from "@/constants/layout";
 import { isNative as platformIsNative } from "@/constants/platform";
+import { useShortcutKeys } from "@/keyboard";
 import { useOpenAddProject } from "@/hooks/use-open-add-project";
 import { useImportSession } from "@/hooks/use-import-session";
-import { useShortcutKeys } from "@/hooks/use-shortcut-keys";
 import {
   type SidebarProjectEntry,
   type SidebarWorkspaceEntry,
@@ -85,7 +92,7 @@ import { useOwnsWindowChromeCorner, WindowChromeSafeArea } from "@/utils/desktop
 import { useCloseAgentListGesture } from "@/mobile-panels/gestures";
 import { useLeftPanelWidth } from "@/mobile-panels/provider";
 import { MobilePanelOverlay } from "@/mobile-panels/presentation";
-import { buildSettingsRoute } from "@/utils/host-routes";
+import { buildSettingsRoute, buildSettingsSectionRoute } from "@/utils/host-routes";
 import { openHostOverview } from "@/navigation/settings-navigation";
 import { UsageSidebarItem, UsageSidebarRoot, useUsageSummary, useOpenSidebarUsage } from "@/usage";
 import { SidebarAgentListSkeleton } from "./sidebar-agent-list-skeleton";
@@ -121,6 +128,7 @@ interface SidebarSharedProps {
   handleSettings: () => void;
   labels: SidebarLabels;
   handleAddHost: () => void;
+  handleManageHosts: () => void;
   handleOpenHostSettings: (serverId: string) => void;
 }
 
@@ -156,6 +164,7 @@ export const LeftSidebar = memo(function LeftSidebar({
   const { theme } = useUnistyles();
   const { t } = useTranslation();
   const insets = useSafeAreaInsets();
+  const windowInsets = useWindowSafeAreaInsets();
   const isCompactLayout = useIsCompactFormFactor();
   const showMobileAgent = usePanelStore((state) => state.showMobileAgent);
 
@@ -206,6 +215,11 @@ export const LeftSidebar = memo(function LeftSidebar({
 
   const handleAddHost = useAddHost();
 
+  const handleManageHosts = useCallback(() => {
+    showMobileAgent();
+    router.push(buildSettingsSectionRoute("hosts"));
+  }, [showMobileAgent]);
+
   const handleOpenHostSettings = useCallback(
     (serverId: string) => {
       showMobileAgent();
@@ -251,6 +265,7 @@ export const LeftSidebar = memo(function LeftSidebar({
     handleImportSession: openImportSession,
     handleSettings,
     handleAddHost,
+    handleManageHosts,
     handleOpenHostSettings,
   };
 
@@ -270,7 +285,11 @@ export const LeftSidebar = memo(function LeftSidebar({
           <DesktopSidebar
             {...sharedProps}
             {...handlers}
-            insetsTop={insets.top}
+            insetsTop={resolveDesktopSidebarInsetTop({
+              overlay: desktopOverlay,
+              safeAreaTop: insets.top,
+              windowSafeAreaTop: windowInsets.top,
+            })}
             active={active}
             overlay={desktopOverlay}
           />
@@ -370,10 +389,10 @@ function SidebarHostPicker({
       includeAddHost
       onAddHost={onAddHost}
       showActiveConnection
-      onOpenHostSettings={onOpenHostSettings}
       searchable
+      title={label}
       desktopPlacement="top-start"
-      desktopMinWidth={240}
+      desktopMinWidth={328}
       addHostTestID="sidebar-host-add"
       hostOptionTestID={sidebarHostOptionTestID}
     >
@@ -410,6 +429,7 @@ function SidebarFooter({
   handleSettings,
   labels,
   handleAddHost,
+  handleManageHosts,
   handleOpenHostSettings,
   onBeforeNavigate,
 }: {
@@ -423,11 +443,12 @@ function SidebarFooter({
     usage: string;
   };
   handleAddHost: () => void;
+  handleManageHosts: () => void;
   handleOpenHostSettings: (serverId: string) => void;
   onBeforeNavigate?: () => void;
 }) {
-  const newAgentKeys = useShortcutKeys("new-agent");
-  const settingsKeys = useShortcutKeys("toggle-settings");
+  const newAgentKeys = useShortcutKeys("paseo/project.open");
+  const settingsKeys = useShortcutKeys("paseo/settings.toggle");
   const isCompactLayout = useIsCompactFormFactor();
   const [rowWidth, setRowWidth] = useState(0);
   const handleRowLayout = useCallback((event: LayoutChangeEvent) => {
@@ -482,6 +503,7 @@ function SidebarFooter({
               onAddProject={handleOpenProject}
               onSettings={handleSettings}
               onAddHost={handleAddHost}
+              onManageHosts={handleManageHosts}
               onOpenHostSettings={handleOpenHostSettings}
             />
           ) : null}
@@ -569,6 +591,7 @@ function MobileSidebar({
   handleSettings,
   labels,
   handleAddHost,
+  handleManageHosts,
   handleOpenHostSettings,
   insetsTop,
   insetsBottom,
@@ -671,6 +694,7 @@ function MobileSidebar({
                 listHeaderComponent={workspacesSectionHeaderElement}
               />
             )}
+            <SidebarSelectionHost active={active} workspaceEntriesByKey={workspaceEntriesByKey} />
           </SidebarToastRegion>
         </SidebarViewSlot>
 
@@ -679,6 +703,7 @@ function MobileSidebar({
           handleSettings={handleSettings}
           labels={labels}
           handleAddHost={handleAddHost}
+          handleManageHosts={handleManageHosts}
           handleOpenHostSettings={handleOpenHostSettings}
           onBeforeNavigate={closeSidebar}
         />
@@ -709,6 +734,7 @@ function DesktopSidebar({
   handleSettings,
   labels,
   handleAddHost,
+  handleManageHosts,
   handleOpenHostSettings,
   insetsTop,
   active,
@@ -873,6 +899,7 @@ function DesktopSidebar({
                   listHeaderComponent={workspacesSectionHeaderElement}
                 />
               )}
+              <SidebarSelectionHost active={active} workspaceEntriesByKey={workspaceEntriesByKey} />
             </SidebarToastRegion>
           </SidebarViewSlot>
 
@@ -883,6 +910,7 @@ function DesktopSidebar({
             handleSettings={handleSettings}
             labels={labels}
             handleAddHost={handleAddHost}
+            handleManageHosts={handleManageHosts}
             handleOpenHostSettings={handleOpenHostSettings}
             onBeforeNavigate={closeSidebar}
           />

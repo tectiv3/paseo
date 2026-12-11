@@ -113,11 +113,18 @@ async function olderHost() {
   return { client, socket };
 }
 
-function resolverFor(client: DaemonClient, callerBackground: boolean) {
+interface Caller {
+  background: boolean;
+  provider: string;
+  currentModeId: string | null;
+}
+
+function resolverFor(client: DaemonClient, caller: Caller | null) {
   return createHostResolver({
     serverId: "origin",
-    callerAgentId: "caller",
-    caller: () => ({ background: callerBackground }),
+    callerAgentId: caller ? "caller" : undefined,
+    caller: () => caller,
+    callerPolicy: { assertMutableLabels() {} },
     local: {} as HostOperations,
     hosts: () => ({
       directory: async () => ({ self: { serverId: "origin", label: "Origin" }, hosts: [] }),
@@ -125,6 +132,12 @@ function resolverFor(client: DaemonClient, callerBackground: boolean) {
     }),
   });
 }
+
+const visibleCodexCaller: Caller = {
+  background: false,
+  provider: "codex",
+  currentModeId: "full-access",
+};
 
 const createArgs = {
   workspaceId: workspace.id,
@@ -135,7 +148,7 @@ const createArgs = {
 
 test("a visible caller still creates agents on a host without background agents", async () => {
   const { client, socket } = await olderHost();
-  const creating = resolverFor(client, false).use("srv_older", (host) =>
+  const creating = resolverFor(client, visibleCodexCaller).use("srv_older", (host) =>
     host.createAgent(createArgs, {} as never),
   );
   creating.catch(() => {});
@@ -149,14 +162,44 @@ test("a background caller's remote child asks the host to update instead of turn
   const { client, socket } = await olderHost();
 
   await expect(
-    resolverFor(client, true).use("srv_older", (host) => host.createAgent(createArgs, {} as never)),
+    resolverFor(client, { ...visibleCodexCaller, background: true }).use("srv_older", (host) =>
+      host.createAgent(createArgs, {} as never),
+    ),
   ).rejects.toThrow("Update the host to use background agents.");
   expect(socket.requests.map((request) => request.type)).not.toContain("create_agent_request");
 });
 
+async function forwardedMode(caller: Caller | null, args: Record<string, unknown> = createArgs) {
+  const { client, socket } = await olderHost();
+  const creating = resolverFor(client, caller).use("srv_older", (host) =>
+    host.createAgent(args, {} as never),
+  );
+  creating.catch(() => {});
+  const request = (await socket.createRequest()) as { config: { modeId?: string } };
+  return request.config.modeId;
+}
+
+test("a remote child of the same provider starts in its caller's mode", async () => {
+  expect(await forwardedMode(visibleCodexCaller)).toBe("full-access");
+});
+
+test("an explicit mode wins over the caller's mode on a remote host", async () => {
+  expect(
+    await forwardedMode(visibleCodexCaller, { ...createArgs, settings: { modeId: "auto" } }),
+  ).toBe("auto");
+});
+
+test("a remote child of another provider leaves its mode to the host", async () => {
+  expect(await forwardedMode({ ...visibleCodexCaller, provider: "claude" })).toBeUndefined();
+});
+
+test("a remote create without a caller agent leaves its mode to the host", async () => {
+  expect(await forwardedMode(null)).toBeUndefined();
+});
+
 async function forwardedWorktreeSource(args: Record<string, unknown>) {
   const { client, socket } = await olderHost();
-  const creating = resolverFor(client, false).use("srv_older", (host) =>
+  const creating = resolverFor(client, null).use("srv_older", (host) =>
     host.createWorkspace({ isolation: "worktree", path: "/repo/older", ...args }, {} as never),
   );
   creating.catch(() => {});
@@ -181,7 +224,7 @@ test("a remote worktree that branches off a pull request is refused, as on the l
   const { client, socket } = await olderHost();
 
   await expect(
-    resolverFor(client, false).use("srv_older", (host) =>
+    resolverFor(client, null).use("srv_older", (host) =>
       host.createWorkspace(
         { isolation: "worktree", path: "/repo/older", mode: "branch-off", prNumber: 42 },
         {} as never,
@@ -189,4 +232,191 @@ test("a remote worktree that branches off a pull request is refused, as on the l
     ),
   ).rejects.toThrow("branch, prNumber, and forge require a checkout mode");
   expect(socket.requests.map((request) => request.type)).not.toContain("workspace.create.request");
+});
+
+test("remote updateWorkspace requires an explicit workspaceId and forwards metadata and title", async () => {
+  const socket = new OlderHostSocket();
+  const baseSend = socket.send.bind(socket);
+  let storedTitle: string | null = null;
+  let storedMetadata: Record<string, unknown> = { keep: true, drop: 1 };
+  socket.send = (data: string) => {
+    const frame = JSON.parse(data);
+    if (frame.type === "hello") {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: "session",
+          message: {
+            type: "status",
+            payload: {
+              status: "server_info",
+              serverId: "srv_modern",
+              hostname: null,
+              version: null,
+              features: {
+                providerUsageList: true,
+                providersSnapshotCwd: true,
+                ownedSubscriptions: true,
+                backgroundWorkspaces: true,
+                creationLifecycle: true,
+                entityMetadata: true,
+              },
+            },
+          },
+        }),
+      });
+      return;
+    }
+    if (frame.type === "session" && frame.message.type === "workspace.metadata.update.request") {
+      socket.requests.push(frame.message);
+      const next = { ...storedMetadata };
+      for (const [k, v] of Object.entries(frame.message.patch as Record<string, unknown>)) {
+        if (v === null) delete next[k];
+        else next[k] = v;
+      }
+      storedMetadata = next;
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: "session",
+          message: {
+            type: "workspace.metadata.update.response",
+            payload: {
+              requestId: frame.message.requestId,
+              workspaceId: frame.message.workspaceId,
+              accepted: true,
+              metadata: storedMetadata,
+              error: null,
+            },
+          },
+        }),
+      });
+      return;
+    }
+    if (frame.type === "session" && frame.message.type === "workspace.title.set.request") {
+      socket.requests.push(frame.message);
+      storedTitle = frame.message.title;
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: "session",
+          message: {
+            type: "workspace.title.set.response",
+            payload: {
+              requestId: frame.message.requestId,
+              workspaceId: frame.message.workspaceId,
+              accepted: true,
+              title: storedTitle,
+              error: null,
+            },
+          },
+        }),
+      });
+      return;
+    }
+    if (frame.type === "session" && frame.message.type === "fetch_workspaces_request") {
+      socket.requests.push(frame.message);
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: "session",
+          message: {
+            type: "fetch_workspaces_response",
+            payload: {
+              requestId: frame.message.requestId,
+              entries: [{ ...workspace, title: storedTitle, metadata: storedMetadata }],
+              pageInfo: emptyPage,
+            },
+          },
+        }),
+      });
+      return;
+    }
+    baseSend(data);
+  };
+  const client = new DaemonClient({
+    url: "ws://modern.test",
+    clientId: "modern-host-test",
+    webSocketFactory: () => socket,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  await client.connect();
+
+  await expect(
+    resolverFor(client, visibleCodexCaller).use("srv_modern", (host) =>
+      host.updateWorkspace({ metadata: { issues: ["#1"] } }, {} as never),
+    ),
+  ).rejects.toThrow("workspaceId is required when targeting a remote host");
+
+  const updated = await resolverFor(client, visibleCodexCaller).use("srv_modern", (host) =>
+    host.updateWorkspace(
+      {
+        workspaceId: workspace.id,
+        title: "Remote title",
+        metadata: { issues: ["#1", "#2"], drop: null },
+      },
+      {} as never,
+    ),
+  );
+  expect(updated.structuredContent).toMatchObject({
+    workspaceId: workspace.id,
+    title: "Remote title",
+    metadata: { keep: true, issues: ["#1", "#2"] },
+  });
+});
+
+test("remote createWorkspace strips null metadata keys before forwarding", async () => {
+  const socket = new OlderHostSocket();
+  const baseSend = socket.send.bind(socket);
+  socket.send = (data: string) => {
+    const frame = JSON.parse(data);
+    if (frame.type === "hello") {
+      socket.onmessage?.({
+        data: JSON.stringify({
+          type: "session",
+          message: {
+            type: "status",
+            payload: {
+              status: "server_info",
+              serverId: "srv_modern",
+              hostname: null,
+              version: null,
+              features: {
+                providerUsageList: true,
+                providersSnapshotCwd: true,
+                ownedSubscriptions: true,
+                backgroundWorkspaces: true,
+                creationLifecycle: true,
+                entityMetadata: true,
+              },
+            },
+          },
+        }),
+      });
+      return;
+    }
+    baseSend(data);
+  };
+  const client = new DaemonClient({
+    url: "ws://modern-create.test",
+    clientId: "modern-create-test",
+    webSocketFactory: () => socket,
+    reconnect: { enabled: false },
+  });
+  clients.push(client);
+  await client.connect();
+
+  const creating = resolverFor(client, null).use("srv_modern", (host) =>
+    host.createWorkspace(
+      {
+        isolation: "local",
+        path: "/repo/modern",
+        metadata: { issues: ["#1"], body: null },
+      },
+      {} as never,
+    ),
+  );
+  creating.catch(() => {});
+
+  const request = (await socket.workspaceCreateRequest()) as {
+    metadata?: Record<string, unknown>;
+  };
+  expect(request.metadata).toEqual({ issues: ["#1"] });
 });

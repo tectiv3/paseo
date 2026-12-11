@@ -1,9 +1,11 @@
 import type { DaemonClient } from "@getpaseo/client/internal/daemon-client";
 import path from "node:path";
 import {
+  expectTimelinePromptVisible,
   holdOlderHistoryPages,
   scrollTimelineRowIntoView,
   userScrollsTimelineToHistoryStart,
+  waitForTimelineGeometryToSettle,
 } from "../support/helpers/timeline-pagination";
 import { getActiveTabTestId } from "../support/helpers/launcher";
 import type { Page, Locator } from "@playwright/test";
@@ -11,8 +13,12 @@ import { test, expect } from "../support/fixtures";
 import { expectComposerVisible } from "../support/helpers/composer";
 import { withDirectoryPlugin } from "../support/helpers/plugin-timeline";
 import { openAgentRoute, seedMockAgentWorkspace } from "../support/helpers/mock-agent";
+import { getE2EDaemonPort } from "../support/helpers/daemon-port";
+import { Client } from "@modelcontextprotocol/sdk/client/index.js";
+import { StreamableHTTPClientTransport } from "@modelcontextprotocol/sdk/client/streamableHttp.js";
 
 test.use({
+  e2eInjectPaseoTools: true,
   e2eDaemonConfig: {
     version: 1,
     agents: {
@@ -113,6 +119,65 @@ async function expectCompactMessageToggle(prompt: Locator, label: string) {
     .toBe(0);
 }
 
+/**
+ * The summary line of the latest turn's `stretch`-th folded stretch, in document order. A turn folds
+ * one line per stretch of work between two replies, so the first line sits under the turn's first
+ * reply, not under its prompt.
+ */
+async function latestTurnSummaryLine(page: Page, stretch: number): Promise<Locator> {
+  const { beforeTurn, total } = await page.evaluate(() => {
+    const summaries = [...document.querySelectorAll("[data-testid=turn-summary]")];
+    const prompt = [...document.querySelectorAll("[data-testid=user-message]")].at(-1)!;
+    return {
+      total: summaries.length,
+      beforeTurn: summaries.filter(
+        (summary) => prompt.compareDocumentPosition(summary) & Node.DOCUMENT_POSITION_FOLLOWING,
+      ).length,
+    };
+  });
+  const index = beforeTurn + stretch;
+  expect(index, "the latest turn has that many folded stretches").toBeLessThan(total);
+  return page.getByTestId("turn-summary").nth(index);
+}
+
+/** The bash call a turn's second stretch folds: the burst script the mock runs late in a cycle. */
+function burstCommandBadge(page: Page): Locator {
+  return page
+    .getByTestId("tool-call-badge")
+    .filter({ hasText: "node scripts/simulate-stream-burst.mjs" });
+}
+
+/** The latest turn's visible rows in document order, by kind. */
+async function latestTurnRowOrder(page: Page): Promise<string[]> {
+  return page.evaluate(() => {
+    const rows = [...document.querySelectorAll("[data-message-id]")];
+    const start = rows.findLastIndex((row) => row.querySelector("[data-testid=user-message]"));
+    return rows.slice(start).map((row) => {
+      if (row.querySelector("[data-testid=user-message]")) return "prompt";
+      if (row.querySelector("[data-testid=turn-summary]")) return "summary";
+      if (row.querySelector("[data-testid=assistant-message]")) return "reply";
+      return "work";
+    });
+  });
+}
+
+/** Page-space box around the latest turn's rows, from its prompt to its last reply. */
+async function latestTurnBox(page: Page) {
+  return page.evaluate(() => {
+    const rows = [...document.querySelectorAll("[data-message-id]")];
+    const start = rows.findLastIndex((row) => row.querySelector("[data-testid=user-message]"));
+    const end = rows.findLastIndex((row) => row.querySelector("[data-testid=assistant-message]"));
+    const first = rows[start]!.getBoundingClientRect();
+    const last = rows[end]!.getBoundingClientRect();
+    return {
+      x: Math.max(0, Math.floor(first.left + window.scrollX)),
+      y: Math.max(0, Math.floor(first.top + window.scrollY)),
+      width: Math.ceil(first.width),
+      height: Math.ceil(last.bottom - first.top),
+    };
+  });
+}
+
 async function expandAndCollapseLongPrompt(page: Page) {
   const prompt = page.getByTestId("user-message").last();
   const before = await prompt.boundingBox();
@@ -209,7 +274,9 @@ export default function contribute(client) {
     }
   });
 
-  test("folds each answered turn behind a summary line that opens it", async ({ page }) => {
+  test("folds each stretch of an answered turn behind its own summary line that opens it", async ({
+    page,
+  }) => {
     test.setTimeout(120_000);
     await page.setViewportSize({ width: 1280, height: 1000 });
     await useChatDisplay(page, "collapseTurns");
@@ -239,6 +306,56 @@ export default function contribute(client) {
 
       await summary.click();
       await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBe(0);
+
+      // The mock's turn replies three times and works between the replies, so the fold leaves the
+      // prose in the chat with one summary line per stretch: prompt, reply, line, reply, line,
+      // reply.
+      await expect
+        .poll(() => latestTurnRowOrder(page))
+        .toEqual(["prompt", "reply", "summary", "reply", "summary", "reply"]);
+      const foldedRows = (await latestTurnRowOrder(page)).length;
+
+      // Visual evidence of the multi-stretch fold, tall enough to hold the whole turn.
+      await page.setViewportSize({ width: 1280, height: 3000 });
+      await waitForTimelineGeometryToSettle(page);
+      const prompt = page.getByTestId("user-message").last();
+      await scrollTimelineRowIntoView(page, prompt);
+      await page.screenshot({
+        path: "/tmp/turn-collapse-folded.png",
+        clip: await latestTurnBox(page),
+      });
+
+      // Opening the first line reveals only its own stretch, under the first reply.
+      const firstLine = await latestTurnSummaryLine(page, 0);
+      await firstLine.getByRole("button").click();
+      await expect
+        .poll(async () => (await latestTurnRowOrder(page)).length)
+        .toBeGreaterThan(foldedRows);
+      const expandedShape = async () => {
+        const order = await latestTurnRowOrder(page);
+        return { head: order.slice(0, 3), middle: order.slice(3, -3), tail: order.slice(-3) };
+      };
+      await expect.poll(expandedShape).toMatchObject({
+        head: ["prompt", "reply", "summary"],
+        tail: ["reply", "summary", "reply"],
+      });
+      const revealed = (await expandedShape()).middle;
+      expect(
+        revealed.length,
+        "the opened stretch's rows sit between its line and the second reply",
+      ).toBeGreaterThan(0);
+      expect(revealed).not.toContain("summary");
+      await expect(burstCommandBadge(page)).toHaveCount(0);
+      await scrollTimelineRowIntoView(page, prompt);
+      await page.screenshot({
+        path: "/tmp/turn-collapse-expanded.png",
+        clip: await latestTurnBox(page),
+      });
+      await firstLine.getByRole("button").click();
+      await page.setViewportSize({ width: 1280, height: 1000 });
+      await expect
+        .poll(() => latestTurnRowOrder(page))
+        .toEqual(["prompt", "reply", "summary", "reply", "summary", "reply"]);
     } finally {
       await agent.cleanup();
     }
@@ -285,6 +402,89 @@ test("received messages show their sender and open that agent", async ({ page })
     await expect.poll(() => getActiveTabTestId(page)).toContain(sender.id);
   } finally {
     await recipient.cleanup();
+  }
+});
+
+/** Calls a Paseo MCP tool as `callerAgentId`, the way that agent's provider would. */
+async function callPaseoToolAs(
+  callerAgentId: string,
+  name: string,
+  args: Record<string, unknown>,
+): Promise<Record<string, unknown>> {
+  const mcp = new Client({ name: "turn-collapse-e2e", version: "1" });
+  await mcp.connect(
+    new StreamableHTTPClientTransport(
+      new URL(`http://127.0.0.1:${getE2EDaemonPort()}/mcp/agents?callerAgentId=${callerAgentId}`),
+    ),
+  );
+  try {
+    const response = await mcp.callTool({ name, arguments: args });
+    expect(response, name).not.toMatchObject({ isError: true });
+    return response.structuredContent as Record<string, unknown>;
+  } finally {
+    await mcp.close();
+  }
+}
+
+test("a delegated child reports each turn end as a compact tool call until its own delegate is done", async ({
+  page,
+}, testInfo) => {
+  const frames: string[] = [];
+  page.on("websocket", (socket) => {
+    socket.on("framereceived", ({ payload }) => {
+      if (typeof payload === "string") frames.push(payload);
+    });
+  });
+  const childNoticeFrames = () => frames.filter((frame) => frame.includes('"label":"Child"'));
+  const parent = await seedMockAgentWorkspace({ repoPrefix: "child-notices-", title: "Lead" });
+  try {
+    await openAgentRoute(page, parent);
+    await expectComposerVisible(page);
+    const child = await callPaseoToolAs(parent.agentId, "create_agent", {
+      workspaceId: parent.workspaceId,
+      title: "Child",
+      provider: "mock/e2e-fast-stream",
+      settings: { modeId: "load-test" },
+      initialPrompt: "Delegate the slow part",
+    });
+    const childId = String(child.agentId);
+    // The child's own delegate outlives the child's first turn.
+    const grandchild = await callPaseoToolAs(childId, "create_agent", {
+      workspaceId: parent.workspaceId,
+      title: "Grandchild",
+      provider: "mock/ten-second-stream",
+      settings: { modeId: "load-test" },
+      initialPrompt: "Take your time",
+    });
+    const notices = page.getByRole("button", { name: /^Agent .*Child/ });
+    const finished = page.getByRole("button", { name: /^Agent finished.*Child/ });
+
+    // The child ended its turn while waiting on its delegate: the parent hears it now.
+    await expect(finished).toHaveCount(1, { timeout: 30_000 });
+    const delegate = await parent.client.waitForAgentUpsert(String(grandchild.agentId), () => true);
+    expect(delegate.status, "the delegate must still be running").toBe("running");
+    expect(
+      childNoticeFrames().some((frame) => frame.includes("It still has agents it is waiting on.")),
+    ).toBe(true);
+
+    // The delegate reports to the child, and the child's settled turn reaches the parent.
+    await expect(finished).toHaveCount(2, { timeout: 60_000 });
+    await expect(notices).toHaveCount(2);
+    await expect(page.getByText(/still working/i)).toHaveCount(0);
+    await expect(page.getByText(/Sent by/)).toHaveCount(0);
+    await expect(page.getByText(/<agent-response>/)).toHaveCount(0);
+    await finished.last().scrollIntoViewIfNeeded();
+    await page.screenshot({ path: testInfo.outputPath("child-notices.png") });
+    // Notification events stay on the daemon: clients get only plain tool calls.
+    expect(frames.filter((frame) => frame.includes('"agentMessage"'))).toEqual([]);
+    expect(childNoticeFrames().some((frame) => frame.includes('"name":"agent_finished"'))).toBe(
+      true,
+    );
+    expect(childNoticeFrames().filter((frame) => /"name":"agent_(?!finished)/.test(frame))).toEqual(
+      [],
+    );
+  } finally {
+    await parent.cleanup();
   }
 });
 
@@ -491,6 +691,39 @@ async function seedWholeTurnHistory() {
   return agent;
 }
 
+/** Read every command across the scroll window, without requiring offscreen rows to mount. */
+async function expectExpandedCommandsReadable(page: Page, count: number) {
+  const timeline = page.getByTestId("agent-chat-scroll");
+  const commands = new Set<number>();
+  await timeline.hover();
+  await waitForTimelineGeometryToSettle(page);
+  for (let step = 0; step < count && commands.size < count; step += 1) {
+    const labels = await timeline
+      .getByRole("button", { name: /echo stress-\d+/ })
+      .allTextContents();
+    for (const label of labels) {
+      const command = /echo stress-(\d+)/.exec(label);
+      if (command) commands.add(Number(command[1]));
+    }
+    if (commands.size < count) {
+      await page.mouse.wheel(0, 300);
+      await waitForTimelineGeometryToSettle(page);
+    }
+  }
+  expect([...commands].sort((a, b) => a - b)).toEqual(
+    Array.from({ length: count }, (_, index) => index),
+  );
+}
+
+async function returnToExpandedSummary(page: Page, summary: Locator) {
+  await page.getByTestId("agent-chat-scroll").hover();
+  for (let step = 0; step < 120 && !(await summary.isVisible()); step += 1) {
+    await page.mouse.wheel(0, -300);
+    await waitForTimelineGeometryToSettle(page);
+  }
+  await scrollTimelineRowIntoView(page, summary);
+}
+
 async function expectInitialFillIsConcealed(page: Page) {
   await expect(page.getByTestId("agent-initial-fill")).toBeVisible();
   await expect(page.getByTestId("agent-chat-scroll")).toHaveCSS("opacity", "0");
@@ -564,14 +797,14 @@ test("loads complete long turns and preserves expansion while revealing older hi
     ).toBeVisible();
     await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBe(0);
     await latest.click();
-    await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBe(120);
+    await expectExpandedCommandsReadable(page, 120);
     await userScrollsTimelineToHistoryStart(page);
     await history.expectRequestedPages(3);
     history.releasePage(3);
-    await page.getByTestId("scroll-to-bottom-button").click();
-    await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBe(120);
+    await expectTimelinePromptVisible(page, "Short 4: emit 1 coalesced agent stream updates");
+    await expectExpandedCommandsReadable(page, 120);
     history.expectNoRepeatedEntries();
-    await scrollTimelineRowIntoView(page, latest);
+    await returnToExpandedSummary(page, latest);
     await latest.click();
     await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBe(0);
   } finally {
@@ -621,15 +854,26 @@ for (const autoExpandReasoning of [false, true]) {
       await expectThinkingPresentation(page, autoExpandReasoning);
       await switchToCollapsedTurns(page);
       await expectComposerVisible(page);
-      const summary = page.getByTestId("turn-summary").last().getByRole("button");
-      await expect(summary).toBeVisible();
-      await expect(summary).not.toContainText(/thought/i);
+      const reasoningLine = await latestTurnSummaryLine(page, 0);
+      const commandsLine = await latestTurnSummaryLine(page, 1);
+      const reasoningToggle = reasoningLine.getByRole("button");
+      const commandsToggle = commandsLine.getByRole("button");
+      await expect(reasoningToggle).toBeVisible();
+      await expect(commandsToggle).toBeVisible();
+      // Counts cover their own stretch: only the line that owns the reasoning counts a thought.
+      await expect(commandsToggle).not.toContainText(/thought/i);
       await expect(reasoning).toHaveCount(0);
-      await summary.click();
+      // The line that owns the reasoning reveals it, and its own stretch only.
+      await reasoningToggle.click();
       await expect(reasoning).toHaveCount(autoExpandReasoning ? 1 : 0);
-      await expect.poll(() => groupedToolsInsideLatestTurn(page)).toEqual([]);
+      await expect(burstCommandBadge(page)).toHaveCount(0);
+      await reasoningToggle.click();
+      await expect(reasoning).toHaveCount(0);
+      // The other stretch opens on its own, without reopening the reasoning's.
+      await commandsToggle.click();
+      await expect(reasoning).toHaveCount(0);
       await openOneToolOutput(page);
-      await summary.click();
+      await commandsToggle.click();
       await expect(reasoning).toHaveCount(0);
     } finally {
       await agent.cleanup();
@@ -640,10 +884,7 @@ for (const autoExpandReasoning of [false, true]) {
 async function openOneToolOutput(page: Page) {
   const output = page.getByText(/\[burst\] tick 1 userIsAtBottom=true/).filter({ visible: true });
   await expect(output).toHaveCount(0);
-  const command = page
-    .getByTestId("tool-call-badge")
-    .filter({ hasText: "node scripts/simulate-stream-burst.mjs" })
-    .first();
+  const command = burstCommandBadge(page).first();
   await command.getByRole("button").first().click();
   await expect(output.first()).toBeVisible();
   await command.getByRole("button").first().click();
@@ -713,7 +954,9 @@ test("a scheduled heartbeat opens a separate turn without reopening the previous
     await openAgentRoute(page, agent);
     await expectComposerVisible(page);
     const summaries = page.getByTestId("turn-summary");
-    await expect(summaries).toHaveCount(1);
+    // One line per stretch of work: the mock's cycle replies, then reasons and calls read and grep,
+    // replies, then edits and runs bash, and replies again.
+    await expect(summaries).toHaveCount(2);
     const previousSummary = await summaries.first().innerText();
     const previousReplyId = await page
       .getByTestId("assistant-message")
@@ -740,7 +983,7 @@ test("a scheduled heartbeat opens a separate turn without reopening the previous
     await expect(previousReply).toBeVisible();
     await expect(previousReply).toContainText("(end of synthetic stream)");
     await agent.client.waitForFinish(agent.agentId, 30_000);
-    await expect(summaries).toHaveCount(2);
+    await expect(summaries).toHaveCount(4);
     await expect.poll(() => rowsBetweenLatestSummaryAndReply(page)).toBe(0);
     await expect(page.getByRole("button", { name: /^Worked for/ })).toHaveCount(2);
     await page.screenshot({ path: "/tmp/heartbeat-turn-footer.png" });

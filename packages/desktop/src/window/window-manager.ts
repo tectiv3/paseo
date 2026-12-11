@@ -7,8 +7,8 @@ import {
   clipboard,
   ipcMain,
   nativeTheme,
-  shell,
 } from "electron";
+import { classifyLink } from "@getpaseo/protocol/link-classification";
 
 import type { WindowState, WindowStateStore } from "../settings/window-state.js";
 import type { DesktopWindowChromeMode } from "./chrome.js";
@@ -320,37 +320,26 @@ export function setupWindowStatePersistence(win: BrowserWindow, store: WindowSta
   });
 }
 
-// Chromium does not draw NSMenu's text-field menu, so the system entries are rebuilt from
-// Electron roles. Substitutions and inline predictions are NSTextView/NSTextInputClient
-// features that Chromium web content does not expose; they cannot be added here.
-function buildMacOsSystemContextMenuItems(
-  contents: WebContents,
-  params: Electron.ContextMenuParams,
-): MenuItemConstructorOptions[] {
-  const selection = params.selectionText.trim();
-  const items: MenuItemConstructorOptions[] = [];
-  if (selection.length > 0) {
-    const preview = selection.length > 24 ? `${selection.slice(0, 24)}…` : selection;
-    items.push({ type: "separator" });
-    items.push({
-      label: `Look Up “${preview}”`,
-      click: () => contents.showDefinitionForSelection(),
-    });
+export interface StandardContextMenuOptions {
+  onOpenLink?: (url: string) => void;
+  /** Restrict context-menu link actions to HTTP(S) only (used for untrusted browser webviews). */
+  httpOnlyLinks?: boolean;
+}
+
+function getContextMenuOpenLinkLabel(kind: "web" | "external-protocol" | "internal"): string {
+  if (kind === "internal") {
+    return "Open Link in Paseo";
   }
-  if (params.isEditable || selection.length > 0) {
-    items.push({ type: "separator" });
-    items.push({
-      label: "Speech",
-      submenu: [{ role: "startSpeaking" }, { role: "stopSpeaking" }],
-    });
-    items.push({ role: "services" });
+  if (kind === "external-protocol") {
+    return "Open Link in External App";
   }
-  return items;
+  return "Open Link in Browser";
 }
 
 export function buildStandardContextMenuItems(
   contents: WebContents,
   params: Electron.ContextMenuParams,
+  options: StandardContextMenuOptions = {},
 ): MenuItemConstructorOptions[] {
   const items: MenuItemConstructorOptions[] = [];
 
@@ -373,18 +362,30 @@ export function buildStandardContextMenuItems(
     items.push({ type: "separator" });
   }
 
-  if (params.linkURL && /^https?:/i.test(params.linkURL)) {
-    items.push({
-      label: "Open Link in Browser",
-      click: () => {
-        void shell.openExternal(params.linkURL);
-      },
-    });
-    items.push({
-      label: "Copy Link Address",
-      click: () => clipboard.writeText(params.linkURL),
-    });
-    items.push({ type: "separator" });
+  if (params.linkURL) {
+    const classified = classifyLink(params.linkURL);
+    const allowedLink =
+      classified.kind === "web" ||
+      (!options.httpOnlyLinks &&
+        (classified.kind === "external-protocol" || classified.kind === "internal"));
+    if (allowedLink) {
+      const openLabel = getContextMenuOpenLinkLabel(classified.kind);
+      if (options.onOpenLink) {
+        const targetUrl = classified.url;
+        const onOpenLink = options.onOpenLink;
+        items.push({
+          label: openLabel,
+          click: () => {
+            onOpenLink(targetUrl);
+          },
+        });
+      }
+      items.push({
+        label: "Copy Link Address",
+        click: () => clipboard.writeText(classified.url),
+      });
+      items.push({ type: "separator" });
+    }
   }
 
   if (params.hasImageContents && params.srcURL) {
@@ -412,30 +413,17 @@ export function buildStandardContextMenuItems(
     items.push({ role: "selectAll" });
   }
 
-  if (process.platform === "darwin") {
-    items.push(...buildMacOsSystemContextMenuItems(contents, params));
-  }
-
   return items;
 }
 
-export function setupDefaultContextMenu(win: BrowserWindow): void {
+export function setupDefaultContextMenu(
+  win: BrowserWindow,
+  options: StandardContextMenuOptions = {},
+): void {
   win.webContents.on("context-menu", (_event, params) => {
-    const menu = Menu.buildFromTemplate(buildStandardContextMenuItems(win.webContents, params));
+    const menu = Menu.buildFromTemplate(
+      buildStandardContextMenuItems(win.webContents, params, options),
+    );
     menu.popup({ window: win });
-  });
-}
-
-/**
- * Prevent Electron from navigating to files dragged onto the window.
- * The renderer handles drag-drop via standard HTML5 APIs instead.
- */
-export function setupDragDropPrevention(win: BrowserWindow): void {
-  win.webContents.on("will-navigate", (event, url) => {
-    // Allow normal navigation (e.g. dev server hot-reload) but block file:// URLs
-    // that result from dropping files onto the window.
-    if (url.startsWith("file://")) {
-      event.preventDefault();
-    }
   });
 }

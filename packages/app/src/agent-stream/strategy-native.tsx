@@ -25,8 +25,10 @@ import {
 } from "@legendapp/list/react-native";
 import { withUnistyles } from "react-native-unistyles";
 import { LoadingSpinner } from "@/components/ui/loading-spinner";
+import { LoadingState } from "@/components/ui/loading-state";
 import { Button } from "@/components/ui/button";
 import { useRetainedPanelActive } from "@/components/retained-panel";
+import { useNativeSplashHold } from "@/native-splash";
 import { useTranslation } from "react-i18next";
 import type { StreamItem } from "@/types/stream";
 import type { Theme } from "@/styles/theme";
@@ -209,19 +211,22 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     const hasMeasuredViewport =
       metrics.viewportMeasuredForKey === metrics.containerKey &&
       metrics.contentMeasuredForKey === metrics.containerKey;
+    const geometry = nativeHistoryStartGeometry({
+      contentHeight: metrics.contentHeight,
+      viewportHeight: metrics.viewportHeight,
+      offsetY: metrics.offsetY,
+      topOverlayInset,
+    });
     return {
-      ...nativeHistoryStartGeometry({
-        contentHeight: metrics.contentHeight,
-        viewportHeight: metrics.viewportHeight,
-        offsetY: metrics.offsetY,
-        topOverlayInset,
-      }),
+      ...geometry,
       hasOlderHistory,
       isLoadingOlderHistory,
+      // Reveal an already-filled measured viewport immediately; keep waiting on
+      // rAF before auto-fetching older pages on underfilled views.
       isReady:
         isActive &&
         isAuthoritativeHistoryReady &&
-        historyStartReadyRef.current &&
+        (historyStartReadyRef.current || !geometry.isUnderfilled) &&
         hasMeasuredViewport,
       progressKey: olderHistoryProgressKey,
     };
@@ -732,6 +737,9 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     );
   }, [historyStartPaginationState, hasOlderHistory, retryHistoryStart, t]);
 
+  // The launch splash stays up until the visible conversation has placed its rows. A hidden first
+  // fill means the cache had no history, so it waits on the host and shows its own loading state.
+  useNativeSplashHold(isActive && !isListPlaced);
   return (
     <View style={viewportStyle}>
       <LegendList<StreamItem>
@@ -770,8 +778,11 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
         showsVerticalScrollIndicator
       />
       {!historyStartPaginationState.visible ? (
-        <View pointerEvents="none" testID="agent-initial-fill" style={initialFillStyle}>
-          <ThemedLoadingSpinner size="large" uniProps={foregroundMutedColorMapping} />
+        <View pointerEvents="none" style={initialFillStyle}>
+          <LoadingState
+            testID="agent-initial-fill"
+            accessibilityLabel={t("agentPanel.states.loadingHistory")}
+          />
         </View>
       ) : null}
     </View>

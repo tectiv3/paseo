@@ -16,8 +16,7 @@ function pluginReply(sourceId: string, part = "0"): StreamItem {
   return {
     kind: "plugin",
     id: `math/${sourceId}/${part}`,
-    sourceId,
-    sourceKind: "assistant_message",
+    source: reply(sourceId),
     timestamp: at,
     pluginId: "math",
     pluginItemId: `${sourceId}/${part}`,
@@ -64,7 +63,7 @@ function collapse(tail: StreamItem[], options: Partial<CollapseTurnsInput> = {})
 const ids = (items: StreamItem[]) => items.map((item) => item.id);
 
 describe("collapseTurns", () => {
-  it("keeps every card of the final reply outside the folded turn", () => {
+  it("keeps a reply split into several cards whole beside the work that follows it", () => {
     const items = [
       user("prompt"),
       reply("acknowledgment"),
@@ -75,34 +74,36 @@ describe("collapseTurns", () => {
     const result = collapse(items);
     expect(ids(result.tail)).toEqual([
       "prompt",
-      "turn-summary:prompt",
+      "acknowledgment",
+      "turn-summary:call",
       "math/final/left",
       "math/final/right",
     ]);
-    expect(result.hostIdByFoldedMessageId.get("acknowledgment")).toBe("prompt");
+    expect(result.hostIdByFoldedMessageId.get("call")).toBe("call");
     expect(result.hostIdByFoldedMessageId.has("final")).toBe(false);
-    const expanded = collapse(items, { expandedHostIds: new Set(["prompt"]) });
+    const expanded = collapse(items, { expandedHostIds: new Set(["call"]) });
     expect(ids(expanded.tail)).toEqual([
       "prompt",
-      "turn-summary:prompt",
       "acknowledgment",
+      "turn-summary:call",
       "call",
       "math/final/left",
       "math/final/right",
     ]);
-    expect([...expanded.nestedItemIds]).toEqual(["acknowledgment", "call"]);
+    expect([...expanded.nestedItemIds]).toEqual(["call"]);
   });
 
-  it("folds intermediate plugin replies even without tool calls", () => {
-    const result = collapse([user("prompt"), pluginReply("intermediate"), pluginReply("final")]);
-    expect(ids(result.tail)).toEqual(["prompt", "turn-summary:prompt", "math/final/0"]);
-    expect(result.hostIdByFoldedMessageId.get("intermediate")).toBe("prompt");
+  it("keeps a turn's prose in the chat when there is no work to fold", () => {
+    const items = [user("prompt"), pluginReply("intermediate"), pluginReply("final")];
+    const result = collapse(items);
+    expect(result.tail).toBe(items);
+    expect(result.summaryRowsByHostId.size).toBe(0);
   });
 
-  it.each([undefined, "thought", "tool_call"] as const)(
-    "does not treat a plugin row with source kind %s as a reply",
-    (sourceKind) => {
-      const card = { ...pluginReply("card"), sourceKind };
+  it.each([undefined, thought("card"), shell("card")])(
+    "does not treat a plugin row replacing %o as a reply",
+    (source) => {
+      const card = { ...pluginReply("card"), source };
       const items = [user("prompt"), shell("call"), card];
       expect(collapse(items).tail).toEqual(items);
       expect(collapse(items).summaryRowsByHostId.size).toBe(0);
@@ -140,7 +141,7 @@ describe("collapseTurns", () => {
   it("stands at its host's timeline position, taking a new row when that position lands", () => {
     const live = collapse([user("u1"), shell("c1"), reply("r1")]);
     expect(live.summaryRowsByHostId.get("u1")).not.toHaveProperty("timelineCursor");
-    const cursor = { epoch: "epoch-1", seq: 7 };
+    const cursor = { epoch: "epoch-1", seq: 7, anchorSeq: 7 };
     const placed = [{ ...user("u1"), timelineCursor: cursor }, shell("c1"), reply("r1")];
     const canonical = collapse(placed, { previousSummaryRowsByHostId: live.summaryRowsByHostId });
     expect(canonical.summaryRowsByHostId.get("u1")).not.toBe(live.summaryRowsByHostId.get("u1"));
@@ -163,11 +164,12 @@ describe("collapseTurns", () => {
     create.payload.data.detail = { type: "unknown", input: { title: "Side fix" }, output: null };
     const finished = shell("finished");
     if (finished.payload.source !== "agent") throw new Error("Expected agent tool");
-    finished.payload.data.name = "agent_notification";
-    finished.payload.data.agentMessage = {
-      event: "finished",
-      sender: { id: "worker", title: "PR helper" },
+    finished.payload.data.name = "agent_finished";
+    finished.payload.data.detail = {
+      type: "plain_text",
+      label: "PR helper",
       text: "Finished",
+      icon: "bot",
     };
     const items: StreamItem[] = [
       user("u1"),
@@ -191,7 +193,7 @@ describe("collapseTurns", () => {
     });
   });
 
-  it("folds a finished turn's work into a summary row under its user message and keeps the reply", () => {
+  it("gives the work between two replies a summary row of its own", () => {
     const result = collapse([
       user("u1"),
       thought("t1"),
@@ -201,17 +203,20 @@ describe("collapseTurns", () => {
       reply("final"),
     ]);
 
-    expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "final"]);
-    expect(result.tail[1]).toEqual({
+    expect(ids(result.tail)).toEqual(["u1", "t1", "early", "turn-summary:c1", "final"]);
+    expect(result.tail[3]).toEqual({
       kind: "turn_summary",
-      id: "turn-summary:u1",
-      hostId: "u1",
+      id: "turn-summary:c1",
+      hostId: "c1",
       timestamp: at,
       expanded: false,
       tools: expect.objectContaining({ commandCount: 2 }),
     });
-    expect(result.summaryRowsByHostId.get("u1")).toBe(result.tail[1]);
-    expect(result.hostIdByFoldedMessageId.get("early")).toBe("u1");
+    expect(result.summaryRowsByHostId.get("c1")).toBe(result.tail[3]);
+    expect(result.summaryRowsByHostId.has("u1")).toBe(false);
+    expect(result.hostIdByFoldedMessageId.get("c1")).toBe("c1");
+    expect(result.hostIdByFoldedMessageId.get("c2")).toBe("c1");
+    expect(result.hostIdByHiddenRowId.get("c1")).toBe("c1");
   });
 
   it("shows an expanded turn's work as nested rows between the prompt and the reply", () => {
@@ -300,5 +305,129 @@ describe("collapseTurns", () => {
     });
 
     expect(result.summaryRowsByHostId.get("u1")?.tools).toMatchObject({ commandCount: 3 });
+  });
+
+  it("folds every stretch of work between replies, one summary row per stretch", () => {
+    const items: StreamItem[] = [
+      user("prompt"),
+      shell("c1"),
+      shell("c2"),
+      reply("prose-1"),
+      thought("t1"),
+      shell("c3"),
+      reply("prose-2"),
+      shell("c4"),
+      reply("prose-3"),
+    ];
+
+    const result = collapse(items);
+
+    expect(ids(result.tail)).toEqual([
+      "prompt",
+      "turn-summary:prompt",
+      "prose-1",
+      "turn-summary:t1",
+      "prose-2",
+      "turn-summary:c4",
+      "prose-3",
+    ]);
+    expect([...result.summaryRowsByHostId.keys()]).toEqual(["prompt", "t1", "c4"]);
+    expect(result.summaryRowsByHostId.get("prompt")?.tools).toMatchObject({
+      commandCount: 2,
+      thoughtCount: 0,
+    });
+    expect(result.summaryRowsByHostId.get("t1")?.tools).toMatchObject({
+      commandCount: 1,
+      thoughtCount: 1,
+    });
+    expect(result.summaryRowsByHostId.get("c4")?.tools).toMatchObject({
+      commandCount: 1,
+      thoughtCount: 0,
+    });
+    expect(result.hostIdByFoldedMessageId.get("c2")).toBe("prompt");
+    expect(result.hostIdByFoldedMessageId.get("c3")).toBe("t1");
+    expect(result.hostIdByFoldedMessageId.get("c4")).toBe("c4");
+    expect(result.hostIdByHiddenRowId.get("t1")).toBe("t1");
+  });
+
+  it("opens one stretch of work without opening another", () => {
+    const items = [user("u1"), shell("c1"), reply("r1"), shell("c2"), reply("r2")];
+
+    const second = collapse(items, { expandedHostIds: new Set(["c2"]) });
+    expect(ids(second.tail)).toEqual([
+      "u1",
+      "turn-summary:u1",
+      "r1",
+      "turn-summary:c2",
+      "c2",
+      "r2",
+    ]);
+    expect([...second.nestedItemIds]).toEqual(["c2"]);
+    expect(second.summaryRowsByHostId.get("c2")?.expanded).toBe(true);
+    expect(second.summaryRowsByHostId.get("u1")?.expanded).toBe(false);
+
+    const first = collapse(items, { expandedHostIds: new Set(["u1"]) });
+    expect(ids(first.tail)).toEqual(["u1", "turn-summary:u1", "c1", "r1", "turn-summary:c2", "r2"]);
+    expect([...first.nestedItemIds]).toEqual(["c1"]);
+    expect(first.hostIdByHiddenRowId.get("c2")).toBe("c2");
+  });
+
+  it("folds a turn that worked only before its first reply as a single summary row", () => {
+    const result = collapse([user("u1"), shell("c1"), shell("c2"), reply("r1")]);
+
+    expect(ids(result.tail)).toEqual(["u1", "turn-summary:u1", "r1"]);
+    expect([...result.summaryRowsByHostId.keys()]).toEqual(["u1"]);
+    expect(result.summaryRowsByHostId.get("u1")?.tools).toMatchObject({ commandCount: 2 });
+    expect(result.hostIdByFoldedMessageId.get("c2")).toBe("u1");
+  });
+
+  it("divides two stretches of work at a reply rendered as several cards", () => {
+    const items = [
+      user("prompt"),
+      shell("c1"),
+      pluginReply("answer", "left"),
+      pluginReply("answer", "right"),
+      shell("c2"),
+      reply("done"),
+    ];
+
+    const result = collapse(items);
+
+    expect(ids(result.tail)).toEqual([
+      "prompt",
+      "turn-summary:prompt",
+      "math/answer/left",
+      "math/answer/right",
+      "turn-summary:c2",
+      "done",
+    ]);
+    expect(result.hostIdByFoldedMessageId.has("answer")).toBe(false);
+    expect(result.hostIdByFoldedMessageId.get("c1")).toBe("prompt");
+    expect(result.hostIdByFoldedMessageId.get("c2")).toBe("c2");
+  });
+
+  it("folds the stretches of the turns before the latest one while that turn runs", () => {
+    const items = [
+      user("u1"),
+      shell("c1"),
+      reply("r1"),
+      shell("c2"),
+      reply("r2"),
+      user("u2"),
+      shell("c3"),
+    ];
+
+    const result = collapse(items, { isLatestTurnOpen: true });
+
+    expect(ids(result.tail)).toEqual([
+      "u1",
+      "turn-summary:u1",
+      "r1",
+      "turn-summary:c2",
+      "r2",
+      "u2",
+      "c3",
+    ]);
+    expect([...result.summaryRowsByHostId.keys()]).toEqual(["u1", "c2"]);
   });
 });

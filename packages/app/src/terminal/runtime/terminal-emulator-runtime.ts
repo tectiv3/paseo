@@ -338,6 +338,12 @@ export class TerminalEmulatorRuntime {
     this.pendingModifiers = input.pendingModifiers;
   }
 
+  suppressAutomaticKeyboard(): void {
+    // Android Chrome can reopen the keyboard during a drag after Back leaves the input
+    // focused. Manual policy prevents that without closing an already open keyboard.
+    this.terminal?.textarea?.setAttribute("virtualkeyboardpolicy", "manual");
+  }
+
   setCharacterWidths(input: { widths: TerminalCharacterWidths }): void {
     this.characterWidths = input.widths;
     const terminal = this.terminal;
@@ -604,6 +610,10 @@ export class TerminalEmulatorRuntime {
       },
       scrollback: input.scrollback,
       theme: withOverviewRulerBorderHidden(input.theme),
+      // The daemon owns DEC 2031 and DSR 996: it tracks the mode and reports each
+      // palette switch once. xterm would otherwise send its own unsolicited
+      // ESC[?997;Nn on every theme change, which no query suppression can catch.
+      vtExtensions: { colorSchemeQuery: false },
     });
     const fitAddon = new FitAddon();
     let webglAddon: WebglAddon | null = null;
