@@ -53,11 +53,13 @@ import {
 } from "../../agent-sdk-types.js";
 import {
   PROVIDER_SUBAGENT_CAPABILITIES,
+  PROVIDER_SUBAGENT_CONTROL_REFUSAL_CODES,
   PROVIDER_SUBAGENT_STATUSES,
   type ProviderSubagentCapability,
   type ProviderSubagentControlAction,
   type ProviderSubagentControlEntry,
   type ProviderSubagentControlOutcome,
+  type ProviderSubagentControlRefusalCode,
   type ProviderSubagentControlReply,
   type ProviderSubagentStatus,
 } from "../../provider-subagents/control.js";
@@ -726,12 +728,21 @@ function createPiPaseoExtensionFile({
 	  return service;
 	}
 
+	// The extension never deletes its symbol: at shutdown it publishes a stub that refuses every
+	// action with the sentence it defines as CONTROL_SESSION_SHUT_DOWN.
+	const SUBAGENT_CONTROL_SHUT_DOWN_REASON =
+	  "subagent control is unavailable: the session is shut down";
+
 	async function dispatchSubagentControl(payload) {
+	  const id = typeof payload.id === "string" ? payload.id : "";
 	  const service = readSubagentControl();
 	  if (!service) {
+	    // A refusal the daemon decided rather than the provider, so it carries the code the client
+	    // branches on; the sentence stays for the reader.
 	    return {
 	      ok: false,
-	      id: typeof payload.id === "string" ? payload.id : "",
+	      id,
+	      code: "no_control_channel",
 	      reason:
 	        "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
 	    };
@@ -746,12 +757,18 @@ function createPiPaseoExtensionFile({
 	  if (typeof service[payload.action] !== "function") {
 	    return {
 	      ok: false,
-	      id: typeof payload.id === "string" ? payload.id : "",
+	      id,
 	      reason: "Pi subagent control does not support " + String(payload.action),
 	    };
 	  }
 	  try {
-	    return await service[payload.action](payload.id);
+	    const result = await service[payload.action](payload.id);
+	    // The shutdown stub answers every action with this sentence; a live service words its own
+	    // refusal differently, which is what keeps a real refusal codeless.
+	    if (result && result.ok === false && result.reason === SUBAGENT_CONTROL_SHUT_DOWN_REASON) {
+	      return { ...result, code: "no_control_channel" };
+	    }
+	    return result;
 	  } catch (error) {
 	    return { ok: false, id: String(payload.id), reason: errorMessage(error) };
 	  }
@@ -1117,6 +1134,12 @@ function isProviderSubagentCapability(value: unknown): value is ProviderSubagent
   return PROVIDER_SUBAGENT_CAPABILITIES.some((capability) => capability === value);
 }
 
+function readProviderSubagentControlRefusalCode(
+  value: unknown,
+): ProviderSubagentControlRefusalCode | undefined {
+  return PROVIDER_SUBAGENT_CONTROL_REFUSAL_CODES.find((code) => code === value);
+}
+
 /**
  * The control reply crossed a process boundary as JSON from an extension this build does not own,
  * so every field is checked instead of trusted. An unrecognised shape is reported as a failure the
@@ -1128,10 +1151,12 @@ function toProviderSubagentControlReply(raw: unknown): ProviderSubagentControlRe
   }
   const id = typeof raw.id === "string" ? raw.id : "";
   if (raw.ok !== true) {
+    const code = readProviderSubagentControlRefusalCode(raw.code);
     return {
       ok: false,
       id,
       reason: typeof raw.reason === "string" ? raw.reason : "Pi subagent control failed",
+      ...(code ? { code } : {}),
     };
   }
   if (Array.isArray(raw.runs)) {

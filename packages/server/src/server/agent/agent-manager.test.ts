@@ -19216,6 +19216,78 @@ test("provider child control addresses the row id and never the internal run id"
   expect(controlled).toEqual([{ action: "stop", controlId: "run_x" }]);
 });
 
+test("a provider control refusal reaches the caller with the code the adapter attached", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-provider-child-control-coded-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  let activeSession: RefusingChildSession | null = null;
+  class RefusingChildSession extends TestAgentSession {
+    outcome: ProviderSubagentControlOutcome = {
+      ok: false,
+      id: "run_1",
+      code: "no_control_channel",
+      reason:
+        "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
+    };
+
+    async listProviderSubagentControls(): Promise<ProviderSubagentControlEntry[]> {
+      return [{ id: "run_1", status: "running", capabilities: ["stop"] }];
+    }
+
+    async controlProviderSubagent(): Promise<ProviderSubagentControlOutcome> {
+      return this.outcome;
+    }
+  }
+  class RefusingChildClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      activeSession = new RefusingChildSession(config);
+      return activeSession;
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new RefusingChildClient() },
+    registry: storage,
+    logger,
+    idFactory: () => "00000000-0000-4000-8000-000000000123",
+  });
+  const snapshot = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  activeSession!.pushEvent({
+    type: "provider_subagent",
+    provider: "codex",
+    event: {
+      type: "upsert",
+      id: "call_1",
+      title: "scout",
+      controlId: "run_1",
+      status: "running",
+      capabilities: ["stop"],
+    },
+  });
+  await vi.waitFor(async () =>
+    expect(await manager.listProviderSubagents(snapshot.id)).toHaveLength(1),
+  );
+
+  // A dead channel is the daemon's own refusal, so the code survives the hop to the payload.
+  await expect(
+    manager.controlProviderSubagent(snapshot.id, { subagentId: "call_1", action: "stop" }),
+  ).resolves.toEqual({
+    ok: false,
+    code: "no_control_channel",
+    reason:
+      "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
+  });
+
+  // The provider's own sentence stays the answer, and it carries no code to branch on.
+  activeSession!.outcome = { ok: false, id: "run_1", reason: "run_1 already finished" };
+  const refusal = await manager.controlProviderSubagent(snapshot.id, {
+    subagentId: "call_1",
+    action: "stop",
+  });
+  expect(refusal).toEqual({ ok: false, reason: "run_1 already finished" });
+  expect(refusal).not.toHaveProperty("code");
+});
+
 test("a provider child without a control id refuses control instead of throwing", async () => {
   const workdir = mkdtempSync(join(tmpdir(), "agent-manager-provider-child-control-missing-"));
   const storage = new AgentStorage(join(workdir, "agents"), logger);

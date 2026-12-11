@@ -534,6 +534,8 @@ export class FakePiSession implements PiRuntimeSession {
       result: this.subagentControlReply ?? {
         ok: false,
         id: typeof payload.id === "string" ? payload.id : "",
+        // What the real bridge reports, including the code it attaches to a dead channel.
+        code: "no_control_channel",
         reason:
           "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
       },

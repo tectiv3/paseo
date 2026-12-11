@@ -2241,7 +2241,11 @@ export class AgentManager {
     }
     const outcome = await control.call(session, { action: input.action, controlId });
     if (!outcome.ok) {
-      return { ok: false, reason: outcome.reason };
+      return {
+        ok: false,
+        reason: outcome.reason,
+        ...(outcome.code ? { code: outcome.code } : {}),
+      };
     }
 
     // The provider owns what remains possible after an action, so read it back instead of

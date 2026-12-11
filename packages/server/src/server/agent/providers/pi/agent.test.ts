@@ -187,6 +187,61 @@ async function readRegisteredMcpServers(extensionPath: string): Promise<Record<s
   return servers;
 }
 
+interface SubagentControlBridgeContext {
+  ui: { notify: (message: string, level: string) => void };
+}
+
+/**
+ * Runs the generated bridge's subagent control command the way pi does and returns the result it
+ * reported. The command answers through a notify marker rather than its return value, so the
+ * marker is the only place its answer exists.
+ */
+async function runSubagentControlBridge(
+  extensionPath: string,
+  payload: { action: string; id?: string },
+): Promise<Record<string, unknown>> {
+  const requestId = "request-1";
+  let handler: ((args: string, ctx: SubagentControlBridgeContext) => Promise<void>) | undefined;
+  const notifications: string[] = [];
+  const extension = (await import(pathToFileURL(extensionPath).href)) as {
+    default: (piApi: {
+      on: () => void;
+      events: { on: () => void };
+      registerCommand: (
+        name: string,
+        command: { handler: (args: string, ctx: SubagentControlBridgeContext) => Promise<void> },
+      ) => void;
+      registerMcpServer: () => void;
+    }) => void;
+  };
+  extension.default({
+    on: () => undefined,
+    events: { on: () => undefined },
+    registerCommand: (name, command) => {
+      if (name === "paseo_subagent_control") handler = command.handler;
+    },
+    registerMcpServer: () => undefined,
+  });
+  if (!handler) {
+    throw new Error("the bridge registered no subagent control command");
+  }
+
+  await handler(Buffer.from(JSON.stringify({ ...payload, requestId })).toString("base64url"), {
+    ui: { notify: (message) => notifications.push(message) },
+  });
+
+  const marker = notifications.find((message) => message.startsWith("PASEO_COMMAND_RESULT "));
+  if (!marker) {
+    throw new Error("the bridge reported no command result");
+  }
+  const reported = JSON.parse(marker.slice("PASEO_COMMAND_RESULT ".length)) as {
+    requestId?: unknown;
+    result?: Record<string, unknown>;
+  };
+  expect(reported.requestId).toBe(requestId);
+  return reported.result ?? {};
+}
+
 async function applyPaseoExtensionSystemPrompt(
   extensionPath: string,
   systemPrompt: string,
@@ -4336,12 +4391,149 @@ describe("PiRpcAgentClient", () => {
     ).resolves.toEqual({
       ok: false,
       id: "run-1",
+      code: "no_control_channel",
       reason:
         "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
     });
     await expect(session.listProviderSubagentControls?.()).rejects.toThrow(
       "Pi subagent control is unavailable",
     );
+  });
+
+  test("the bridge answers an unloaded control service with no control channel", async () => {
+    const SUBAGENT_CONTROL_KEY = Symbol.for("pi-extensions:subagent:control");
+    const globals = globalThis as Record<symbol, unknown>;
+    delete globals[SUBAGENT_CONTROL_KEY];
+    onTestFinished(() => {
+      delete globals[SUBAGENT_CONTROL_KEY];
+    });
+    const pi = new FakePi();
+    const session = await createClient(pi).createSession(createConfig());
+    onTestFinished(() => session.close());
+
+    const result = await runSubagentControlBridge(pi.recordedLaunches[0]!.extensionPaths[0]!, {
+      action: "stop",
+      id: "run-1",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      id: "run-1",
+      code: "no_control_channel",
+      reason:
+        "Pi subagent control is unavailable: the pi-extensions subagent extension is not loaded",
+    });
+  });
+
+  test("the bridge answers a shut-down control service with no control channel", async () => {
+    const SUBAGENT_CONTROL_KEY = Symbol.for("pi-extensions:subagent:control");
+    const globals = globalThis as Record<symbol, unknown>;
+    // Exactly the stub pi-extensions publishes at session_shutdown: one refusing function behind
+    // both actions, an empty listing, and one fixed sentence.
+    const refuse = async (id: string) => ({
+      ok: false,
+      id,
+      reason: "subagent control is unavailable: the session is shut down",
+    });
+    globals[SUBAGENT_CONTROL_KEY] = {
+      version: 1,
+      list: () => [],
+      stop: refuse,
+      background: refuse,
+    };
+    onTestFinished(() => {
+      delete globals[SUBAGENT_CONTROL_KEY];
+    });
+    const pi = new FakePi();
+    const session = await createClient(pi).createSession(createConfig());
+    onTestFinished(() => session.close());
+
+    const result = await runSubagentControlBridge(pi.recordedLaunches[0]!.extensionPaths[0]!, {
+      action: "background",
+      id: "run-1",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      id: "run-1",
+      code: "no_control_channel",
+      reason: "subagent control is unavailable: the session is shut down",
+    });
+  });
+
+  test("the bridge leaves a live service's own refusal codeless", async () => {
+    const SUBAGENT_CONTROL_KEY = Symbol.for("pi-extensions:subagent:control");
+    const globals = globalThis as Record<symbol, unknown>;
+    globals[SUBAGENT_CONTROL_KEY] = {
+      version: 1,
+      list: () => [],
+      stop: async () => ({ ok: true, id: "run-1", status: "canceled" }),
+      background: async (id: string) => ({
+        ok: false,
+        id,
+        reason: "run-1 already finished — nothing to background",
+      }),
+    };
+    onTestFinished(() => {
+      delete globals[SUBAGENT_CONTROL_KEY];
+    });
+    const pi = new FakePi();
+    const session = await createClient(pi).createSession(createConfig());
+    onTestFinished(() => session.close());
+
+    const result = await runSubagentControlBridge(pi.recordedLaunches[0]!.extensionPaths[0]!, {
+      action: "background",
+      id: "run-1",
+    });
+
+    expect(result).toEqual({
+      ok: false,
+      id: "run-1",
+      reason: "run-1 already finished — nothing to background",
+    });
+    expect(result).not.toHaveProperty("code");
+  });
+
+  test("keeps a live service's own control refusal codeless through the session", async () => {
+    const { pi, session } = await createSession();
+    pi.latestSession().subagentControlReply = {
+      ok: false,
+      id: "run-1",
+      reason: "run-1 already finished — nothing to background",
+    };
+
+    const outcome = await session.controlProviderSubagent?.({
+      action: "background",
+      controlId: "run-1",
+    });
+
+    expect(outcome).toEqual({
+      ok: false,
+      id: "run-1",
+      reason: "run-1 already finished — nothing to background",
+    });
+    expect(outcome).not.toHaveProperty("code");
+  });
+
+  test("drops an unreadable control refusal code instead of guessing one", async () => {
+    const { pi, session } = await createSession();
+    pi.latestSession().subagentControlReply = {
+      ok: false,
+      id: "run-1",
+      code: "something_else",
+      reason: "run-1 already finished — nothing to background",
+    };
+
+    const outcome = await session.controlProviderSubagent?.({
+      action: "background",
+      controlId: "run-1",
+    });
+
+    expect(outcome).toEqual({
+      ok: false,
+      id: "run-1",
+      reason: "run-1 already finished — nothing to background",
+    });
   });
 
   test("the embedded extension publishes bg-run jobs on start and whenever the service changes", async () => {

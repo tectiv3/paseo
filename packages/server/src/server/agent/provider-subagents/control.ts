@@ -44,7 +44,13 @@ export interface ProviderSubagentControlEntry {
 
 export type ProviderSubagentControlOutcome =
   | { ok: true; id: string; status: ProviderSubagentStatus }
-  | { ok: false; id: string; reason: string };
+  | {
+      ok: false;
+      id: string;
+      reason: string;
+      /** Set when the adapter found no live control channel, never for a provider's own refusal. */
+      code?: ProviderSubagentControlRefusalCode;
+    };
 
 /**
  * The reply an adapter reads back from its control channel. `runs` answers the internal `list`
@@ -53,4 +59,10 @@ export type ProviderSubagentControlOutcome =
 export type ProviderSubagentControlReply =
   | { ok: true; runs: ProviderSubagentControlEntry[] }
   | { ok: true; id: string; status: ProviderSubagentStatus }
-  | { ok: false; id: string; reason: string };
+  | {
+      ok: false;
+      id: string;
+      reason: string;
+      /** A channel the adapter itself found dead; a provider's refusal carries no code. */
+      code?: ProviderSubagentControlRefusalCode;
+    };
