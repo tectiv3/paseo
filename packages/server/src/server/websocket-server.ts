@@ -29,6 +29,11 @@ import {
   type ConnectedClientRecord,
 } from "./connected-clients.js";
 import type { TunnelManager } from "./tunnels/index.js";
+import {
+  FEATURES_OFF_ENV_VAR,
+  omitDisabledFeatures,
+  resolveFeaturesOff,
+} from "./feature-overrides.js";
 import { stat } from "node:fs/promises";
 import {
   createWorkspaceBaseBranchService,
@@ -810,6 +815,7 @@ export class VoiceAssistantWebSocketServer {
   private connectionLifecycle: "starting" | "accepting" | "stopping" = "accepting";
   private readonly advertiseDaemonStatusRpc: boolean;
   private readonly advertiseRelayConfig: boolean;
+  private readonly disabledFeatures: ReadonlySet<string>;
   private readonly directorySync = new DirectorySyncService();
   private readonly pluginRuntime: SessionOptions["pluginRuntime"];
   private readonly liveActivity?: {
@@ -1089,6 +1095,19 @@ export class VoiceAssistantWebSocketServer {
         this.logger.warn({ err, agentId: params.agentId }, "Failed to broadcast agent attention");
       });
     });
+
+    // Resolved before the socket server starts accepting so a misspelled feature name
+    // fails daemon startup instead of leaving a gate that silently keeps advertising.
+    this.disabledFeatures = resolveFeaturesOff(
+      process.env[FEATURES_OFF_ENV_VAR],
+      Object.keys(this.advertisedFeatures),
+    );
+    if (this.disabledFeatures.size > 0) {
+      this.logger.info(
+        { envVar: FEATURES_OFF_ENV_VAR, featuresOff: [...this.disabledFeatures] },
+        "Advertising features as absent",
+      );
+    }
 
     this.wss = this.createWebSocketServer(server, wsConfig, auth);
     this.startRuntimeMetricsInterval();
@@ -2478,6 +2497,270 @@ export class VoiceAssistantWebSocketServer {
     connection.session.setHostSource(sourceId);
   }
 
+  private get advertisedFeatures(): NonNullable<ServerInfoStatusPayload["features"]> {
+    // Built per call so each caller gets its own object to drop keys from.
+    return {
+      connectedHosts: true,
+      // COMPAT(sandboxStatus): added in v0.15.3, remove gate after 2027-05-06.
+      sandboxStatus: true,
+      hostMultiplexing: true,
+      // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.
+      relayProtectedSecurity: true,
+      usageSetting: true,
+      usageSources: true,
+      // COMPAT(daemonToolsConfig): added in v0.18.2, remove gate after 2027-06-01.
+      daemonToolsConfig: true,
+      providerInstallation: true,
+      ownedSubscriptions: true,
+      providerOptionControls: true,
+      entityMetadata: true,
+      diffSubscription: true,
+      binaryChunkingV1: true,
+      ...(this.frameCodecs.length > 0
+        ? { frameCodecs: this.frameCodecs.map((codec) => codec.id) }
+        : {}),
+      agentRequestReceipts: true,
+      workspaceRequestReceipts: true,
+      creationLifecycle: true,
+      hubAgentRpc: true,
+      backgroundWorkspaces: true,
+      // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
+      backgroundAgents: true,
+      workspaceBaseBranch: true,
+      // COMPAT(checkoutWorktreeList): added after v0.16.2, remove gate after 2027-11-19.
+      checkoutWorktreeList: true,
+      // COMPAT(worktreeRefActions): added after v0.16.2, remove gate after 2027-11-19.
+      worktreeRefActions: true,
+      // COMPAT(directorySync): added in v0.3.x, remove gate after 2027-02-12.
+      directorySync: true,
+      // COMPAT(workspaceLabels): added in v0.5.0, remove after 2027-08-14.
+      ...(this.workspaceLabelService ? { workspaceLabels: true } : {}),
+      terminalCollection: true,
+      // COMPAT(workspaceSetupRun): added in v0.7.3, remove gate after 2027-09-02.
+      workspaceSetupRun: true,
+      workspaceSetupObservation: true,
+      workspaceSortTimes: true,
+      // COMPAT(providersSnapshot): keep optional until all clients rely on snapshot flow.
+      providersSnapshot: true,
+      // COMPAT(providersSnapshotCwd): added in v0.3.2, remove gate after 2027-02-10.
+      providersSnapshotCwd: true,
+      // COMPAT(checkoutForgeSetAutoMerge): added in v0.2.0-beta.1. Remove the
+      // feature gate and legacy fallback after 2027-01-17 once the supported
+      // daemon floor is >= v0.2.0.
+      checkoutForgeSetAutoMerge: true,
+      // COMPAT(checkoutGithubSetAutoMerge): added in v0.1.75 and retained as
+      // the fallback for checkoutForgeSetAutoMerge. Stop advertising it after
+      // 2027-01-17 once supported floors are >= v0.2.0.
+      checkoutGithubSetAutoMerge: true,
+      // COMPAT(githubCheckDetails): added in v0.1.92 and retained as the
+      // fallback for forgeCheckDetails. Stop advertising it after 2027-01-17
+      // once supported floors are >= v0.2.0.
+      githubCheckDetails: true,
+      // COMPAT(forgeCheckDetails): added in v0.2.0-beta.1. Remove the feature
+      // gate and legacy fallback after 2027-01-17 once the supported daemon
+      // floor is >= v0.2.0.
+      forgeCheckDetails: true,
+      // COMPAT(forgeSearch): added in v0.2.0-beta.1. Remove the feature gate
+      // and legacy fallback after 2027-01-17 once the supported daemon floor
+      // is >= v0.2.0.
+      forgeSearch: true,
+      // COMPAT(daemonStatusRpc): added in v0.1.76, remove gate after 2026-11-18.
+      ...(this.advertiseDaemonStatusRpc ? { daemonStatusRpc: true } : {}),
+      // COMPAT(daemonConfigReload): added in v0.4.0, remove gate after 2027-02-14.
+      daemonConfigReload: true,
+      // COMPAT(tailscale): added in v0.16.0, remove after 2027-05-25 once daemon floor >= v0.16.0.
+      ...(this.advertiseDaemonStatusRpc && this.daemonRuntimeConfig?.setTailscaleEnabled
+        ? { tailscale: true }
+        : {}),
+      // COMPAT(connectedClients): added in v0.19.0, remove gate after 2027-06-01.
+      connectedClients: true,
+      // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.
+      speechSettings: true,
+      // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
+      ...(this.advertiseRelayConfig ? { relayConfig: true } : {}),
+      // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
+      pushTokenRevocation: true,
+      // COMPAT(pushNotificationPreferences): added in v0.18.0, remove gate after 2027-06-01.
+      pushNotificationPreferences: true,
+      // COMPAT(plugins): added in v0.3.0, remove gate after 2027-08-07.
+      plugins: true,
+      pluginManagement: true,
+      pluginGitManagement: true,
+      pluginSourceInstallation: true,
+      pluginSourceUpdates: true,
+      // COMPAT(pluginRegistry): added in v0.16.0, remove gate after 2027-05-15.
+      pluginRegistry: true,
+      // COMPAT(pluginRegistryScorecards): added in v0.18.2, remove gate after 2027-06-01.
+      pluginRegistryScorecards: true,
+      pluginLogs: true,
+      // COMPAT(pluginThemes): added in v0.5.0, remove gate after 2027-08-20.
+      pluginThemes: true,
+      pluginSettings: true,
+      pluginTimelineItems: true,
+      // COMPAT(pluginSubscriptions): added in v0.15.0, remove gate after 2027-05-02.
+      pluginSubscriptions: true,
+      // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
+      pluginNotifications: true,
+      // COMPAT(tunnelProviders): added in v0.18.0, remove gate after 2027-06-01.
+      ...(this.tunnelManager ? { tunnelProviders: true } : {}),
+      // COMPAT(workspaceScriptTunnels): added in v0.19.0, remove gate after 2027-06-01.
+      ...(this.tunnelManager ? { workspaceScriptTunnels: true } : {}),
+      // COMPAT(usageReportUpdates): added in v0.18.2, remove gate after 2027-05-27.
+      usageReportUpdates: true,
+      // COMPAT(skillManagement): added in v0.4.0, remove gate after 2027-08-16.
+      skillManagement: true,
+      // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, remove gate after 2027-04-26.
+      idleRuntimeCleanupSetting: true,
+      resumeOnStartupSetting: true,
+      // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
+      metadataGenerationInstructions: true,
+      // COMPAT(terminalRestoreModes): added in v0.1.81, remove gate after 2026-11-23.
+      "terminal-restore-modes": true,
+      // COMPAT(terminalInputModeReplay): added in v0.2.6, remove gate after 2027-02-02.
+      "terminal-input-mode-replay": true,
+      // COMPAT(terminalSizeOwnership): added in v0.2.6, remove gate after 2027-02-02.
+      "terminal-size-ownership": true,
+      // COMPAT(terminalPaletteOwnership): added in v0.18.0, remove gate after 2027-06-01.
+      "terminal-palette-ownership": true,
+      // COMPAT(terminalGraphemeWidths): added in v0.15.0, remove gate after 2027-05-01.
+      "terminal-grapheme-widths": true,
+      workspaceTerminals: true,
+      // COMPAT(rewind): added in v0.1.X, drop the gate when floor >= v0.1.X.
+      rewind: true,
+      // COMPAT(timelineRewindOperations): added in v0.18.0, remove gate after 2027-05-25.
+      timelineRewindOperations: true,
+      // COMPAT(providerSwitching): added in v0.18.0, remove gate after 2027-05-25.
+      providerSwitching: true,
+      // COMPAT(agentTimelinePromptIndex): added in v0.2.X, drop the gate when floor >= v0.2.X.
+      agentTimelinePromptIndex: true,
+      // COMPAT(agentHistorySearch): added in v0.3.0, remove gate after 2027-02-07.
+      agentHistorySearch: true,
+      // COMPAT(checkoutRefresh): added in v0.1.86, remove gate after 2026-11-29.
+      checkoutRefresh: true,
+      // COMPAT(workspaceMultiplicity): added in v0.1.97, drop the gate when floor >= v0.1.97
+      workspaceMultiplicity: true,
+      // COMPAT(projectRemove): added in v0.1.97, drop the gate when floor >= v0.1.97.
+      projectRemove: true,
+      // COMPAT(projectAdd): added in v0.1.97, drop the gate when floor >= v0.1.97.
+      projectAdd: true,
+      // COMPAT(projectList): added in v0.2.4, drop the gate when floor >= v0.2.4.
+      projectList: true,
+      // COMPAT(projectSuggestions): added in v0.14.1, remove gate after 2027-05-01.
+      projectSuggestions: true,
+      // COMPAT(worktreeRestore): keep through 2027-01-11 for clients older than v0.1.105.
+      worktreeRestore: true,
+      // COMPAT(workspaceRecovery): added in v0.1.105, remove after 2027-01-11 once daemon floor >= v0.1.105.
+      workspaceRecovery: true,
+      // COMPAT(workspaceArchiveUndo): added in v0.15.3, remove gate after 2027-05-06.
+      workspaceArchiveUndo: true,
+      // COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.
+      workspaceFileEditing: true,
+      // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
+      fileByteWrites: true,
+      // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
+      providerUsageList: true,
+      // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.
+      agentDetach: true,
+      // COMPAT(agentThinkingUpdate): added in v0.2.4, remove gate after 2027-01-28.
+      agentThinkingUpdate: true,
+      // COMPAT(daemonDiagnostics): added in v0.1.100, remove gate after 2026-12-25 once daemon floor >= v0.1.100.
+      daemonDiagnostics: true,
+      // COMPAT(daemonSelfUpdate): added in v0.1.93, remove gate after 2026-12-13.
+      daemonSelfUpdate: this.daemonRuntimeConfig?.desktopManaged !== true,
+      // COMPAT(terminalsSurviveRestart): added in v0.12.0, remove gate after 2027-04-21.
+      terminalsSurviveRestart: true,
+      // COMPAT(agentForkContext): added in v0.1.102, remove gate after 2026-12-28.
+      agentForkContext: true,
+      // COMPAT(agentForkContextCursor): added in v0.1.108, remove gate after 2027-01-14.
+      agentForkContextCursor: true,
+      // COMPAT(providerSubagents): added in v0.1.107, remove gate after 2027-01-12.
+      providerSubagents: true,
+      // COMPAT(agentBackgroundWork): added after v0.11.0-beta.5, remove gate after 2027-04-06.
+      agentBackgroundWork: true,
+      // COMPAT(agentBackgroundWorkStop): added after v0.15.0, remove after 2027-05-03.
+      agentBackgroundWorkStop: true,
+      // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain advertisement.
+      projectedSubagentTimeline: true,
+      wholeTurnTimeline: true,
+      // COMPAT(providerSubagentNesting): added in v0.7, remove gate after 2027-03-04.
+      providerSubagentNesting: true,
+      // COMPAT(workspacePinning): added in v0.1.107, remove gate after 2027-01-12.
+      workspacePinning: true,
+      // COMPAT(workspaceMarkUnread): added in v0.5.0, remove after 2027-08-20.
+      workspaceMarkUnread: true,
+      // COMPAT(hubRelationship): added in v0.1.X, drop the gate when floor >= v0.1.X.
+      hubRelationship: true,
+      // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
+      projectGithubClone: true,
+      // COMPAT(workspaceGithubRepositorySearch): added in v0.1.108, remove gate after 2027-01-15.
+      workspaceGithubRepositorySearch: true,
+      // COMPAT(projectCreateDirectory): added in v0.1.108, remove gate after 2027-01-15.
+      projectCreateDirectory: true,
+      // COMPAT(commitsList): added in v0.1.110, remove gate after 2027-01-16.
+      commitsList: true,
+      // COMPAT(commitBaseClassification): added in v0.2.0, remove gate after 2027-01-23.
+      commitBaseClassification: true,
+      // COMPAT(providerRemoval): added in v0.1.105, drop the gate when floor >= v0.1.105.
+      providerRemoval: true,
+      hopliteProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("hoplite"),
+      // COMPAT(fxProvider): added after v0.15.3, remove after 2027-05-09 once host floor includes the bundled adapter.
+      fxProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("fx"),
+      // COMPAT(gooseProvider): added in v0.17.0, remove after 2027-05-20 once host floor includes the bundled adapter.
+      gooseProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("goose"),
+      // COMPAT(hermesProvider): added in v0.17.4, remove after 2027-05-23 once host floor includes the bundled adapter.
+      hermesProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("hermes"),
+      // COMPAT(importSessionWorkspaceTarget): added in v0.1.110, remove gate after 2027-01-16.
+      importSessionWorkspaceTarget: true,
+      // COMPAT(importSessionSearch): added in v0.7.3, remove gate after 2027-03-02.
+      importSessionSearch: true,
+      // COMPAT(forgeProviders): added in v0.2.0-beta.1. Drop the gate after
+      // 2027-01-17 once the supported daemon floor is >= v0.2.0.
+      forgeProviders: true,
+      // COMPAT(selectiveAgentTimeline): added in v0.1.106, remove after 2027-01-12.
+      selectiveAgentTimeline: true,
+      // COMPAT(timelineFreshnessCheck): added after v0.15.3, remove after 2027-05-09.
+      timelineFreshnessCheck: true,
+      explicitEventSubscriptions: true,
+      // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
+      canonicalSubmittedPrompts: true,
+      agentMessageProvenance: true,
+      agentMessageBatching: true,
+      // COMPAT(agentActiveTurnBehaviors): added in v0.17.2, remove gate after 2027-05-22.
+      agentActiveTurnBehaviors: true,
+      // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+      nonAgentMessageQueue: true,
+      // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
+      agentMessageQueue: true,
+      // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
+      stableProjectIdentity: true,
+      // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
+      workspaceScriptManagement: true,
+      // COMPAT(projectCustomIcon): added in v0.2.0, remove after 2027-01-20.
+      projectCustomIcon: true,
+      // COMPAT(fsEntryOps): added in v0.3.0, remove gate after 2027-02-08.
+      fsEntryOps: true,
+      // COMPAT(fsEntryDuplicate): added in v0.3.0, remove gate after 2027-02-09.
+      fsEntryDuplicate: true,
+      // COMPAT(checkoutDiscardChanges): added in v0.3.0, remove gate after 2027-02-08.
+      checkoutDiscardChanges: true,
+      checkoutDiffAll: true,
+      // COMPAT(agentProfiles): added in v0.3.2, remove gate after 2027-02-11.
+      agentProfiles: true,
+      // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
+      agentConfigApply: true,
+      // COMPAT(networkTunnel): added in v0.17.6, remove gate after 2027-05-26.
+      networkTunnel: true,
+      // COMPAT(routedNetworkTunnel): added in v0.18.3, remove gate after 2027-06-01.
+      routedNetworkTunnel: true,
+      // COMPAT(providerShownModels): added in v0.18.1, remove gate after 2027-05-28.
+      providerShownModels: true,
+      // COMPAT(uploadedImageAttachments): added in v0.18.2, remove gate after 2027-06-01.
+      uploadedImageAttachments: true,
+      // COMPAT(daemonPasswordManagement): added in v0.19.x, remove gate after 2027-06-15.
+      daemonPasswordManagement: true,
+    };
+  }
+
   private buildServerInfoStatusPayload(connection: SessionConnection): ServerInfoStatusPayload {
     const machineKind = getCachedHostMachineKind();
     const session = connection.session;
@@ -2497,266 +2780,7 @@ export class VoiceAssistantWebSocketServer {
       passwordManagedByEnv: passwordStatus.managedByEnv,
       localCredentialAuth: connection.authMethod === "local_credential",
       ...(this.serverCapabilities ? { capabilities: this.serverCapabilities } : {}),
-      features: {
-        connectedHosts: true,
-        // COMPAT(sandboxStatus): added in v0.15.3, remove gate after 2027-05-06.
-        sandboxStatus: true,
-        hostMultiplexing: true,
-        // COMPAT(relayProtectedSecurity): added in v0.13.0, remove gate after 2027-04-21.
-        relayProtectedSecurity: true,
-        usageSetting: true,
-        usageSources: true,
-        // COMPAT(daemonToolsConfig): added in v0.18.2, remove gate after 2027-06-01.
-        daemonToolsConfig: true,
-        providerInstallation: true,
-        ownedSubscriptions: true,
-        providerOptionControls: true,
-        entityMetadata: true,
-        diffSubscription: true,
-        binaryChunkingV1: true,
-        ...(this.frameCodecs.length > 0
-          ? { frameCodecs: this.frameCodecs.map((codec) => codec.id) }
-          : {}),
-        agentRequestReceipts: true,
-        workspaceRequestReceipts: true,
-        creationLifecycle: true,
-        hubAgentRpc: true,
-        backgroundWorkspaces: true,
-        // COMPAT(backgroundAgents): added in v0.15.0; remove gate after 2027-05-03.
-        backgroundAgents: true,
-        workspaceBaseBranch: true,
-        // COMPAT(checkoutWorktreeList): added after v0.16.2, remove gate after 2027-11-19.
-        checkoutWorktreeList: true,
-        // COMPAT(worktreeRefActions): added after v0.16.2, remove gate after 2027-11-19.
-        worktreeRefActions: true,
-        // COMPAT(directorySync): added in v0.3.x, remove gate after 2027-02-12.
-        directorySync: true,
-        // COMPAT(workspaceLabels): added in v0.5.0, remove after 2027-08-14.
-        ...(this.workspaceLabelService ? { workspaceLabels: true } : {}),
-        terminalCollection: true,
-        // COMPAT(workspaceSetupRun): added in v0.7.3, remove gate after 2027-09-02.
-        workspaceSetupRun: true,
-        workspaceSetupObservation: true,
-        workspaceSortTimes: true,
-        // COMPAT(providersSnapshot): keep optional until all clients rely on snapshot flow.
-        providersSnapshot: true,
-        // COMPAT(providersSnapshotCwd): added in v0.3.2, remove gate after 2027-02-10.
-        providersSnapshotCwd: true,
-        // COMPAT(checkoutForgeSetAutoMerge): added in v0.2.0-beta.1. Remove the
-        // feature gate and legacy fallback after 2027-01-17 once the supported
-        // daemon floor is >= v0.2.0.
-        checkoutForgeSetAutoMerge: true,
-        // COMPAT(checkoutGithubSetAutoMerge): added in v0.1.75 and retained as
-        // the fallback for checkoutForgeSetAutoMerge. Stop advertising it after
-        // 2027-01-17 once supported floors are >= v0.2.0.
-        checkoutGithubSetAutoMerge: true,
-        // COMPAT(githubCheckDetails): added in v0.1.92 and retained as the
-        // fallback for forgeCheckDetails. Stop advertising it after 2027-01-17
-        // once supported floors are >= v0.2.0.
-        githubCheckDetails: true,
-        // COMPAT(forgeCheckDetails): added in v0.2.0-beta.1. Remove the feature
-        // gate and legacy fallback after 2027-01-17 once the supported daemon
-        // floor is >= v0.2.0.
-        forgeCheckDetails: true,
-        // COMPAT(forgeSearch): added in v0.2.0-beta.1. Remove the feature gate
-        // and legacy fallback after 2027-01-17 once the supported daemon floor
-        // is >= v0.2.0.
-        forgeSearch: true,
-        // COMPAT(daemonStatusRpc): added in v0.1.76, remove gate after 2026-11-18.
-        ...(this.advertiseDaemonStatusRpc ? { daemonStatusRpc: true } : {}),
-        // COMPAT(daemonConfigReload): added in v0.4.0, remove gate after 2027-02-14.
-        daemonConfigReload: true,
-        // COMPAT(tailscale): added in v0.16.0, remove after 2027-05-25 once daemon floor >= v0.16.0.
-        ...(this.advertiseDaemonStatusRpc && this.daemonRuntimeConfig?.setTailscaleEnabled
-          ? { tailscale: true }
-          : {}),
-        // COMPAT(connectedClients): added in v0.19.0, remove gate after 2027-06-01.
-        connectedClients: true,
-        // COMPAT(speechSettings): added in v0.12.0, remove gate after 2027-04-18.
-        speechSettings: true,
-        // COMPAT(relayConfig): added in v0.2.6, remove gate after 2027-01-31.
-        ...(this.advertiseRelayConfig ? { relayConfig: true } : {}),
-        // COMPAT(pushTokenRevocation): added in v0.3.2, remove gate after 2027-02-10.
-        pushTokenRevocation: true,
-        // COMPAT(pushNotificationPreferences): added in v0.18.0, remove gate after 2027-06-01.
-        pushNotificationPreferences: true,
-        // COMPAT(plugins): added in v0.3.0, remove gate after 2027-08-07.
-        plugins: true,
-        pluginManagement: true,
-        pluginGitManagement: true,
-        pluginSourceInstallation: true,
-        pluginSourceUpdates: true,
-        // COMPAT(pluginRegistry): added in v0.16.0, remove gate after 2027-05-15.
-        pluginRegistry: true,
-        // COMPAT(pluginRegistryScorecards): added in v0.18.2, remove gate after 2027-06-01.
-        pluginRegistryScorecards: true,
-        pluginLogs: true,
-        // COMPAT(pluginThemes): added in v0.5.0, remove gate after 2027-08-20.
-        pluginThemes: true,
-        pluginSettings: true,
-        pluginTimelineItems: true,
-        // COMPAT(pluginSubscriptions): added in v0.15.0, remove gate after 2027-05-02.
-        pluginSubscriptions: true,
-        // COMPAT(pluginNotifications): added in v0.18.0, remove gate after 2027-06-01.
-        pluginNotifications: true,
-        // COMPAT(tunnelProviders): added in v0.18.0, remove gate after 2027-06-01.
-        ...(this.tunnelManager ? { tunnelProviders: true } : {}),
-        // COMPAT(workspaceScriptTunnels): added in v0.19.0, remove gate after 2027-06-01.
-        ...(this.tunnelManager ? { workspaceScriptTunnels: true } : {}),
-        // COMPAT(usageReportUpdates): added in v0.18.2, remove gate after 2027-05-27.
-        usageReportUpdates: true,
-        // COMPAT(skillManagement): added in v0.4.0, remove gate after 2027-08-16.
-        skillManagement: true,
-        // COMPAT(idleRuntimeCleanupSetting): added in v0.13.0, remove gate after 2027-04-26.
-        idleRuntimeCleanupSetting: true,
-        resumeOnStartupSetting: true,
-        // COMPAT(metadataGenerationInstructions): added in v0.18.0, remove gate after 2027-06-01.
-        metadataGenerationInstructions: true,
-        // COMPAT(terminalRestoreModes): added in v0.1.81, remove gate after 2026-11-23.
-        "terminal-restore-modes": true,
-        // COMPAT(terminalInputModeReplay): added in v0.2.6, remove gate after 2027-02-02.
-        "terminal-input-mode-replay": true,
-        // COMPAT(terminalSizeOwnership): added in v0.2.6, remove gate after 2027-02-02.
-        "terminal-size-ownership": true,
-        // COMPAT(terminalPaletteOwnership): added in v0.18.0, remove gate after 2027-06-01.
-        "terminal-palette-ownership": true,
-        // COMPAT(terminalGraphemeWidths): added in v0.15.0, remove gate after 2027-05-01.
-        "terminal-grapheme-widths": true,
-        workspaceTerminals: true,
-        // COMPAT(rewind): added in v0.1.X, drop the gate when floor >= v0.1.X.
-        rewind: true,
-        // COMPAT(timelineRewindOperations): added in v0.18.0, remove gate after 2027-05-25.
-        timelineRewindOperations: true,
-        // COMPAT(providerSwitching): added in v0.18.0, remove gate after 2027-05-25.
-        providerSwitching: true,
-        // COMPAT(agentTimelinePromptIndex): added in v0.2.X, drop the gate when floor >= v0.2.X.
-        agentTimelinePromptIndex: true,
-        // COMPAT(agentHistorySearch): added in v0.3.0, remove gate after 2027-02-07.
-        agentHistorySearch: true,
-        // COMPAT(checkoutRefresh): added in v0.1.86, remove gate after 2026-11-29.
-        checkoutRefresh: true,
-        // COMPAT(workspaceMultiplicity): added in v0.1.97, drop the gate when floor >= v0.1.97
-        workspaceMultiplicity: true,
-        // COMPAT(projectRemove): added in v0.1.97, drop the gate when floor >= v0.1.97.
-        projectRemove: true,
-        // COMPAT(projectAdd): added in v0.1.97, drop the gate when floor >= v0.1.97.
-        projectAdd: true,
-        // COMPAT(projectList): added in v0.2.4, drop the gate when floor >= v0.2.4.
-        projectList: true,
-        // COMPAT(projectSuggestions): added in v0.14.1, remove gate after 2027-05-01.
-        projectSuggestions: true,
-        // COMPAT(worktreeRestore): keep through 2027-01-11 for clients older than v0.1.105.
-        worktreeRestore: true,
-        // COMPAT(workspaceRecovery): added in v0.1.105, remove after 2027-01-11 once daemon floor >= v0.1.105.
-        workspaceRecovery: true,
-        // COMPAT(workspaceArchiveUndo): added in v0.15.3, remove gate after 2027-05-06.
-        workspaceArchiveUndo: true,
-        // COMPAT(workspaceFileEditing): added in v0.2.0, remove after 2027-01-18 once daemon floor >= v0.2.0.
-        workspaceFileEditing: true,
-        // COMPAT(fileByteWrites): added in v0.13.0, remove gate after 2027-04-20.
-        fileByteWrites: true,
-        // COMPAT(providerUsageList): added in v0.1.98, drop the gate when daemon floor >= v0.1.98.
-        providerUsageList: true,
-        // COMPAT(agentDetach): added in v0.1.98, remove gate after 2026-12-19 once daemon floor >= v0.1.98.
-        agentDetach: true,
-        // COMPAT(agentThinkingUpdate): added in v0.2.4, remove gate after 2027-01-28.
-        agentThinkingUpdate: true,
-        // COMPAT(daemonDiagnostics): added in v0.1.100, remove gate after 2026-12-25 once daemon floor >= v0.1.100.
-        daemonDiagnostics: true,
-        // COMPAT(daemonSelfUpdate): added in v0.1.93, remove gate after 2026-12-13.
-        daemonSelfUpdate: this.daemonRuntimeConfig?.desktopManaged !== true,
-        // COMPAT(terminalsSurviveRestart): added in v0.12.0, remove gate after 2027-04-21.
-        terminalsSurviveRestart: true,
-        // COMPAT(agentForkContext): added in v0.1.102, remove gate after 2026-12-28.
-        agentForkContext: true,
-        // COMPAT(agentForkContextCursor): added in v0.1.108, remove gate after 2027-01-14.
-        agentForkContextCursor: true,
-        // COMPAT(providerSubagents): added in v0.1.107, remove gate after 2027-01-12.
-        providerSubagents: true,
-        // COMPAT(agentBackgroundWork): added after v0.11.0-beta.5, remove gate after 2027-04-06.
-        agentBackgroundWork: true,
-        // COMPAT(agentBackgroundWorkStop): added after v0.15.0, remove after 2027-05-03.
-        agentBackgroundWorkStop: true,
-        // COMPAT(projectedSubagentTimeline): added after v0.8.0, remove gates after 2027-03-14; retain advertisement.
-        projectedSubagentTimeline: true,
-        wholeTurnTimeline: true,
-        // COMPAT(providerSubagentNesting): added in v0.7, remove gate after 2027-03-04.
-        providerSubagentNesting: true,
-        // COMPAT(workspacePinning): added in v0.1.107, remove gate after 2027-01-12.
-        workspacePinning: true,
-        // COMPAT(workspaceMarkUnread): added in v0.5.0, remove after 2027-08-20.
-        workspaceMarkUnread: true,
-        // COMPAT(hubRelationship): added in v0.1.X, drop the gate when floor >= v0.1.X.
-        hubRelationship: true,
-        // COMPAT(projectGithubClone): added in v0.1.108, remove gate after 2027-01-15.
-        projectGithubClone: true,
-        // COMPAT(workspaceGithubRepositorySearch): added in v0.1.108, remove gate after 2027-01-15.
-        workspaceGithubRepositorySearch: true,
-        // COMPAT(projectCreateDirectory): added in v0.1.108, remove gate after 2027-01-15.
-        projectCreateDirectory: true,
-        // COMPAT(commitsList): added in v0.1.110, remove gate after 2027-01-16.
-        commitsList: true,
-        // COMPAT(commitBaseClassification): added in v0.2.0, remove gate after 2027-01-23.
-        commitBaseClassification: true,
-        // COMPAT(providerRemoval): added in v0.1.105, drop the gate when floor >= v0.1.105.
-        providerRemoval: true,
-        hopliteProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("hoplite"),
-        // COMPAT(fxProvider): added after v0.15.3, remove after 2027-05-09 once host floor includes the bundled adapter.
-        fxProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("fx"),
-        // COMPAT(gooseProvider): added in v0.17.0, remove after 2027-05-20 once host floor includes the bundled adapter.
-        gooseProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("goose"),
-        // COMPAT(hermesProvider): added in v0.17.4, remove after 2027-05-23 once host floor includes the bundled adapter.
-        hermesProvider: this.providerSnapshotManager.supportsConfigRequiredProvider("hermes"),
-        // COMPAT(importSessionWorkspaceTarget): added in v0.1.110, remove gate after 2027-01-16.
-        importSessionWorkspaceTarget: true,
-        // COMPAT(importSessionSearch): added in v0.7.3, remove gate after 2027-03-02.
-        importSessionSearch: true,
-        // COMPAT(forgeProviders): added in v0.2.0-beta.1. Drop the gate after
-        // 2027-01-17 once the supported daemon floor is >= v0.2.0.
-        forgeProviders: true,
-        // COMPAT(selectiveAgentTimeline): added in v0.1.106, remove after 2027-01-12.
-        selectiveAgentTimeline: true,
-        // COMPAT(timelineFreshnessCheck): added after v0.15.3, remove after 2027-05-09.
-        timelineFreshnessCheck: true,
-        explicitEventSubscriptions: true,
-        // COMPAT(canonicalSubmittedPrompts): added in v0.2.6, remove gate after 2027-01-30.
-        canonicalSubmittedPrompts: true,
-        agentMessageProvenance: true,
-        agentMessageBatching: true,
-        // COMPAT(agentActiveTurnBehaviors): added in v0.17.2, remove gate after 2027-05-22.
-        agentActiveTurnBehaviors: true,
-        // COMPAT(nonAgentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
-        nonAgentMessageQueue: true,
-        // COMPAT(agentMessageQueue): added in v0.18.2, remove gate after 2027-06-01.
-        agentMessageQueue: true,
-        // COMPAT(stableProjectIdentity): added in v0.1.109, remove gate after 2027-01-15.
-        stableProjectIdentity: true,
-        // COMPAT(workspaceScriptManagement): added in v0.1.105, remove gate after 2027-01-10.
-        workspaceScriptManagement: true,
-        // COMPAT(projectCustomIcon): added in v0.2.0, remove after 2027-01-20.
-        projectCustomIcon: true,
-        // COMPAT(fsEntryOps): added in v0.3.0, remove gate after 2027-02-08.
-        fsEntryOps: true,
-        // COMPAT(fsEntryDuplicate): added in v0.3.0, remove gate after 2027-02-09.
-        fsEntryDuplicate: true,
-        // COMPAT(checkoutDiscardChanges): added in v0.3.0, remove gate after 2027-02-08.
-        checkoutDiscardChanges: true,
-        checkoutDiffAll: true,
-        // COMPAT(agentProfiles): added in v0.3.2, remove gate after 2027-02-11.
-        agentProfiles: true,
-        // COMPAT(agentConfigApply): added in v0.3.2, remove gate after 2027-02-11.
-        agentConfigApply: true,
-        // COMPAT(networkTunnel): added in v0.17.6, remove gate after 2027-05-26.
-        networkTunnel: true,
-        // COMPAT(routedNetworkTunnel): added in v0.18.3, remove gate after 2027-06-01.
-        routedNetworkTunnel: true,
-        // COMPAT(providerShownModels): added in v0.18.1, remove gate after 2027-05-28.
-        providerShownModels: true,
-        // COMPAT(uploadedImageAttachments): added in v0.18.2, remove gate after 2027-06-01.
-        uploadedImageAttachments: true,
-        // COMPAT(daemonPasswordManagement): added in v0.19.x, remove gate after 2027-06-15.
-        daemonPasswordManagement: true,
-      },
+      features: omitDisabledFeatures(this.advertisedFeatures, this.disabledFeatures),
     };
   }
 
