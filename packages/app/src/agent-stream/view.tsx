@@ -9,7 +9,6 @@ import React, {
   useMemo,
   useRef,
   useState,
-  useSyncExternalStore,
   type ComponentProps,
   type ReactNode,
 } from "react";
@@ -88,8 +87,6 @@ import { useChatOutline } from "@/agent-stream/chat-outline/use-chat-outline";
 import { CHAT_COLUMN_RAIL_DATASET, useChatOutlineRail } from "@/chat-rail";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
-// DIAG(timeline-wedge): remove after 2026-12-31.
-import { timelineDiagChange } from "@/timeline/timeline-diag";
 import {
   CompletedTurnFooterRow,
   TurnFooter,
@@ -351,63 +348,6 @@ function ScrollToBottomButton({
   );
 }
 
-// DIAG(timeline-wedge): remove after 2026-12-31. Logs the window the timeline actually renders,
-// and any mounted row the layout refused to place.
-function useTimelineRenderWindowDiag(input: {
-  agentId: string;
-  serverId: string;
-  historyWindowStart: number;
-  baseRenderModel: AgentStreamRenderModel;
-  streamLayout: { history: StreamLayoutItem[] };
-  tailCount: number;
-  headCount: number;
-}): void {
-  const { agentId, serverId, historyWindowStart, baseRenderModel, streamLayout } = input;
-  useEffect(() => {
-    const { historyVirtualized, historyMounted, liveHead } = baseRenderModel.segments;
-    const laidOutIds = new Set(streamLayout.history.map((row) => row.item.id));
-    const unplacedMountedIds = historyMounted
-      .filter((item) => !laidOutIds.has(item.id))
-      .slice(0, 5)
-      .map((item) => item.id);
-    const totalItems = baseRenderModel.history.length;
-    const signature = [
-      totalItems,
-      historyWindowStart,
-      historyVirtualized.length,
-      historyMounted.length,
-      liveHead.length,
-      input.tailCount,
-      input.headCount,
-      unplacedMountedIds.length,
-    ].join(":");
-    timelineDiagChange(`render-window:${serverId}:${agentId}`, signature, "render-window", {
-      agentId,
-      totalItems,
-      windowStart: historyWindowStart,
-      mountedStart: totalItems - historyMounted.length,
-      mountedCount: historyMounted.length,
-      virtualizedCount: historyVirtualized.length,
-      liveHeadCount: liveHead.length,
-      sourceTailCount: input.tailCount,
-      sourceHeadCount: input.headCount,
-      firstVirtualizedId: historyVirtualized[0]?.id ?? null,
-      lastVirtualizedId: historyVirtualized[historyVirtualized.length - 1]?.id ?? null,
-      firstMountedId: historyMounted[0]?.id ?? null,
-      lastMountedId: historyMounted[historyMounted.length - 1]?.id ?? null,
-      unplacedMountedIds,
-    });
-  }, [
-    agentId,
-    serverId,
-    historyWindowStart,
-    baseRenderModel,
-    streamLayout,
-    input.tailCount,
-    input.headCount,
-  ]);
-}
-
 const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamViewProps>(
   function AgentStreamView(
     {
@@ -485,26 +425,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
     const isTimelineDetached = useSessionStore(
       (state) => state.sessions[resolvedServerId]?.agentTimelineHasNewer.get(agentId) === true,
     );
-
-    // DIAG(timeline-wedge): remove after 2026-12-31. Read from the same owner the panel's spinner
-    // gates on, so the paint probe starts exactly when the chat is declared ready.
-    const paintProbeSync = useSessionStore(
-      (state) => state.sessions[resolvedServerId]?.viewedTimelineSync ?? null,
-    );
-    const subscribePaintProbeTimeline = useCallback(
-      (listener: () => void) => paintProbeSync?.subscribe(listener) ?? (() => {}),
-      [paintProbeSync],
-    );
-    const readPaintProbeTimelineStatus = useCallback(
-      () => paintProbeSync?.getAgentTimelineStatus(agentId) ?? "checking",
-      [paintProbeSync, agentId],
-    );
-    const paintProbeTimelineReady =
-      useSyncExternalStore(
-        subscribePaintProbeTimeline,
-        readPaintProbeTimelineStatus,
-        readPaintProbeTimelineStatus,
-      ) === "ready";
 
     const workspaceRoot = context.cwd?.trim() || "";
     const { revealDirectory } = useFileExplorerActions({
@@ -689,16 +609,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
         streamRenderStrategy,
       ],
     );
-    // DIAG(timeline-wedge): remove after 2026-12-31.
-    useTimelineRenderWindowDiag({
-      agentId,
-      serverId: resolvedServerId,
-      historyWindowStart,
-      baseRenderModel,
-      streamLayout,
-      tailCount: presentation.tail.length,
-      headCount: presentation.head.length,
-    });
     const handleTimelineHistoryLoadError = useCallback(() => {
       toast?.error(t("agentStream.historyLoadFailed"));
     }, [t, toast]);
@@ -1335,7 +1245,6 @@ const AgentStreamViewComponent = forwardRef<AgentStreamViewHandle, AgentStreamVi
                     forwardListContentContainerStyle: stylesheet.forwardListContentContainer,
                     contentMaxWidth,
                     outlineInset,
-                    paintProbeTimelineReady,
                   })}
                 </UserMessageExpansionContext.Provider>
               </ToolCallExpansionContext.Provider>

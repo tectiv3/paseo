@@ -26,8 +26,6 @@ import {
   type TimelinePosition,
 } from "@/types/stream";
 import type { UnsettledTurn } from "@/timeline/turn-liveness";
-// DIAG(timeline-wedge): remove after 2026-12-31.
-import { timelineDiag, timelineDiagErrorMessage } from "@/timeline/timeline-diag";
 import { normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { clearLegacyReplicaCache } from "./legacy-cleanup";
 import { replicaPayloadBytes } from "./payload-bytes";
@@ -1177,40 +1175,12 @@ export class ReplicaCache {
   async readTimeline(serverId: string, agentId: string): Promise<CachedTimeline | undefined> {
     const rows = await this.readRows(serverId, ["timeline"], [agentId]);
     const row = rows[0];
-    // DIAG(timeline-wedge): remove after 2026-12-31. A missing cached timeline is silent today.
-    if (!row) {
-      timelineDiag("replica-cache:read-timeline", {
-        serverId,
-        agentId,
-        outcome: "no-row",
-        activeServer: this.activeServerIds.has(serverId),
-      });
-      return undefined;
-    }
+    if (!row) return undefined;
     try {
       const stored = parseStoredPayload(StoredTimelineSchema, row.payload);
       if (stored.agentId !== agentId) return undefined;
-      const timeline = deserializeTimeline(stored) ?? undefined;
-      // DIAG(timeline-wedge): remove after 2026-12-31.
-      timelineDiag("replica-cache:read-timeline", {
-        serverId,
-        agentId,
-        outcome: timeline ? "hit" : "deserialize-empty",
-        items: timeline?.items.length ?? 0,
-        hasRange: timeline?.range != null,
-        hasOlder: timeline?.hasOlder === true,
-        payloadBytes: row.payload.length,
-      });
-      return timeline;
-    } catch (error) {
-      // DIAG(timeline-wedge): remove after 2026-12-31. This catch used to erase the parse failure.
-      timelineDiag("replica-cache:read-timeline", {
-        serverId,
-        agentId,
-        outcome: "parse-error",
-        error: timelineDiagErrorMessage(error),
-        payloadBytes: row.payload.length,
-      });
+      return deserializeTimeline(stored) ?? undefined;
+    } catch {
       await this.deleteInvalidRow(row);
       return undefined;
     }
@@ -1221,16 +1191,7 @@ export class ReplicaCache {
     kinds: readonly ReplicaRowKind[],
     ids?: readonly string[],
   ): Promise<ReplicaRow[]> {
-    if (!this.activeServerIds.has(serverId)) {
-      // DIAG(timeline-wedge): remove after 2026-12-31. Reading before the host registers is silent.
-      timelineDiag("replica-cache:read-rows", {
-        serverId,
-        kinds,
-        ids: ids ?? null,
-        outcome: "inactive-server",
-      });
-      return [];
-    }
+    if (!this.activeServerIds.has(serverId)) return [];
     try {
       await this.prepareStore();
       while (this.activeServerIds.has(serverId)) {
@@ -1241,16 +1202,7 @@ export class ReplicaCache {
         const read: ReplicaRead = { serverId, kinds, ids, invalidated: false };
         this.activeReads.add(read);
         try {
-          if (!(await this.syncPending()) && this.hasPendingHostChanges(serverId)) {
-            // DIAG(timeline-wedge): remove after 2026-12-31. A rejected commit reads as an empty set.
-            timelineDiag("replica-cache:read-rows", {
-              serverId,
-              kinds,
-              ids: ids ?? null,
-              outcome: "pending-commit-rejected",
-            });
-            return [];
-          }
+          if (!(await this.syncPending()) && this.hasPendingHostChanges(serverId)) return [];
           if (read.invalidated || this.hasPendingReadChanges(read)) continue;
           const rows = await this.rowStore.read(serverId, kinds, ids);
           if (
@@ -1265,15 +1217,7 @@ export class ReplicaCache {
         }
       }
       return [];
-    } catch (error) {
-      // DIAG(timeline-wedge): remove after 2026-12-31. A store failure reads as "no cache" today.
-      timelineDiag("replica-cache:read-rows", {
-        serverId,
-        kinds,
-        ids: ids ?? null,
-        outcome: "store-error",
-        error: timelineDiagErrorMessage(error),
-      });
+    } catch {
       return [];
     }
   }

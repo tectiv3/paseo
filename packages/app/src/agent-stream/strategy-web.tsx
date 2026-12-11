@@ -28,8 +28,6 @@ import { DomOverlayScrollbar } from "@/components/ui/overlay-scrollbar/dom-overl
 import { estimateStreamItemHeight } from "./web-virtualization";
 import { createReadingAnchor } from "./reading-anchor";
 import type { StreamRenderInput, StreamStrategy, StreamViewportHandle } from "./strategy";
-import { useTimelinePaintProbe } from "./paint-probe";
-import { timelineDiagChange } from "@/timeline/timeline-diag";
 import { useRevisedHistoryRows } from "./history-row-revision";
 import { createStreamStrategy } from "./strategy";
 import {
@@ -443,7 +441,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
     contentMaxWidth,
     outlineInset = 0,
     isMobileBreakpoint,
-    paintProbeTimelineReady,
   } = props;
   const historyVirtualized = useRevisedHistoryRows(
     inputSegments.historyVirtualized,
@@ -708,41 +705,6 @@ function WebStreamViewport(props: StreamRenderInput & { isMobileBreakpoint: bool
   useLayoutEffect(() => {
     reportInitialHistoryVisibility(historyStartPaginationState.visible);
   }, [historyStartPaginationState.visible, reportInitialHistoryVisibility]);
-  const readPaginationFacts = useStableEvent((): Record<string, unknown> => {
-    const geometry = getHistoryStartPaginationInput();
-    return {
-      status: historyStartPagination.state.status,
-      visible: historyStartPagination.state.visible,
-      hasGeometry: geometry !== null,
-      isReady: geometry?.isReady ?? null,
-      isUnderfilled: geometry?.isUnderfilled ?? null,
-      hasOlderHistory: geometry?.hasOlderHistory ?? hasOlderHistory,
-      isLoadingOlderHistory: geometry?.isLoadingOlderHistory ?? isLoadingOlderHistory,
-      distanceFromHistoryStart: geometry?.distanceFromHistoryStart ?? null,
-      progressKey: geometry?.progressKey ?? null,
-      isAuthoritativeHistoryReady,
-      followOutput: followOutputRef.current,
-      isJumpSettling: isJumpSettlingRef.current(),
-    };
-  });
-  // DIAG(timeline-wedge): remove after 2026-12-31. The paint probe samples these while the view is
-  // visible; this records the change that lifted or withheld the reveal even when it never is.
-  useLayoutEffect(() => {
-    const facts = readPaginationFacts();
-    timelineDiagChange(
-      `history-start:${props.agentId}`,
-      JSON.stringify(facts),
-      "history-start-pagination",
-      { agentId: props.agentId, ...facts },
-    );
-  }, [props.agentId, readPaginationFacts, historyStartPaginationState]);
-  // DIAG(timeline-wedge): remove after 2026-12-31.
-  useTimelinePaintProbe({
-    agentId: props.agentId,
-    active: paintProbeTimelineReady === true,
-    getProbeRoot: () => scrollContainerRef.current,
-    readPagination: readPaginationFacts,
-  });
   const rearmHistoryStartFromUserIntent = useStableEvent(() => historyStartPagination.rearm());
   const scheduleHistoryStartPrependSettle = useStableEvent(() => {
     let scheduler = historyStartSettleSchedulerRef.current;

@@ -1,8 +1,6 @@
 import { useEffect, useLayoutEffect } from "react";
 import { getHostRuntimeStore } from "@/runtime/host-runtime";
 import { useSessionStore } from "@/stores/session-store";
-// DIAG(timeline-wedge): remove after 2026-12-31.
-import { timelineDiag, timelineDiagErrorMessage } from "@/timeline/timeline-diag";
 
 /**
  * Shows one agent from a viewer outside the workspace's panes, such as a sheet or a plugin's
@@ -27,14 +25,7 @@ export function useViewedAgent({
     if (!agentId) return;
     void getHostRuntimeStore()
       .prepareAgentTimeline(serverId, agentId)
-      .catch((error: unknown) => {
-        // DIAG(timeline-wedge): remove after 2026-12-31. This failure used to vanish.
-        timelineDiag("prepare-agent-timeline:error", {
-          serverId,
-          agentId,
-          error: timelineDiagErrorMessage(error),
-        });
-      });
+      .catch(() => undefined);
   }, [agentId, serverId]);
   useLayoutEffect(() => {
     if (!agentId || !viewedTimelineSync) return;

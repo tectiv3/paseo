@@ -119,12 +119,6 @@ import type { Theme } from "@/styles/theme";
 import type { PendingPermission } from "@/types/shared";
 import type { StreamItem } from "@/types/stream";
 import type { ViewedTimelineStatus, ViewedTimelineUiBridge } from "@/timeline/viewed-timeline-sync";
-// DIAG(timeline-wedge): remove after 2026-12-31.
-import {
-  startTimelineDiagHeartbeat,
-  timelineDiag,
-  timelineDiagChange,
-} from "@/timeline/timeline-diag";
 import { getInitDeferred, getInitKey } from "@/utils/agent-initialization";
 import { derivePendingPermissionKey, normalizeAgentSnapshot } from "@/utils/agent-snapshots";
 import { applyLegacyDaemonWorkspaceOwnership } from "@/workspace/legacy-daemon-workspaces";
@@ -774,150 +768,6 @@ function AgentLoadingView(props: { serverId: string; agentId: string }) {
   );
 }
 
-// DIAG(timeline-wedge): remove after 2026-12-31. Kept out of ChatAgentContent so the spinner
-// conditions are logged without adding branches to that component.
-interface TimelineSpinnerDiagInput {
-  serverId: string;
-  agentId: string | undefined;
-  viewState: AgentScreenViewState;
-  isInitializingFromMap: boolean;
-  isHistorySyncing: boolean;
-  needsAuthoritativeSync: boolean;
-  hasHydratedHistoryBefore: boolean;
-  replicaTimelineStatus: string;
-  timelineOlder: "available" | "none" | null;
-  agentHistorySyncGeneration: number;
-  historySyncGeneration: number;
-  timelineStatus: ViewedTimelineStatus;
-  visibilityCatchUpStatus: ViewedTimelineStatus;
-  visibilityCatchUpError: string | null;
-  isPaneVisible: boolean;
-  hasAgent: boolean;
-}
-
-function readTimelineSpinnerInputs(input: TimelineSpinnerDiagInput): Record<string, unknown> {
-  const { viewState } = input;
-  return {
-    serverId: input.serverId,
-    agentId: input.agentId,
-    isInitializingFromMap: input.isInitializingFromMap,
-    isHistorySyncing: input.isHistorySyncing,
-    needsAuthoritativeSync: input.needsAuthoritativeSync,
-    hasHydratedHistoryBefore: input.hasHydratedHistoryBefore,
-    replicaTimelineStatus: input.replicaTimelineStatus,
-    timelineOlder: input.timelineOlder,
-    agentHistorySyncGeneration: input.agentHistorySyncGeneration,
-    historySyncGeneration: input.historySyncGeneration,
-    timelineStatus: input.timelineStatus,
-    visibilityCatchUpStatus: input.visibilityCatchUpStatus,
-    visibilityCatchUpError: input.visibilityCatchUpError,
-    isPaneVisible: input.isPaneVisible,
-    hasAgent: input.hasAgent,
-    viewStateTag: viewState.tag,
-    readySyncStatus: viewState.tag === "ready" ? viewState.sync.status : null,
-    readySyncUi:
-      viewState.tag === "ready" && viewState.sync.status === "catching_up"
-        ? viewState.sync.ui
-        : null,
-  };
-}
-
-function shouldLogTimelineHeartbeat(viewState: AgentScreenViewState): boolean {
-  if (viewState.tag === "boot") return true;
-  if (viewState.tag !== "ready") return false;
-  return viewState.sync.status === "catching_up" && viewState.sync.ui === "overlay";
-}
-
-function readLiveTimelineSpinnerInputs(
-  agentId: string,
-  serverId: string,
-  snapshot: Record<string, unknown>,
-): Record<string, unknown> {
-  const liveSession = useSessionStore.getState().sessions[serverId];
-  const liveTimeline = selectAgentTimelineState(liveSession, agentId);
-  const liveDeferred = getInitDeferred(getInitKey(serverId, agentId));
-  const liveSync = liveSession?.viewedTimelineSync ?? null;
-  return {
-    ...snapshot,
-    hasInitDeferred: liveDeferred !== undefined,
-    initDeferredDirection: liveDeferred?.requestDirection ?? null,
-    liveTimelineStatus: liveTimeline.status,
-    liveTimelineOlder: liveTimeline.status === "synced" ? liveTimeline.older : null,
-    liveTimelineItems: liveTimeline.status === "cold" ? 0 : liveTimeline.items.length,
-    liveHeadItems: liveSession?.agentStreamHead.get(agentId)?.length ?? 0,
-    liveCachedTimelineRestored: liveSession?.agentCachedTimelineRestored.get(agentId) === true,
-    liveInitializing: liveSession?.initializingAgents.get(agentId) === true,
-    liveOwnerStatus: liveSync ? liveSync.getAgentTimelineStatus(agentId) : null,
-  };
-}
-
-function useTimelineSpinnerDiag(input: TimelineSpinnerDiagInput): void {
-  const { agentId, serverId, viewState } = input;
-  const snapshotRef = useRef<Record<string, unknown>>(readTimelineSpinnerInputs(input));
-  snapshotRef.current = readTimelineSpinnerInputs(input);
-  timelineDiagChange(
-    `agent-panel:${serverId}:${agentId ?? ""}`,
-    JSON.stringify(snapshotRef.current),
-    "agent-panel:spinner-inputs",
-    snapshotRef.current,
-  );
-  const showsSpinner = shouldLogTimelineHeartbeat(viewState);
-  useEffect(() => {
-    if (!agentId || !showsSpinner) return;
-    return startTimelineDiagHeartbeat({
-      agentId,
-      read: () => readLiveTimelineSpinnerInputs(agentId, serverId, snapshotRef.current),
-    });
-  }, [agentId, serverId, showsSpinner]);
-}
-
-// DIAG(timeline-wedge): remove after 2026-12-31. The paint probe records what the pixels look
-// like; this records the state change that came immediately before they stopped being visible.
-function useTimelineStateTransitionDiag(input: {
-  serverId: string;
-  agentId: string | null | undefined;
-  viewState: AgentScreenViewState;
-  timelineStatus: ViewedTimelineStatus;
-  visibilityCatchUpStatus: ViewedTimelineStatus;
-  replicaTimelineStatus: string;
-}): void {
-  const { serverId, agentId, viewState } = input;
-  const mountedAtRef = useRef(Date.now());
-  const lastSignatureRef = useRef<string | null>(null);
-  const syncStatus = viewState.tag === "ready" ? viewState.sync.status : null;
-  const syncUi =
-    viewState.tag === "ready" && viewState.sync.status === "catching_up" ? viewState.sync.ui : null;
-  const replicaTimelineStatus = input.replicaTimelineStatus;
-  const { timelineStatus, visibilityCatchUpStatus } = input;
-
-  useEffect(() => {
-    const signature = JSON.stringify([agentId, viewState.tag, syncStatus, syncUi]);
-    if (lastSignatureRef.current === signature) return;
-    lastSignatureRef.current = signature;
-    timelineDiag("state-transition", {
-      agentId,
-      serverId,
-      atMs: Date.now(),
-      sinceMountMs: Date.now() - mountedAtRef.current,
-      viewStateTag: viewState.tag,
-      syncStatus,
-      syncUi,
-      timelineStatus,
-      visibilityCatchUpStatus,
-      replicaTimelineStatus,
-    });
-  }, [
-    agentId,
-    serverId,
-    viewState.tag,
-    syncStatus,
-    syncUi,
-    timelineStatus,
-    visibilityCatchUpStatus,
-    replicaTimelineStatus,
-  ]);
-}
-
 function ChatAgentContent({
   serverId,
   workspaceId,
@@ -975,19 +825,17 @@ function ChatAgentContent({
   const historySyncGeneration = useSessionStore(
     (state) => state.sessions[serverId]?.historySyncGeneration ?? 0,
   );
-  const { replicaTimelineStatus, timelineOlder, hasImmediatelyRevealableHistory } = useSessionStore(
+  const { replicaTimelineStatus, hasImmediatelyRevealableHistory } = useSessionStore(
     useShallow((state) => {
       if (!agentId) {
         return {
           replicaTimelineStatus: "cold" as const,
-          timelineOlder: null,
           hasImmediatelyRevealableHistory: false,
         };
       }
       const timeline = selectAgentTimelineState(state.sessions[serverId], agentId);
       return {
         replicaTimelineStatus: timeline.status,
-        timelineOlder: timeline.status === "synced" ? timeline.older : null,
         hasImmediatelyRevealableHistory:
           timeline.status === "painted" ||
           (timeline.status === "synced" && timeline.older === "none"),
@@ -1111,34 +959,6 @@ function ChatAgentContent({
   });
 
   const effectiveAgent = viewState.tag === "ready" ? viewState.agent : null;
-  // DIAG(timeline-wedge): remove after 2026-12-31.
-  useTimelineSpinnerDiag({
-    serverId,
-    agentId,
-    viewState,
-    isInitializingFromMap,
-    isHistorySyncing,
-    needsAuthoritativeSync,
-    hasHydratedHistoryBefore,
-    replicaTimelineStatus,
-    timelineOlder,
-    agentHistorySyncGeneration,
-    historySyncGeneration,
-    timelineStatus,
-    visibilityCatchUpStatus,
-    visibilityCatchUpError,
-    isPaneVisible,
-    hasAgent: Boolean(agent),
-  });
-  // DIAG(timeline-wedge): remove after 2026-12-31.
-  useTimelineStateTransitionDiag({
-    serverId,
-    agentId,
-    viewState,
-    timelineStatus,
-    visibilityCatchUpStatus,
-    replicaTimelineStatus,
-  });
   const routeEntryKey = agentId ? `${serverId}:${agentId}` : null;
   routeBottomAnchorRequestRef.current = deriveRouteBottomAnchorIntent({
     cachedIntent: routeBottomAnchorRequestRef.current,
