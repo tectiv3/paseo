@@ -161,6 +161,8 @@ import {
   type ProviderSubagentDescriptor,
   type ProviderSubagentStoreEvent,
 } from "./provider-subagents/store.js";
+import { countSubagents, type ManagedChildCountSource } from "./subagent-counts.js";
+import type { AgentSubagentCounts } from "@getpaseo/protocol/messages";
 import type {
   ProviderSubagentCapability,
   ProviderSubagentControlAction,
@@ -443,7 +445,14 @@ export type AgentCreatedListener = (agent: PluginHookAgent) => void;
 
 export type AgentManagerEvent =
   | { type: "agent_state"; agent: ManagedAgent }
-  | { type: "agent_removed"; agentId: string; workspaceId?: string; internal: boolean }
+  | {
+      type: "agent_removed";
+      agentId: string;
+      workspaceId?: string;
+      internal: boolean;
+      /** The parent this agent counted as a managed child of, when it had one. */
+      parentAgentId?: string;
+    }
   | { type: "provider_subagent"; event: ProviderSubagentStoreEvent }
   | {
       /** Active rows anchored in `[retireFromSeq, seq)` left the conversation; they stay stored. */
@@ -2042,6 +2051,47 @@ export class AgentManager {
   async listProviderSubagents(parentAgentId: string): Promise<ProviderSubagentDescriptor[]> {
     this.requirePublicParent(parentAgentId);
     return await this.providerSubagents.list(parentAgentId);
+  }
+
+  /**
+   * What a client needs to know about the work under an agent, from the two sources that own it:
+   * the provider's child runs and the managed agents labelled as its children. Reads the sources
+   * rather than cached tallies, so an archive, a detach or a provider reload is reflected without
+   * every mutation path having to remember to adjust a counter.
+   */
+  async getSubagentCounts(agentId: string): Promise<AgentSubagentCounts> {
+    return countSubagents({
+      providerSubagents: await this.providerSubagents.list(agentId),
+      managedChildren: await this.listManagedChildren(agentId),
+    });
+  }
+
+  /**
+   * Agents carrying `paseo.parent-agent-id` = `parentAgentId`. Live entries are authoritative for
+   * status; storage supplies the closed ones, and either way the stored `archivedAt` decides
+   * whether the child still counts. Internal agents are skipped: they are hidden from every
+   * client-visible listing, so counting them would disclose them through the parent.
+   */
+  private async listManagedChildren(parentAgentId: string): Promise<ManagedChildCountSource[]> {
+    const records = this.registry ? await this.registry.listActive({ includeArchived: true }) : [];
+    const archivedById = new Map(records.map((record) => [record.id, Boolean(record.archivedAt)]));
+    const children: ManagedChildCountSource[] = [];
+    const seen = new Set<string>();
+    for (const agent of this.agents.values()) {
+      if (agent.internal) continue;
+      if (getParentAgentIdFromLabels(agent.labels) !== parentAgentId) continue;
+      seen.add(agent.id);
+      children.push({
+        status: agent.lifecycle,
+        archived: archivedById.get(agent.id) ?? false,
+      });
+    }
+    for (const record of records) {
+      if (record.internal || seen.has(record.id)) continue;
+      if (getParentAgentIdFromLabels(record.labels) !== parentAgentId) continue;
+      children.push({ status: record.lastStatus, archived: Boolean(record.archivedAt) });
+    }
+    return children;
   }
 
   listAgentBackgroundWork(agentId: string): AgentBackgroundWorkItem[] {
@@ -6072,13 +6122,17 @@ export class AgentManager {
     await this.discardRetainedAgentState(agentId);
   }
 
-  notifyAgentRemoved(agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal">): void {
+  notifyAgentRemoved(
+    agent: Pick<StoredAgentRecord, "id" | "workspaceId" | "internal" | "labels">,
+  ): void {
+    const parentAgentId = getParentAgentIdFromLabels(agent.labels);
     this.runs.discardAgentHistory(agent.id);
     this.dispatch({
       type: "agent_removed",
       agentId: agent.id,
       workspaceId: agent.workspaceId,
       internal: agent.internal === true,
+      ...(parentAgentId ? { parentAgentId } : {}),
     });
   }
 

@@ -2527,6 +2527,8 @@ export class Session {
                 "Failed to emit agent removal",
               );
             });
+          // The removed agent may have been counted as a managed child of a live parent.
+          void this.refreshSubagentCounts(event.parentAgentId);
           return;
         }
 
@@ -2542,11 +2544,21 @@ export class Session {
             "agent.session.forward_update",
           );
           void this.agentUpdates.forwardLiveAgent(event.agent);
+          // Creating, running, finishing, archiving or detaching a managed child changes its
+          // parent's counters; the child's own frame says nothing about them.
+          void this.refreshSubagentCounts(getParentAgentIdFromLabels(event.agent.labels));
           return;
         }
 
         if (event.type === "provider_subagent") {
           this.forwardProviderSubagent(event.event);
+          // A child's timeline rows change nothing about the counters; a row appearing, changing
+          // status or leaving does.
+          if (event.event.type === "remove") {
+            void this.refreshSubagentCounts(event.event.parentAgentId);
+          } else if (event.event.type === "upsert") {
+            void this.refreshSubagentCounts(event.event.subagent.parentAgentId);
+          }
           return;
         }
 
@@ -2712,7 +2724,30 @@ export class Session {
     if (!payload.internal && !storedRecord?.internal && !payload.archivedAt) {
       payload.backgroundWork = this.agentManager.getAgentBackgroundWorkSummary(payload.id);
     }
+    // An archived parent has nothing running under it that a client acts on, and its subagent
+    // rows are history: omit rather than report a count the UI would treat as live.
+    if (!payload.archivedAt) {
+      payload.subagents = await this.agentManager.getSubagentCounts(payload.id);
+    }
     return payload;
+  }
+
+  /**
+   * A parent's counters cover two sources, so a change in either republishes the parent's whole
+   * payload. `agent_update` carries full agents, not deltas, which is why this is one frame and no
+   * client-side arithmetic. Counters are read from the sources here rather than remembered, so this
+   * is safe to call for an event that turns out not to change them.
+   */
+  private refreshSubagentCounts(parentAgentId: string | null | undefined): Promise<void> {
+    if (!parentAgentId) return Promise.resolve();
+    const parent = this.agentManager.getAgent(parentAgentId);
+    if (!parent) return Promise.resolve();
+    return this.agentUpdates.forwardLiveAgent(parent).catch((error) => {
+      this.sessionLogger.warn(
+        { err: error, parentAgentId },
+        "Failed to publish subagent counts for parent agent",
+      );
+    });
   }
 
   private buildAgentPayload(agent: ManagedAgent): Promise<AgentSnapshotPayload> {
@@ -4288,6 +4323,8 @@ export class Session {
         if (rootWorkspaceId) {
           affectedWorkspaceIds.add(rootWorkspaceId);
         }
+        // The detached agent stops being one of that parent's managed children.
+        await this.refreshSubagentCounts(result.previousParentAgentId);
       }
 
       await this.emitWorkspaceUpdatesForWorkspaceIds(affectedWorkspaceIds);

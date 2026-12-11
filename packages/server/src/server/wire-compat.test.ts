@@ -121,6 +121,10 @@ class InMemoryAgentManager {
     return undefined;
   }
 
+  async getSubagentCounts() {
+    return { running: 0, failed: 0, total: 0 };
+  }
+
   fetchTimeline(_agentId: string, options?: AgentTimelineFetchOptions) {
     return this.timeline.fetch({ agentId: "agent-1" }, options);
   }

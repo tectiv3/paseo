@@ -19248,3 +19248,90 @@ test("a provider child without a control id refuses control instead of throwing"
     manager.controlProviderSubagent(snapshot.id, { subagentId: "call_1", action: "stop" }),
   ).resolves.toMatchObject({ ok: false, code: "no_control_id" });
 });
+
+test("a parent's subagent counters fold provider children and managed children into one record", async () => {
+  const workdir = mkdtempSync(join(tmpdir(), "agent-manager-subagent-counts-"));
+  const storage = new AgentStorage(join(workdir, "agents"), logger);
+  const createdSessions: TestAgentSession[] = [];
+  class CountingClient extends TestAgentClient {
+    override async createSession(config: AgentSessionConfig): Promise<AgentSession> {
+      const session = new TestAgentSession(config);
+      createdSessions.push(session);
+      return session;
+    }
+  }
+  const manager = new AgentManager({
+    clients: { codex: new CountingClient() },
+    registry: storage,
+    logger,
+  });
+  const parent = await manager.createAgent({ provider: "codex", cwd: workdir }, undefined, {
+    workspaceId: undefined,
+  });
+  const parentSession = createdSessions.at(-1)!;
+  const child = await manager.createAgent(
+    { provider: "codex", cwd: workdir, title: "Child" },
+    undefined,
+    { labels: { [PARENT_AGENT_ID_LABEL]: parent.id }, workspaceId: undefined },
+  );
+  const childSession = createdSessions.at(-1)!;
+  // The managed child is in the fleet from the moment it exists, and a leaf agent reports zeros
+  // rather than a missing key: the daemon knows it has no children.
+  expect(await manager.getSubagentCounts(parent.id)).toEqual({ running: 0, failed: 0, total: 1 });
+  expect(await manager.getSubagentCounts(child.id)).toEqual({ running: 0, failed: 0, total: 0 });
+
+  // A managed child is counted in the same field a provider child is, by its lifecycle status.
+  const childRunning = waitForAgentLifecycle(manager, child.id, "running");
+  childSession.pushEvent({ type: "turn_started", provider: "codex", turnId: "child-turn" });
+  await childRunning;
+  expect(await manager.getSubagentCounts(parent.id)).toEqual({ running: 1, failed: 0, total: 1 });
+  const childFailed = waitForAgentLifecycle(manager, child.id, "error");
+  childSession.pushEvent({
+    type: "turn_failed",
+    provider: "codex",
+    turnId: "child-turn",
+    error: "child failed",
+  });
+  await childFailed;
+  expect(await manager.getSubagentCounts(parent.id)).toEqual({ running: 0, failed: 1, total: 1 });
+
+  // Provider children: `running` counts running, `failed` counts failed, and the terminal
+  // statuses count toward `total` only.
+  parentSession.pushEvent({
+    type: "provider_subagent",
+    provider: "codex",
+    event: { type: "upsert", id: "call-running", status: "running" },
+  });
+  parentSession.pushEvent({
+    type: "provider_subagent",
+    provider: "codex",
+    event: { type: "upsert", id: "call-canceled", status: "canceled" },
+  });
+  await vi.waitFor(async () =>
+    expect(await manager.listProviderSubagents(parent.id)).toHaveLength(2),
+  );
+  expect(await manager.getSubagentCounts(parent.id)).toEqual({ running: 1, failed: 1, total: 3 });
+
+  parentSession.pushEvent({
+    type: "provider_subagent",
+    provider: "codex",
+    event: { type: "upsert", id: "call-running", status: "completed" },
+  });
+  parentSession.pushEvent({
+    type: "provider_subagent",
+    provider: "codex",
+    event: { type: "upsert", id: "call-failed", status: "failed" },
+  });
+  await vi.waitFor(async () =>
+    expect(await manager.listProviderSubagents(parent.id)).toHaveLength(3),
+  );
+  expect(await manager.getSubagentCounts(parent.id)).toEqual({ running: 0, failed: 2, total: 4 });
+
+  // An archived managed child is out of the fleet entirely; the provider rows stay.
+  await manager.archiveAgent(child.id);
+  expect(await manager.getSubagentCounts(parent.id)).toEqual({ running: 0, failed: 1, total: 3 });
+
+  await manager.closeAgent(parent.id);
+  await manager.flush();
+  rmSync(workdir, { recursive: true, force: true });
+});

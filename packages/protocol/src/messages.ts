@@ -1061,6 +1061,23 @@ export const AgentBackgroundWorkSummarySchema = z.object({
 
 export type AgentBackgroundWorkSummary = z.infer<typeof AgentBackgroundWorkSummarySchema>;
 
+/**
+ * Subagents an agent owns, from both sources the daemon tracks: the child runs its provider
+ * reports, and the managed agents that name it in `paseo.parent-agent-id`. A client answers
+ * "does this agent have work under it" from these counters instead of reading the provider
+ * subagent list and the agent list and merging them itself.
+ */
+export const AgentSubagentCountsSchema = z.object({
+  /** Provider rows with status `running` plus managed children in lifecycle `running`. */
+  running: z.number().int().nonnegative(),
+  /** Provider rows with status `failed` plus managed children in lifecycle `error`. */
+  failed: z.number().int().nonnegative(),
+  /** Every live provider row plus every non-archived managed child. */
+  total: z.number().int().nonnegative(),
+});
+
+export type AgentSubagentCounts = z.infer<typeof AgentSubagentCountsSchema>;
+
 export const AgentSnapshotPayloadSchema = z.object({
   id: z.string(),
   provider: AgentProviderSchema,
@@ -1079,6 +1096,10 @@ export const AgentSnapshotPayloadSchema = z.object({
   lastUserMessageAt: z.string().nullable(),
   status: AgentStatusSchema,
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
+  // COMPAT(agent-subagent-counts): added in v0.21.0, remove after 2027-12-11 once the client
+  // floor reads the counters here instead of summing provider subagents and managed children.
+  // Absent means the daemon did not compute them; a client must not read that as zero.
+  subagents: AgentSubagentCountsSchema.optional(),
   activeTurn: AgentActiveTurnPayloadSchema.nullable().optional(),
   capabilities: AgentCapabilityFlagsSchema,
   currentModeId: z.string().nullable(),
@@ -1118,6 +1139,8 @@ export const AgentListItemPayloadSchema = z.object({
   effectiveThinkingOptionId: z.string().nullable().optional(),
   status: AgentStatusSchema,
   backgroundWork: AgentBackgroundWorkSummarySchema.optional(),
+  /** Copied from the agent snapshot's counters; absent when the snapshot did not carry them. */
+  subagents: AgentSubagentCountsSchema.optional(),
   cwd: z.string(),
   createdAt: z.string(),
   updatedAt: z.string(),

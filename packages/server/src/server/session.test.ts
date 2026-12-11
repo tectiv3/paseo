@@ -51,7 +51,7 @@ import { OWNER_PERMISSIONS, type DaemonPermission } from "./authorization/index.
 import { DownloadTokenStore } from "./file-download/token-store.js";
 import { StructuredAgentFallbackError } from "./agent/agent-response-loop.js";
 import type { StoredAgentRecord } from "./agent/agent-storage.js";
-import type { AgentManagerEvent } from "./agent/agent-manager.js";
+import type { AgentManagerEvent, ManagedAgent } from "./agent/agent-manager.js";
 import type { ProviderSnapshotManager } from "./agent/provider-snapshot-manager.js";
 import { WorkspaceLabelError, type WorkspaceLabelService } from "./workspace-labels/index.js";
 import {
@@ -8046,4 +8046,160 @@ describe("session agent_update and agent_stream ordering", () => {
       rmSync(receiptDir, { recursive: true, force: true });
     }
   });
+});
+
+test("a parent's agent payload carries subagent counters that follow both sources", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  let listener: ((event: AgentManagerEvent) => void) | null = null;
+  const counts = { running: 0, failed: 0, total: 0 };
+  const makeManaged = (
+    id: string,
+    lifecycle: ManagedAgent["lifecycle"],
+    labels: Record<string, string>,
+  ): ManagedAgent =>
+    ({
+      id,
+      provider: "codex",
+      cwd: "/tmp/subagent-counts-repo",
+      workspaceId: "ws-subagent-counts",
+      lifecycle,
+      activeTurnId: null,
+      activeForegroundTurnId: null,
+      activeTurnStartedAt: null,
+      createdAt: new Date("2026-12-02T12:00:00.000Z"),
+      updatedAt: new Date("2026-12-02T12:00:05.000Z"),
+      lastUserMessageAt: null,
+      config: { provider: "codex", cwd: "/tmp/subagent-counts-repo" },
+      capabilities: {},
+      currentModeId: null,
+      availableModes: [],
+      pendingPermissions: new Map(),
+      persistence: null,
+      labels,
+      attention: { requiresAttention: false },
+      internal: false,
+      background: false,
+    }) as unknown as ManagedAgent;
+
+  const workspace = createPersistedWorkspaceRecord({
+    workspaceId: "ws-subagent-counts",
+    projectId: "proj-subagent-counts",
+    cwd: "/tmp/subagent-counts-repo",
+    kind: "directory",
+    displayName: "Subagent Counts",
+    createdAt: "2026-12-02T12:00:00.000Z",
+    updatedAt: "2026-12-02T12:00:00.000Z",
+  });
+  const project = createPersistedProjectRecord({
+    projectId: "proj-subagent-counts",
+    rootPath: "/tmp/subagent-counts-repo",
+    kind: "non_git",
+    displayName: "subagent-counts-repo",
+    createdAt: "2026-12-02T12:00:00.000Z",
+    updatedAt: "2026-12-02T12:00:00.000Z",
+  });
+  const parent = makeManaged("parent-1", "idle", {});
+  const child = makeManaged("child-1", "idle", { [PARENT_AGENT_ID_LABEL]: parent.id });
+  const agents = new Map([
+    [parent.id, parent],
+    [child.id, child],
+  ]);
+  const providerSubagent = (
+    id: string,
+    status: "running" | "completed" | "failed" | "canceled",
+  ) => ({
+    type: "provider_subagent" as const,
+    event: {
+      type: "upsert" as const,
+      subagent: {
+        id,
+        parentAgentId: parent.id,
+        parentSubagentId: null,
+        provider: "codex",
+        title: null,
+        description: null,
+        status,
+        createdAt: "2026-12-02T12:00:00.000Z",
+        updatedAt: "2026-12-02T12:00:01.000Z",
+        toolCallId: null,
+        cwd: null,
+        subtitle: null,
+        controlId: null,
+        capabilities: null,
+      },
+    },
+  });
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      listAgents: () => [parent],
+      getAgent: (id: string) => agents.get(id),
+      getSubagentCounts: async () => ({ ...counts }),
+      subscribe: (callback: (event: AgentManagerEvent) => void) => {
+        listener = callback;
+        return () => {};
+      },
+    },
+    agentStorage: {
+      get: async () => createStoredAgentRecord({ id: parent.id, cwd: parent.cwd }),
+    },
+    workspaceRegistry: { get: async () => workspace },
+    projectRegistry: { get: async () => project },
+  });
+  const lastParentUpdate = () =>
+    messages.findLast(
+      (message) =>
+        message.type === "agent_update" &&
+        message.payload.kind === "upsert" &&
+        message.payload.agent.id === parent.id,
+    );
+  const parentSubagents = () => {
+    const message = lastParentUpdate();
+    return message?.payload.kind === "upsert" ? message.payload.agent.subagents : undefined;
+  };
+  try {
+    session.updateClientCapabilities({ all_providers: true });
+    await session.handleMessage({
+      type: "fetch_agents_request",
+      requestId: "subagent-counts-list",
+      subscribe: { subscriptionId: "subagent-counts-sub" },
+    });
+    if (!listener) throw new Error("Agent event listener was not installed");
+    const listed = messages.findLast((message) => message.type === "fetch_agents_response") as
+      | Extract<SessionOutboundMessage, { type: "fetch_agents_response" }>
+      | undefined;
+    expect(
+      listed?.payload.entries.find((entry) => entry.agent.id === parent.id)?.agent.subagents,
+    ).toEqual({ running: 0, failed: 0, total: 0 });
+    messages.length = 0;
+
+    // A provider child starting republishes the parent, which is what keeps a client's badge
+    // right without reading the provider subagent list itself.
+    counts.running = 1;
+    counts.total = 1;
+    listener(providerSubagent("call-1", "running"));
+    await expect.poll(parentSubagents).toEqual({ running: 1, failed: 0, total: 1 });
+
+    messages.length = 0;
+    counts.running = 0;
+    listener(providerSubagent("call-1", "completed"));
+    await expect.poll(parentSubagents).toEqual({ running: 0, failed: 0, total: 1 });
+
+    // The same field carries managed children: the child's own state change is what republishes
+    // the parent, so a provider-only implementation would leave this frame with stale counters.
+    messages.length = 0;
+    counts.running = 1;
+    counts.total = 2;
+    listener({ type: "agent_state", agent: makeManaged(child.id, "running", child.labels) });
+    await expect.poll(parentSubagents).toEqual({ running: 1, failed: 0, total: 2 });
+
+    // An archived child leaves the fleet, so the parent has to say so too.
+    messages.length = 0;
+    counts.running = 0;
+    counts.total = 1;
+    listener({ type: "agent_state", agent: makeManaged(child.id, "closed", child.labels) });
+    await expect.poll(parentSubagents).toEqual({ running: 0, failed: 0, total: 1 });
+  } finally {
+    await session.cleanup();
+  }
 });

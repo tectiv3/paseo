@@ -51,6 +51,7 @@ export function asAgentManager(stub: {
     getRetiredInternalAgent: () => null,
     effectiveOptionsFor: (_provider: string, own?: Record<string, unknown>) => own ?? {},
     getAgentBackgroundWorkSummary: () => undefined,
+    getSubagentCounts: async () => ({ running: 0, failed: 0, total: 0 }),
     ...stub,
   });
 }
