@@ -15,6 +15,12 @@ import {
 import { planTimelineTailFetch } from "@/timeline/timeline-sync-plan";
 import { requestTimelineReplacement } from "@/timeline/timeline-replacement";
 import { type ViewedTimelineOwner } from "@/timeline/viewed-timeline-sync";
+// DIAG(timeline-wedge): remove after 2026-12-31.
+import {
+  timelineDiag,
+  timelineDiagErrorMessage,
+  timelineDiagPayloadBytes,
+} from "@/timeline/timeline-diag";
 import type { SessionOutboundMessage } from "@getpaseo/protocol/messages";
 import { parseServerInfoStatusPayload } from "@getpaseo/protocol/messages";
 import type { AgentAttentionNotificationPayload } from "@getpaseo/protocol/agent-attention-notification";
@@ -328,13 +334,34 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           : undefined;
       },
       fetchPage: async (agentId, request) => {
+        const startedAt = Date.now();
         const session = useSessionStore.getState().sessions[serverId];
         const initKey = getInitKey(serverId, agentId);
-        const shouldInitialize = selectAgentTimelineState(session, agentId).status !== "synced";
+        const timelineState = selectAgentTimelineState(session, agentId);
+        const shouldInitialize = timelineState.status !== "synced";
+        // DIAG(timeline-wedge): remove after 2026-12-31.
+        timelineDiag("fetch-page:request", {
+          agentId,
+          direction: request.direction,
+          limit: request.limit ?? null,
+          cursorSeq: request.direction === "after" ? request.cursor.seq : null,
+          timelineStatus: timelineState.status,
+          timelineItems: timelineState.status === "cold" ? 0 : timelineState.items.length,
+          shouldInitialize,
+          hasInitDeferred: Boolean(getInitDeferred(initKey)),
+          initDeferredDirection: getInitDeferred(initKey)?.requestDirection ?? null,
+          initializingInMap: session?.initializingAgents.get(agentId) === true,
+        });
         if (shouldInitialize) {
           if (!getInitDeferred(initKey)) {
             const deferred = createInitDeferred(initKey, request.direction ?? "tail");
-            void deferred.promise.catch(() => undefined);
+            void deferred.promise.catch((error: unknown) => {
+              // DIAG(timeline-wedge): remove after 2026-12-31. This rejection used to vanish.
+              timelineDiag("init-deferred:rejected", {
+                agentId,
+                error: timelineDiagErrorMessage(error),
+              });
+            });
           }
           refreshAgentInitializationTimeout({
             key: initKey,
@@ -348,8 +375,38 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           if (shouldInitialize && getInitDeferred(initKey)) {
             refreshAgentInitializationTimeout({ key: initKey, agentId, setAgentInitializing });
           }
+          // DIAG(timeline-wedge): remove after 2026-12-31.
+          timelineDiag("fetch-page:response", {
+            agentId,
+            ms: Date.now() - startedAt,
+            direction: page.direction,
+            entryCount: page.entries.length,
+            payloadBytes: timelineDiagPayloadBytes(page),
+            hasNewer: page.hasNewer,
+            hasOlder: page.hasOlder,
+            reset: page.reset === true,
+            staleCursor: page.staleCursor === true,
+            gap: page.gap === true,
+            windowMinSeq: page.window.minSeq,
+            windowMaxSeq: page.window.maxSeq,
+            startSeq: page.startCursor?.seq ?? null,
+            endSeq: page.endCursor?.seq ?? null,
+            error: page.error,
+            initDeferredAlive: Boolean(getInitDeferred(initKey)),
+            initializingInMap:
+              useSessionStore.getState().sessions[serverId]?.initializingAgents.get(agentId) ===
+              true,
+          });
           return page;
         } catch (error) {
+          // DIAG(timeline-wedge): remove after 2026-12-31.
+          timelineDiag("fetch-page:error", {
+            agentId,
+            ms: Date.now() - startedAt,
+            direction: request.direction,
+            shouldInitialize,
+            error: timelineDiagErrorMessage(error),
+          });
           if (shouldInitialize) {
             setAgentInitializing(agentId, false);
             rejectInitDeferred(initKey, error instanceof Error ? error : new Error(String(error)));
@@ -357,9 +414,37 @@ function SessionProviderInternal({ children, serverId, client }: SessionProvider
           throw error;
         }
       },
-      fetchLatestTail: (agentId) =>
-        getHostRuntimeStore().fetchAgentTimeline(serverId, agentId, planTimelineTailFetch()),
+      fetchLatestTail: async (agentId) => {
+        const startedAt = Date.now();
+        try {
+          const page = await getHostRuntimeStore().fetchAgentTimeline(
+            serverId,
+            agentId,
+            planTimelineTailFetch(),
+          );
+          // DIAG(timeline-wedge): remove after 2026-12-31.
+          timelineDiag("fetch-latest-tail:response", {
+            agentId,
+            ms: Date.now() - startedAt,
+            direction: page.direction,
+            entryCount: page.entries.length,
+            payloadBytes: timelineDiagPayloadBytes(page),
+            error: page.error,
+          });
+          return page;
+        } catch (error) {
+          // DIAG(timeline-wedge): remove after 2026-12-31.
+          timelineDiag("fetch-latest-tail:error", {
+            agentId,
+            ms: Date.now() - startedAt,
+            error: timelineDiagErrorMessage(error),
+          });
+          throw error;
+        }
+      },
       reportError: (error) => {
+        // DIAG(timeline-wedge): remove after 2026-12-31.
+        timelineDiag("sync:report-error", { error: timelineDiagErrorMessage(error) });
         console.warn("[Session] viewed timeline synchronization failed", { serverId, error });
       },
     });

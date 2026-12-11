@@ -112,6 +112,9 @@ export interface StreamRenderInput {
   contentMaxWidth: number | undefined;
   // Space the chat outline rail takes in the column, so rows and the composer share one rail.
   outlineInset?: number;
+  // DIAG(timeline-wedge): remove after 2026-12-31. True once the agent's viewed timeline is
+  // `ready`; the web viewport then runs the read-only paint probe.
+  paintProbeTimelineReady?: boolean;
 }
 
 export interface ResolveStreamRenderStrategyInput {

@@ -1765,4 +1765,50 @@ describe("createWebStreamStrategy", () => {
       ),
     ).toEqual(["client-queued-1", "client-direct-2"]);
   });
+
+  // The host pane owns the opaque initial-fill cover and keys it off this callback; without it the
+  // cover never lifts and the transcript stays blank behind it.
+  it("reports the initial reveal to the host pane", () => {
+    const strategy = createWebStreamStrategy({ isMobileBreakpoint: true });
+    container = document.createElement("div");
+    document.body.appendChild(container);
+    root = createRoot(container);
+    const onInitialHistoryVisibilityChange = vi.fn();
+    const input: StreamRenderInput = {
+      agentId: "agent",
+      segments: { historyVirtualized: [], historyMounted: [userMessage(1)], liveHead: [] },
+      boundary: {
+        hasVirtualizedHistory: false,
+        hasMountedHistory: true,
+        hasLiveHead: false,
+      },
+      renderers: createRenderers(() => {}),
+      listEmptyComponent: null,
+      viewportRef: React.createRef<StreamViewportHandle>(),
+      routeBottomAnchorRequest: null,
+      isAuthoritativeHistoryReady: true,
+      isInitialHistoryLoading: true,
+      onInitialHistoryVisibilityChange,
+      onNearBottomChange: () => {},
+      onNearHistoryStart: async () => true,
+      isLoadingOlderHistory: false,
+      hasOlderHistory: true,
+      olderHistoryProgressKey: "cursor-1",
+      scrollEnabled: true,
+      listStyle: null,
+      baseListContentContainerStyle: null,
+      forwardListContentContainerStyle: null,
+      contentMaxWidth: DEFAULT_CONTENT_MAX_WIDTH,
+    };
+
+    act(() => {
+      root?.render(strategy.render(input));
+    });
+    expect(onInitialHistoryVisibilityChange).toHaveBeenCalledWith(false);
+
+    act(() => {
+      root?.render(strategy.render({ ...input, revealInitialHistory: true }));
+    });
+    expect(onInitialHistoryVisibilityChange).toHaveBeenLastCalledWith(true);
+  });
 });

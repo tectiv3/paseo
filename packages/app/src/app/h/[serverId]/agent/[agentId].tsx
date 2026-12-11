@@ -11,6 +11,8 @@ import { useDirectoryDemand } from "@/hooks/use-directory-demand";
 import { useWorkspaceLayoutStoreHydrated } from "@/stores/workspace-layout-store";
 import { useSessionStore } from "@/stores/session-store";
 import { getHostRuntimeStore, useHostRuntimeSnapshot, useHosts } from "@/runtime/host-runtime";
+// DIAG(timeline-wedge): remove after 2026-12-31.
+import { timelineDiag, timelineDiagErrorMessage } from "@/timeline/timeline-diag";
 import { buildHostRootRoute, buildSettingsHostRoute } from "@/utils/host-routes";
 import { toErrorMessage } from "@/utils/error-messages";
 import { navigateToAgent } from "@/utils/navigate-to-agent";
@@ -48,7 +50,14 @@ function HostAgentReadyRouteContent() {
     if (!serverId || !agentId || agentWorkspaceId) return;
     void getHostRuntimeStore()
       .prepareAgentRoute(serverId, agentId)
-      .catch(() => undefined);
+      .catch((error: unknown) => {
+        // DIAG(timeline-wedge): remove after 2026-12-31. This failure used to vanish.
+        timelineDiag("prepare-agent-route:error", {
+          serverId,
+          agentId,
+          error: timelineDiagErrorMessage(error),
+        });
+      });
   }, [agentId, agentWorkspaceId, serverId]);
   const shouldLookupAgent = canLookupAgentRoute({
     serverId,

@@ -148,6 +148,7 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
     isAuthoritativeHistoryReady,
     isInitialHistoryLoading,
     revealInitialHistory,
+    onInitialHistoryVisibilityChange,
     onNearBottomChange,
     onNearHistoryStart,
     isLoadingOlderHistory,
@@ -579,6 +580,12 @@ function NativeStreamViewport(props: StreamRenderInput & { strategy: StreamStrat
   useEffect(() => {
     if (revealInitialHistory) finishInitialFill();
   }, [finishInitialFill, revealInitialHistory]);
+
+  // The host pane's initial-fill cover is keyed off this report on every platform, so the native
+  // viewport has to send it too or the cover outlives the reveal it was waiting for.
+  useLayoutEffect(() => {
+    onInitialHistoryVisibilityChange?.(historyStartPaginationState.visible);
+  }, [historyStartPaginationState.visible, onInitialHistoryVisibilityChange]);
 
   // A gesture ends at the end when the finger lifts at or past it, or when its momentum stops there.
   // A release past the end bounces back to it on iOS, and lines that land during the bounce scroll

@@ -30,6 +30,8 @@ import {
   processTimelineResponse,
 } from "./session-stream-reducers";
 import { isTimelineResumeSnapshotAuthoritative } from "./timeline-sync-plan";
+// DIAG(timeline-wedge): remove after 2026-12-31.
+import { timelineDiag, timelineDiagChange, timelineDiagErrorMessage } from "./timeline-diag";
 import { flushHeadToTail, replaceWithCanonicalStream } from "@/types/stream";
 import type { TurnLivenessTransition } from "./turn-liveness";
 
@@ -38,7 +40,7 @@ export interface TimelineReplicaStorage {
   commitTimeline(serverId: string, agentId: string, timeline: CachedTimeline): void;
 }
 
-async function prepareCachedTimeline(input: {
+async function prepareCachedTimelineInner(input: {
   serverId: string;
   agentId: string;
   storage: TimelineReplicaStorage;
@@ -96,6 +98,38 @@ async function prepareCachedTimeline(input: {
   return stored;
 }
 
+type PrepareCachedTimelineInput = Parameters<typeof prepareCachedTimelineInner>[0];
+
+// DIAG(timeline-wedge): remove after 2026-12-31.
+async function prepareCachedTimeline(
+  input: PrepareCachedTimelineInput,
+): Promise<CachedTimeline | undefined> {
+  const startedAt = Date.now();
+  const readStatus = () =>
+    selectAgentTimelineState(useSessionStore.getState().sessions[input.serverId], input.agentId)
+      .status;
+  timelineDiag("prepare-cached-timeline:enter", {
+    agentId: input.agentId,
+    status: readStatus(),
+  });
+  let stored: CachedTimeline | undefined;
+  try {
+    stored = await prepareCachedTimelineInner(input);
+    return stored;
+  } finally {
+    timelineDiag("prepare-cached-timeline:settle", {
+      agentId: input.agentId,
+      ms: Date.now() - startedAt,
+      stored: stored !== undefined,
+      storedItems: stored?.items.length ?? 0,
+      storedHasRange: stored?.range != null,
+      storedHasOlder: stored?.hasOlder === true,
+      hasUnsettledTurn: stored?.unsettledTurn != null,
+      statusAfter: readStatus(),
+    });
+  }
+}
+
 export interface TimelineReplica {
   prepare(agentId: string): Promise<void>;
   readCursor(agentId: string): { epoch: string; endSeq: number } | undefined;
@@ -143,13 +177,25 @@ class TimelineReplicaOwner implements TimelineReplica {
   }
 
   private async load(agentId: string): Promise<void> {
+    const startedAt = Date.now();
     const stored = await prepareCachedTimeline({
       serverId: this.serverId,
       agentId,
       storage: this.storage,
       prepareAgent: this.prepareAgent,
       isTurnSettled: () => this.settledDuringPreparation.has(agentId),
-    }).finally(() => useSessionStore.getState().markCachedTimelineRestored(this.serverId, agentId));
+    }).finally(() => {
+      useSessionStore.getState().markCachedTimelineRestored(this.serverId, agentId);
+      // DIAG(timeline-wedge): remove after 2026-12-31.
+      timelineDiag("mark-cached-timeline-restored", {
+        agentId,
+        ms: Date.now() - startedAt,
+        restored:
+          useSessionStore
+            .getState()
+            .sessions[this.serverId]?.agentCachedTimelineRestored.get(agentId) === true,
+      });
+    });
     if (!stored) return;
     if (stored.range) {
       this.cachedRanges.set(agentId, stored.range);
@@ -295,6 +341,16 @@ function finalizeProcessedTimeline(input: {
     clearAgentInitializingFlag(input.serverId, input.agentId);
   }
   if (input.result.initResolution === "resolve") resolveInitDeferred(input.initKey);
+  // DIAG(timeline-wedge): remove after 2026-12-31. The two predicates the spinner waits on.
+  if (input.result.clearInitializing || input.result.initResolution !== null) {
+    timelineDiag("init-gate:finalize", {
+      agentId: input.agentId,
+      initResolution: input.result.initResolution,
+      clearInitializing: input.result.clearInitializing,
+      commit: input.result.commit,
+      sideEffects: input.result.sideEffects.map((effect) => effect.type),
+    });
+  }
 }
 
 function settleRecoveredTurn(input: {
@@ -324,6 +380,151 @@ function settleRecoveredTurn(input: {
   return { ...result, commit: "apply", tail: flushHeadToTail(result.tail, result.head), head: [] };
 }
 
+// DIAG(timeline-wedge): remove after 2026-12-31. Builders keep the instrumented functions'
+// branch count unchanged; the payload is assembled outside them.
+function buildTimelineResponseDiagFields(input: {
+  agentId: string;
+  payload: TimelineResponsePayload;
+  result: ProcessTimelineResponseOutput;
+  session: SessionState | undefined;
+  timeline: AgentTimelineState;
+  activeInitDeferred: ReturnType<typeof getInitDeferred>;
+}): Record<string, unknown> {
+  const { agentId, payload, result, session, timeline, activeInitDeferred } = input;
+  return {
+    agentId,
+    responseDirection: payload.direction,
+    initRequestDirection: activeInitDeferred?.requestDirection ?? null,
+    hasActiveInitDeferred: activeInitDeferred !== undefined,
+    isInitializing: session?.initializingAgents.get(agentId) === true,
+    reset: payload.reset === true,
+    hasNewer: payload.hasNewer,
+    epoch: payload.epoch,
+    windowMaxSeq: payload.window.maxSeq,
+    startSeq: payload.startCursor?.seq ?? null,
+    endSeq: payload.endCursor?.seq ?? null,
+    entryCount: payload.entries.length,
+    timelineStatusBefore: timeline.status,
+    tailBefore: timeline.status === "cold" ? 0 : timeline.items.length,
+    headBefore: session?.agentStreamHead.get(agentId)?.length ?? 0,
+    initResolution: result.initResolution,
+    clearInitializing: result.clearInitializing,
+    commit: result.commit,
+    cursorChanged: result.cursorChanged,
+    older: result.older,
+    pageItems: result.tail.length + result.head.length,
+    tailAfter: result.tail.length,
+    headAfter: result.head.length,
+    sideEffects: result.sideEffects.map((effect) => effect.type),
+    error: result.error,
+  };
+}
+
+// DIAG(timeline-wedge): remove after 2026-12-31. Builders keep the instrumented functions'
+// branch count unchanged; the payload is assembled outside them.
+function buildCatchUpDiagFields(input: {
+  agentId: string;
+  request: CatchUpRequest | undefined;
+  supersede: boolean;
+  desired: boolean;
+  acknowledged: boolean;
+  connected: boolean;
+  active: boolean;
+  disposed: boolean;
+  freshnessCheck: { reason: FreshnessCheckReason; quiet: boolean } | undefined;
+  loadedCache: boolean;
+  cacheLoadInFlight: boolean;
+  catchUp: CatchUpState | undefined;
+  pendingCatchUp: CatchUpRequest | undefined;
+  appliedCursor: { epoch: string; endSeq: number } | undefined;
+  extra: Record<string, unknown>;
+}): Record<string, unknown> {
+  const { agentId, request, freshnessCheck, catchUp, pendingCatchUp, appliedCursor, extra } = input;
+  return {
+    agentId,
+    requestDirection: request?.page.direction ?? null,
+    requestKind: request?.kind ?? null,
+    supersede: input.supersede,
+    desired: input.desired,
+    acknowledged: input.acknowledged,
+    connected: input.connected,
+    active: input.active,
+    disposed: input.disposed,
+    freshnessCheck: freshnessCheck?.reason ?? null,
+    freshnessQuiet: freshnessCheck?.quiet ?? null,
+    loadedCache: input.loadedCache,
+    cacheLoadInFlight: input.cacheLoadInFlight,
+    catchUpStatus: catchUp?.status ?? null,
+    pendingCatchUp: pendingCatchUp?.page.direction ?? null,
+    appliedCursorSeq: appliedCursor?.endSeq ?? null,
+    ...extra,
+  };
+}
+
+function buildTimelineStatusDiagFields(input: {
+  agentId: string;
+  status: ViewedTimelineStatus;
+  desired: boolean;
+  acknowledged: boolean;
+  catchUpPending: boolean;
+  retrying: boolean;
+  error: string | undefined;
+  connected: boolean;
+  active: boolean;
+}): Record<string, unknown> {
+  return {
+    agentId: input.agentId,
+    status: input.status,
+    desired: input.desired,
+    acknowledged: input.acknowledged,
+    catchUpPending: input.catchUpPending,
+    retrying: input.retrying,
+    error: input.error ?? null,
+    connected: input.connected,
+    active: input.active,
+  };
+}
+
+function buildUnconfirmedStatusDiagFields(input: {
+  agentId: string;
+  status: ViewedTimelineStatus;
+  freshnessCheck: { reason: FreshnessCheckReason; quiet: boolean } | undefined;
+  openCatchUpQuiet: boolean;
+  canCheckFreshness: boolean;
+  connected: boolean;
+  active: boolean;
+  desired: boolean;
+}): Record<string, unknown> {
+  return {
+    agentId: input.agentId,
+    status: input.status,
+    freshnessCheckReason: input.freshnessCheck?.reason ?? null,
+    freshnessCheckQuiet: input.freshnessCheck?.quiet ?? null,
+    openCatchUpQuiet: input.openCatchUpQuiet,
+    canCheckFreshness: input.canCheckFreshness,
+    connected: input.connected,
+    active: input.active,
+    desired: input.desired,
+  };
+}
+
+function buildCacheLoadDiagFields(input: {
+  agentId: string;
+  ms: number;
+  prepareFailure: { error: unknown } | null;
+  pending: CatchUpRequest | undefined;
+}): Record<string, unknown> {
+  return {
+    agentId: input.agentId,
+    ms: input.ms,
+    prepareOutcome: input.prepareFailure ? "error" : "ok",
+    prepareError: input.prepareFailure
+      ? timelineDiagErrorMessage(input.prepareFailure.error)
+      : null,
+    pendingCatchUp: input.pending?.page.direction ?? null,
+  };
+}
+
 function applyAuthoritativeTimelineResponse(input: {
   serverId: string;
   payload: TimelineResponsePayload;
@@ -348,6 +549,18 @@ function applyAuthoritativeTimelineResponse(input: {
     initRequestDirection: activeInitDeferred?.requestDirection ?? "tail",
     sendingClientMessageIds: getSendingClientMessageIds(session?.messageSubmissions.get(agentId)),
   });
+  // DIAG(timeline-wedge): remove after 2026-12-31. Inputs and outcome of the init gate.
+  timelineDiag(
+    "process-timeline-response",
+    buildTimelineResponseDiagFields({
+      agentId,
+      payload,
+      result,
+      session,
+      timeline,
+      activeInitDeferred,
+    }),
+  );
 
   if (result.error) {
     if (result.clearInitializing) clearAgentInitializingFlag(serverId, agentId);
@@ -646,8 +859,27 @@ export function createViewedTimelineOwner(input: {
     },
     applyTimelineResponse(receivedPayload) {
       // A read that answers after its archived chat was released must not bring it back.
-      if (!isResident(receivedPayload.agentId)) return "discarded";
-      if (retirements.servedBefore(receivedPayload)) return "stale";
+      if (!isResident(receivedPayload.agentId)) {
+        // DIAG(timeline-wedge): remove after 2026-12-31. A delivered page dropped on the floor.
+        timelineDiag("timeline-response:dropped", {
+          agentId: receivedPayload.agentId,
+          reason: "not-resident",
+          direction: receivedPayload.direction,
+          entryCount: receivedPayload.entries.length,
+        });
+        return "discarded";
+      }
+      if (retirements.servedBefore(receivedPayload)) {
+        // DIAG(timeline-wedge): remove after 2026-12-31. A delivered page dropped on the floor.
+        timelineDiag("timeline-response:dropped", {
+          agentId: receivedPayload.agentId,
+          reason: "behind-rewind",
+          direction: receivedPayload.direction,
+          entryCount: receivedPayload.entries.length,
+          windowMaxSeq: receivedPayload.window.maxSeq,
+        });
+        return "stale";
+      }
       retirements.notePage(receivedPayload);
       const payload = consumeForcedTimelineTailReplacement(receivedPayload, forcedTailReplacements);
       const accepted = applyAuthoritativeTimelineResponse({
@@ -881,6 +1113,8 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
         changed = true;
       }
     }
+    // DIAG(timeline-wedge): remove after 2026-12-31.
+    timelineDiag("visibility-catch-up:error", { agentIds, message, changed });
     if (changed) notifyListeners();
   };
 
@@ -964,6 +1198,15 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       catchUps.set(agentId, { generation, status: "complete" });
       if (!pendingCatchUps.has(agentId)) setVisibilityCatchUpReady(agentId);
     } catch (error) {
+      // DIAG(timeline-wedge): remove after 2026-12-31.
+      timelineDiag("catch-up:fetch-error", {
+        agentId,
+        generation,
+        ownsCatchUp: catchUps.get(agentId)?.generation === generation,
+        direction: request.page.direction,
+        kind: request.kind,
+        error: timelineDiagErrorMessage(error),
+      });
       if (catchUps.get(agentId)?.generation === generation) {
         // The parked follow-up belongs to the failed attempt. A retry owns the next request.
         pendingCatchUps.delete(agentId);
@@ -976,15 +1219,35 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
 
   const ensureCacheLoaded = (agentId: string): void => {
     if (loadedCache.has(agentId) || cacheLoads.has(agentId)) return;
+    const startedAt = Date.now();
+    let prepareFailure: { error: unknown } | null = null;
+    // DIAG(timeline-wedge): remove after 2026-12-31.
+    timelineDiag("ensure-cache-loaded:start", {
+      agentId,
+      pendingCatchUp: pendingCatchUps.get(agentId)?.page.direction ?? null,
+    });
     const load: Promise<void> = ports
       .prepare(agentId)
-      .catch((error) => ports.reportError(error))
+      .catch((error) => {
+        prepareFailure = { error };
+        ports.reportError(error);
+      })
       .finally(() => {
         // A released chat forgot this load; showing it again starts its own.
         if (cacheLoads.get(agentId) !== load) return;
         cacheLoads.delete(agentId);
         loadedCache.add(agentId);
         const pending = pendingCatchUps.get(agentId);
+        // DIAG(timeline-wedge): remove after 2026-12-31.
+        timelineDiag(
+          "ensure-cache-loaded:settle",
+          buildCacheLoadDiagFields({
+            agentId,
+            ms: Date.now() - startedAt,
+            prepareFailure,
+            pending,
+          }),
+        );
         startCatchUp(agentId, { request: pending, supersede: Boolean(pending) });
       });
     cacheLoads.set(agentId, load);
@@ -1021,16 +1284,49 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     } = {},
   ) => {
     const { request, supersede = false } = options;
+    // DIAG(timeline-wedge): remove after 2026-12-31. Reads the same gates the branches below use.
+    const diagGates = (
+      extra: Record<string, unknown>,
+      appliedCursor?: { epoch: string; endSeq: number },
+    ) =>
+      buildCatchUpDiagFields({
+        agentId,
+        request,
+        supersede,
+        desired: isDesired(agentId),
+        acknowledged: isAcknowledged(agentId),
+        connected,
+        active,
+        disposed,
+        freshnessCheck: freshnessChecks.get(agentId),
+        loadedCache: loadedCache.has(agentId),
+        cacheLoadInFlight: cacheLoads.has(agentId),
+        catchUp: catchUps.get(agentId),
+        pendingCatchUp: pendingCatchUps.get(agentId),
+        appliedCursor,
+        extra,
+      });
     if (
       freshnessChecks.has(agentId) ||
       !canCatchUp(agentId) ||
       shouldWaitForVisibleCatchUp(agentId)
     ) {
       if (request) pendingCatchUps.set(agentId, request);
+      // DIAG(timeline-wedge): remove after 2026-12-31.
+      timelineDiag(
+        "catch-up:parked",
+        diagGates({
+          waitsForFreshness: freshnessChecks.has(agentId),
+          cannotCatchUp: !canCatchUp(agentId),
+          waitsForVisible: shouldWaitForVisibleCatchUp(agentId),
+        }),
+      );
       return;
     }
     if (!loadedCache.has(agentId)) {
       if (request) pendingCatchUps.set(agentId, request);
+      // DIAG(timeline-wedge): remove after 2026-12-31.
+      timelineDiag("catch-up:waiting-for-cache", diagGates({}));
       ensureCacheLoaded(agentId);
       return;
     }
@@ -1040,13 +1336,25 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     const decision = decideCatchUp({ current, request: nextRequest.page, supersede });
     if (decision === "keep-and-park") {
       pendingCatchUps.set(agentId, nextRequest);
+      // DIAG(timeline-wedge): remove after 2026-12-31.
+      timelineDiag(
+        "catch-up:keep-and-park",
+        diagGates({ nextDirection: nextRequest.page.direction }, applied),
+      );
       return;
     }
     if (decision === "keep") {
+      // DIAG(timeline-wedge): remove after 2026-12-31.
+      timelineDiag(
+        "catch-up:keep-running",
+        diagGates({ nextDirection: nextRequest.page.direction }, applied),
+      );
       return;
     }
     if (hiddenCatchUpSlotsAreFull(agentId)) {
       if (request) pendingCatchUps.set(agentId, request);
+      // DIAG(timeline-wedge): remove after 2026-12-31.
+      timelineDiag("catch-up:hidden-slots-full", diagGates({}));
       return;
     }
     const generation = (catchUpGenerations.get(agentId) ?? 0) + 1;
@@ -1055,6 +1363,14 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
     pendingCatchUps.delete(agentId);
     const attempt = { agentId };
     inFlightCatchUps.add(attempt);
+    // DIAG(timeline-wedge): remove after 2026-12-31.
+    timelineDiag(
+      "catch-up:start",
+      diagGates(
+        { generation, nextDirection: nextRequest.page.direction, nextKind: nextRequest.kind },
+        applied,
+      ),
+    );
     if (current?.status === "error" && !manualRetries.has(agentId)) {
       visibilityCatchUpErrors.delete(agentId);
       markCatchUpOwed(agentId);
@@ -1266,14 +1582,33 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
   // about it, so those two states answer as if the check had already started.
   const getUnconfirmedStatus = (agentId: string): ViewedTimelineStatus => {
     const check = freshnessChecks.get(agentId);
+    let status: ViewedTimelineStatus;
     if (check) {
-      if (check.reason === "reconnect") return "reattaching";
-      return check.quiet ? "checking" : "pending";
-    }
-    if (openCatchUpQuiet.has(agentId)) return "checking";
-    if (!ports.canCheckFreshness()) return "pending";
-    if (!connected) return "reattaching";
-    return isDesired(agentId) ? "pending" : "checking";
+      if (check.reason === "reconnect") status = "reattaching";
+      else if (check.quiet) status = "checking";
+      else status = "pending";
+    } else if (openCatchUpQuiet.has(agentId)) status = "checking";
+    else if (!ports.canCheckFreshness()) status = "pending";
+    else if (!connected) status = "reattaching";
+    else if (isDesired(agentId)) status = "pending";
+    else status = "checking";
+    // DIAG(timeline-wedge): remove after 2026-12-31. Logs on transition only.
+    timelineDiagChange(
+      `unconfirmed-status:${agentId}`,
+      status,
+      "unconfirmed-status",
+      buildUnconfirmedStatusDiagFields({
+        agentId,
+        status,
+        freshnessCheck: check,
+        openCatchUpQuiet: openCatchUpQuiet.has(agentId),
+        canCheckFreshness: ports.canCheckFreshness(),
+        connected,
+        active,
+        desired: isDesired(agentId),
+      }),
+    );
+    return status;
   };
 
   const publishVisibleMembership = () => {
@@ -1305,10 +1640,33 @@ export function createViewedTimelineSync(ports: ViewedTimelineSyncPorts): Viewed
       return () => listeners.delete(listener);
     },
     getAgentTimelineStatus(agentId) {
-      if (manualRetries.has(agentId)) return "retrying";
-      if (visibilityCatchUpErrors.has(agentId)) return "error";
-      if (isDesired(agentId) && !visibilityCatchUpPending.has(agentId)) return "ready";
-      return getUnconfirmedStatus(agentId);
+      const retrying = manualRetries.has(agentId);
+      const error = visibilityCatchUpErrors.get(agentId);
+      const pending = visibilityCatchUpPending.has(agentId);
+      const isDesiredAgent = isDesired(agentId);
+      let status: ViewedTimelineStatus;
+      if (retrying) status = "retrying";
+      else if (error !== undefined) status = "error";
+      else if (isDesiredAgent && !pending) status = "ready";
+      else status = getUnconfirmedStatus(agentId);
+      // DIAG(timeline-wedge): remove after 2026-12-31. Logs on transition only.
+      timelineDiagChange(
+        `agent-timeline-status:${agentId}`,
+        status,
+        "agent-timeline-status",
+        buildTimelineStatusDiagFields({
+          agentId,
+          status,
+          desired: isDesiredAgent,
+          acknowledged: isAcknowledged(agentId),
+          catchUpPending: pending,
+          retrying,
+          error,
+          connected,
+          active,
+        }),
+      );
+      return status;
     },
     getAgentTimelineError(agentId) {
       return visibilityCatchUpErrors.get(agentId) ?? null;

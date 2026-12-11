@@ -32,16 +32,21 @@ export function createHistoryStartPagination(input: {
   let fill = false;
   let generation = 0;
   let timeout: ReturnType<typeof setTimeout> | undefined;
+  let armedGeneration: number | null = null;
 
   const publish = (status: HistoryStartPaginationState["status"], visible = state.visible) => {
     if (status === state.status && visible === state.visible) return;
     state = { status, visible };
     input.changed(state);
   };
-  const clear = () => {
-    generation++;
+  const clearDeadline = () => {
     clearTimeout(timeout);
     timeout = undefined;
+    armedGeneration = null;
+  };
+  const clear = () => {
+    generation++;
+    clearDeadline();
   };
   const finish = (status: HistoryStartPaginationState["status"]) => {
     clear();
@@ -49,47 +54,82 @@ export function createHistoryStartPagination(input: {
   };
   const fail = () => finish("failed");
 
+  /**
+   * Dormant means no page was ever requested, so a reveal that waits for one never comes: an
+   * unmeasurable viewport, or a fill owned by a request that never lands, would hold the opaque
+   * initial-fill cover up for the panel's lifetime. The deadline below is the only other exit.
+   */
+  const owesReveal = () =>
+    isHistoryStartLoadingOperation(state) || (state.status === "dormant" && !state.visible);
+
   const watchProgress = (geometry: HistoryStartPaginationInput | null) => {
-    if (completed && !geometry?.isReady) {
-      clearTimeout(timeout);
+    if (!owesReveal() || (completed && !geometry?.isReady)) {
+      clearDeadline();
+      return;
+    }
+    // One deadline per operation: a request that starts during this call re-arms it below.
+    if (armedGeneration === generation) return;
+    clearDeadline();
+    const request = generation;
+    armedGeneration = request;
+    timeout = setTimeout(() => {
       timeout = undefined;
-    } else if (timeout === undefined) {
-      const request = generation;
-      timeout = setTimeout(() => {
-        timeout = undefined;
-        // A completed request waits for its retained view to become measurable again.
-        // Unfinished requests still time out even while the view is inactive.
-        if (request === generation && (!completed || input.read()?.isReady)) fail();
-      }, 15_000);
+      armedGeneration = null;
+      if (request !== generation) return;
+      if (state.status === "dormant") {
+        // No operation exists to fail, so the reveal is the whole timeout's job.
+        publish("dormant", true);
+        return;
+      }
+      // A completed request waits for its retained view to become measurable again.
+      // Unfinished requests still time out even while the view is inactive.
+      if (!completed || input.read()?.isReady) fail();
+    }, 15_000);
+  };
+
+  const advanceLoading = (geometry: HistoryStartPaginationInput) => {
+    if (!completed) return;
+    if (geometry.progressKey !== null && geometry.progressKey !== requestedKey) {
+      publish("settling");
+      input.scheduleSettle();
+    } else if (!geometry.hasOlderHistory) {
+      finish("dormant");
     }
   };
 
-  const update = () => {
-    const geometry = input.read();
-    if (isHistoryStartLoadingOperation(state)) watchProgress(geometry);
-    if (!geometry) return;
-    if (state.status === "loading") {
-      if (!completed) return;
-      if (geometry.progressKey !== null && geometry.progressKey !== requestedKey) {
-        publish("settling");
-        input.scheduleSettle();
-      } else if (!geometry.hasOlderHistory) {
-        finish("dormant");
-      }
-      return;
-    }
-    if (state.status === "settling" || state.status === "failed" || !geometry.isReady) return;
+  /**
+   * Decides whether this update requests a page. A dormant state owes the reader either the start
+   * of a fill or a reveal, and doing neither is what leaves the opaque cover up forever, so every
+   * dormant exit below is one or the other. A short history is only worth covering while a page
+   * can still fill it: without a cursor there is nothing to wait for, and the fill is skipped.
+   */
+  const canStartFill = (geometry: HistoryStartPaginationInput): boolean => {
     const atStart = geometry.distanceFromHistoryStart <= HISTORY_START_THRESHOLD_PX;
-    if (state.status === "dormant" && !geometry.isUnderfilled) {
-      publish("dormant", true);
-      return;
+    if (state.status !== "dormant") {
+      if (!atStart || (!geometry.isUnderfilled && state.status !== "ready")) return false;
+      if (!geometry.hasOlderHistory) {
+        finish("dormant");
+        return false;
+      }
+      return !geometry.isLoadingOlderHistory && geometry.progressKey !== null;
     }
-    if (!atStart || (!geometry.isUnderfilled && state.status !== "ready")) return;
+    if (!geometry.isUnderfilled) {
+      publish("dormant", true);
+      return false;
+    }
+    if (!atStart || geometry.isLoadingOlderHistory) return false;
     if (!geometry.hasOlderHistory) {
       finish("dormant");
-      return;
+      return false;
     }
-    if (geometry.isLoadingOlderHistory || geometry.progressKey === null) return;
+    if (geometry.progressKey === null) {
+      publish("dormant", true);
+      return false;
+    }
+    return true;
+  };
+
+  const startFill = (geometry: HistoryStartPaginationInput) => {
     fill = geometry.isUnderfilled;
     requestedKey = geometry.progressKey;
     completed = false;
@@ -111,6 +151,18 @@ export function createHistoryStartPagination(input: {
         if (request === generation) fail();
       },
     );
+  };
+
+  const update = () => {
+    const geometry = input.read();
+    watchProgress(geometry);
+    if (!geometry) return;
+    if (state.status === "loading") {
+      advanceLoading(geometry);
+      return;
+    }
+    if (state.status === "settling" || state.status === "failed" || !geometry.isReady) return;
+    if (canStartFill(geometry)) startFill(geometry);
   };
   return {
     get state() {

@@ -191,6 +191,45 @@ it("keeps a settled page pending while its view is inactive", async () => {
   h.pagination.dispose();
 });
 
+it("reveals a dormant view that has nothing left to fill", () => {
+  const h = harness();
+  h.set({ isUnderfilled: false });
+  expect(h.pagination.state).toEqual({ status: "dormant", visible: true });
+  expect(h.requests).toHaveLength(0);
+  h.pagination.dispose();
+});
+
+it("reveals a short history on its first ready update when no cursor can fill it", () => {
+  const h = harness();
+  h.set({ progressKey: null });
+  expect(h.pagination.state).toEqual({ status: "dormant", visible: true });
+  expect(h.requests).toHaveLength(0);
+  h.pagination.dispose();
+});
+
+it("keeps a fillable short history covered while the page is requested", () => {
+  const h = harness();
+  h.set({ isUnderfilled: true, progressKey: "10", hasOlderHistory: true });
+  expect(h.pagination.state).toEqual({ status: "loading", visible: false });
+  expect(h.requests).toHaveLength(1);
+  h.pagination.dispose();
+});
+
+it("reveals a dormant view whose geometry never becomes ready", () => {
+  vi.useFakeTimers();
+  const h = harness();
+  try {
+    h.set({ isReady: false });
+    expect(h.pagination.state).toEqual({ status: "dormant", visible: false });
+    vi.advanceTimersByTime(15_000);
+    expect(h.pagination.state).toEqual({ status: "dormant", visible: true });
+    expect(h.requests).toHaveLength(0);
+  } finally {
+    h.pagination.dispose();
+    vi.useRealTimers();
+  }
+});
+
 it("keeps cached history visible after synchronization and subsequent pagination", async () => {
   const h = harness();
   h.pagination.reveal();
