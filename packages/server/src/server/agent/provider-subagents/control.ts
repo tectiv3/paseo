@@ -6,6 +6,18 @@
 export const PROVIDER_SUBAGENT_STATUSES = ["running", "completed", "failed", "canceled"] as const;
 export type ProviderSubagentStatus = (typeof PROVIDER_SUBAGENT_STATUSES)[number];
 
+/**
+ * Statuses a run does not come back from. A listed row with one of these has stopped producing
+ * anything; `running` is the only status that can still turn into something.
+ */
+export const PROVIDER_SUBAGENT_TERMINAL_STATUSES = ["completed", "failed", "canceled"] as const;
+
+export function isTerminalProviderSubagentStatus(status: ProviderSubagentStatus): boolean {
+  return (PROVIDER_SUBAGENT_TERMINAL_STATUSES as readonly ProviderSubagentStatus[]).includes(
+    status,
+  );
+}
+
 export const PROVIDER_SUBAGENT_CAPABILITIES = ["stop", "background"] as const;
 export type ProviderSubagentCapability = (typeof PROVIDER_SUBAGENT_CAPABILITIES)[number];
 

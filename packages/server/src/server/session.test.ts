@@ -4613,7 +4613,9 @@ describe("session branch validation", () => {
       writeFileSync(join(repoDir, "README.md"), "hello\n");
       execSync("git add README.md", { cwd: repoDir });
       execSync("git -c commit.gpgsign=false commit -m init", { cwd: repoDir });
-      execSync("git tag v1", { cwd: repoDir });
+      // Annotated so git never opens an editor for the tag message: the operator's global
+      // `core.editor` is interactive, and a bare `git tag v1` blocks the suite behind it.
+      execSync("git -c core.editor=true tag -m init v1", { cwd: repoDir });
 
       const messages: unknown[] = [];
       const workspaceRuntimeStore = { ...createWorkspaceRuntimeStore(), get: vi.fn() };
@@ -6850,6 +6852,172 @@ test("reports no control channel for a run id on a provider that lists no contro
       ({ id, capabilities, controlChannel }) => ({ id, capabilities, controlChannel }),
     ),
   ).toStrictEqual([{ id: "child-1", capabilities: [], controlChannel: false }]);
+  await session.cleanup();
+});
+
+function providerSubagentRow(
+  id: string,
+  status: "running" | "completed" | "failed" | "canceled",
+  times: { updatedAt: string; terminalAt?: string | null },
+) {
+  return {
+    id,
+    parentAgentId: "parent-1",
+    parentSubagentId: null as string | null,
+    provider: "pi" as const,
+    title: id,
+    description: null,
+    status,
+    createdAt: "2020-01-01T00:00:00.000Z",
+    updatedAt: times.updatedAt,
+    ...(times.terminalAt === undefined ? {} : { terminalAt: times.terminalAt }),
+    toolCallId: id,
+    cwd: null,
+    subtitle: null,
+    controlId: null,
+    capabilities: null,
+  };
+}
+
+test("drops a settled provider subagent row from the list after the retention window", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const settledLongAgo = "2020-01-01T00:00:00.000Z";
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () => ({ id: "parent-1", internal: false, session: {} }) as never,
+      listProviderSubagents: vi.fn(async () => [
+        providerSubagentRow("still-running", "running", { updatedAt: settledLongAgo }),
+        // Inside the window: the row just settled, so the client still sees it.
+        providerSubagentRow("just-finished", "completed", {
+          updatedAt: new Date().toISOString(),
+          terminalAt: new Date().toISOString(),
+        }),
+        providerSubagentRow("long-finished", "completed", { updatedAt: settledLongAgo }),
+        providerSubagentRow("failed-long-ago", "failed", { updatedAt: settledLongAgo }),
+      ]),
+      listProviderSubagentControls: vi.fn(async () => []),
+    },
+  });
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.list.request",
+    requestId: "list-retention",
+    parentAgentId: "parent-1",
+  });
+
+  expect(
+    findByType(messages, "agent.provider_subagents.list.response")?.payload.subagents.map(
+      ({ id }) => id,
+    ),
+  ).toStrictEqual(["still-running", "just-finished"]);
+  await session.cleanup();
+});
+
+test("keeps settled provider subagent rows listed while the parent's turn is in flight", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () => ({ id: "parent-1", internal: false, session: {} }) as never,
+      hasInFlightRun: () => true,
+      listProviderSubagents: vi.fn(async () => [
+        providerSubagentRow("long-finished", "completed", {
+          updatedAt: "2020-01-01T00:00:00.000Z",
+        }),
+      ]),
+      listProviderSubagentControls: vi.fn(async () => []),
+    },
+  });
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.list.request",
+    requestId: "list-mid-turn",
+    parentAgentId: "parent-1",
+  });
+
+  expect(
+    findByType(messages, "agent.provider_subagents.list.response")?.payload.subagents.map(
+      ({ id }) => id,
+    ),
+  ).toStrictEqual(["long-finished"]);
+  await session.cleanup();
+});
+
+test("resolves a pruned provider subagent row's timeline by id", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const pruned = providerSubagentRow("long-finished", "completed", {
+    updatedAt: "2020-01-01T00:00:00.000Z",
+  });
+  const fetchTimeline = vi.fn(async () => ({
+    epoch: "epoch-1",
+    direction: "tail" as const,
+    reset: false,
+    staleCursor: false,
+    gap: false,
+    window: { minSeq: 1, maxSeq: 1, nextSeq: 2 },
+    hasOlder: false,
+    hasNewer: false,
+    startSeq: 1,
+    endSeq: 1,
+    rows: [
+      {
+        seq: 1,
+        seqStart: 1,
+        seqEnd: 1,
+        timestamp: "2020-01-01T00:00:01.000Z",
+        sourceSeqRanges: [],
+        item: { type: "assistant_message" as const, text: "Found it." },
+      },
+    ],
+    retirements: [],
+    retirementCount: 0,
+    activeSegmentStartSeq: 0,
+  }));
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () => ({ id: "parent-1", internal: false, session: {} }) as never,
+      listProviderSubagents: vi.fn(async () => [pruned]),
+      // The row is gone from the listing and still the store's; by-id resolution is the store's.
+      getProviderSubagent: vi.fn(async () => pruned),
+      fetchProviderSubagentTimeline: fetchTimeline,
+      listProviderSubagentControls: vi.fn(async () => []),
+    },
+  });
+  // Projected rows only reach a client that advertises the capability; otherwise the response
+  // carries the upgrade placeholder and proves nothing about the pruned row's history.
+  session.updateClientCapabilities({ [CLIENT_CAPS.projectedSubagentTimeline]: true });
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.list.request",
+    requestId: "list-pruned",
+    parentAgentId: "parent-1",
+  });
+  expect(
+    findByType(messages, "agent.provider_subagents.list.response")?.payload.subagents,
+  ).toStrictEqual([]);
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.timeline.get.request",
+    requestId: "timeline-pruned",
+    parentAgentId: "parent-1",
+    subagentId: "long-finished",
+    limit: 200,
+  });
+
+  const response = findByType(messages, "agent.provider_subagents.timeline.get.response")?.payload;
+  expect(fetchTimeline).toHaveBeenCalledWith("parent-1", "long-finished", expect.anything());
+  expect(response).toMatchObject({
+    requestId: "timeline-pruned",
+    subagentId: "long-finished",
+    provider: "pi",
+    error: null,
+  });
+  expect(response?.rows.map((row) => row.item)).toContainEqual({
+    type: "assistant_message",
+    text: "Found it.",
+  });
   await session.cleanup();
 });
 

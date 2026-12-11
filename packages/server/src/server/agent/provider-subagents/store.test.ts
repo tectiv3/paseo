@@ -224,6 +224,53 @@ describe("ProviderSubagentStore", () => {
     ).toEqual([{ type: "assistant_message", text: "Working on B." }]);
   });
 
+  test("stamps when a row settled and never moves the stamp", async () => {
+    const subagents = new ProviderSubagentStore(new AgentTimeline());
+    await subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "child-1",
+      status: "running",
+      timestamp: "2026-07-12T10:00:00.000Z",
+    });
+    expect((await subagents.get("parent-a", "child-1"))?.terminalAt).toBeNull();
+
+    await subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "child-1",
+      status: "completed",
+      timestamp: "2026-07-12T10:00:05.000Z",
+    });
+    expect((await subagents.get("parent-a", "child-1"))?.terminalAt).toBe(
+      "2026-07-12T10:00:05.000Z",
+    );
+
+    // A provider that keeps describing a finished run must not postpone its retention.
+    await subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "child-1",
+      subtitle: "scout · 2t",
+      timestamp: "2026-07-12T10:20:00.000Z",
+    });
+    await subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "child-1",
+      status: "completed",
+      timestamp: "2026-07-12T10:30:00.000Z",
+    });
+    expect((await subagents.get("parent-a", "child-1"))?.terminalAt).toBe(
+      "2026-07-12T10:00:05.000Z",
+    );
+
+    // Back to running clears it: only a settled row is measured against the retention window.
+    await subagents.apply("parent-a", "pi", {
+      type: "upsert",
+      id: "child-1",
+      status: "running",
+      timestamp: "2026-07-12T10:40:00.000Z",
+    });
+    expect((await subagents.get("parent-a", "child-1"))?.terminalAt).toBeNull();
+  });
+
   test("pages provider history on projected item boundaries", async () => {
     const subagents = new ProviderSubagentStore(new AgentTimeline());
     for (let index = 0; index < 101; index += 1) {

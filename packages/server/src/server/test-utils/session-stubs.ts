@@ -52,6 +52,7 @@ export function asAgentManager(stub: {
     effectiveOptionsFor: (_provider: string, own?: Record<string, unknown>) => own ?? {},
     getAgentBackgroundWorkSummary: () => undefined,
     getSubagentCounts: async () => ({ running: 0, failed: 0, total: 0 }),
+    hasInFlightRun: () => false,
     ...stub,
   });
 }

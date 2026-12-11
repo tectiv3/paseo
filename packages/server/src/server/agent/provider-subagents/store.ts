@@ -5,6 +5,7 @@ import type {
   AgentTimelineRow,
 } from "../agent-timeline-store-types.js";
 import type { AgentTimeline, TimelineScope } from "../timeline/index.js";
+import { isTerminalProviderSubagentStatus } from "./control.js";
 import type { ProviderSubagentCapability, ProviderSubagentStatus } from "./control.js";
 
 export type { ProviderSubagentStatus };
@@ -20,6 +21,12 @@ export interface ProviderSubagentDescriptor {
   status: ProviderSubagentStatus;
   createdAt: string;
   updatedAt: string;
+  /**
+   * When the row was first observed in a terminal status, or null while it is running. Optional
+   * because rows written before this field existed carry no stamp; the retention window falls back
+   * to `updatedAt` for those, which is the same clock and the closest fact available.
+   */
+  terminalAt?: string | null;
   toolCallId: string | null;
   cwd: string | null;
   subtitle: string | null;
@@ -122,15 +129,27 @@ export class ProviderSubagentStore {
 
     const subagent = await this.timeline.recordChild(scope, (previous) => {
       const timestamp = event.timestamp ?? new Date().toISOString();
+      const status = event.status ?? previous?.status ?? "running";
+      const settled = isTerminalProviderSubagentStatus(status);
+      const previouslySettled = previous
+        ? isTerminalProviderSubagentStatus(previous.status)
+        : false;
+      // Stamped on the transition into a terminal status and then never moved: a provider that keeps
+      // re-announcing a finished run must not postpone the row's retention forever.
+      let terminalAt: string | null | undefined;
+      if (!settled) terminalAt = null;
+      else if (previouslySettled) terminalAt = previous?.terminalAt;
+      else terminalAt = timestamp;
       return {
         id: event.id,
         parentAgentId,
         provider,
         title: stickyField(event.title, previous?.title),
         description: stickyField(event.description, previous?.description),
-        status: event.status ?? previous?.status ?? "running",
+        status,
         createdAt: previous?.createdAt ?? timestamp,
         updatedAt: timestamp,
+        terminalAt,
         toolCallId: stickyField(event.toolCallId, previous?.toolCallId),
         cwd: stickyField(event.cwd, previous?.cwd),
         subtitle: stickyField(event.subtitle, previous?.subtitle),

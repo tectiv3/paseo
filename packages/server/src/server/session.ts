@@ -33,6 +33,7 @@ import type {
   ProviderSubagentDescriptorPayload,
 } from "@getpaseo/protocol/messages";
 import type { ProviderSubagentDescriptor } from "./agent/provider-subagents/store.js";
+import { projectProviderSubagentListing } from "./agent/provider-subagents/retention.js";
 import type {
   ProviderSubagentCapability,
   ProviderSubagentControlRefusalCode,
@@ -9703,16 +9704,25 @@ export class Session {
       // The provider lists only the runs its runtime still holds, so a settled run is absent from
       // the listing and its status record is gone with it. Absence therefore says nothing about
       // how the run ended; the stored status stays as the last fact Paseo observed.
-      const subagents = (await this.agentManager.listProviderSubagents(msg.parentAgentId)).map(
-        (subagent) => {
-          const controlChannel = hasControlChannel && subagent.controlId !== null;
-          return toProviderSubagentPayload(
-            subagent,
-            this.providerSubagentCapabilities(subagent, controls, controlChannel),
-            controlChannel,
-          );
+      //
+      // The listing is a window, not the store: a settled row older than the retention window drops
+      // out of this response while staying stored, which is what keeps it addressable by id. A
+      // timeline request resolves its descriptor through `getProviderSubagent`, and an update or a
+      // control request is keyed off the store too, so neither path reads this projection.
+      const subagents = projectProviderSubagentListing(
+        await this.agentManager.listProviderSubagents(msg.parentAgentId),
+        {
+          now: Date.now(),
+          parentTurnEnded: !this.agentManager.hasInFlightRun(msg.parentAgentId),
         },
-      );
+      ).map((subagent) => {
+        const controlChannel = hasControlChannel && subagent.controlId !== null;
+        return toProviderSubagentPayload(
+          subagent,
+          this.providerSubagentCapabilities(subagent, controls, controlChannel),
+          controlChannel,
+        );
+      });
       this.emit({
         type: "agent.provider_subagents.list.response",
         payload: {
