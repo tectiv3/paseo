@@ -1,0 +1,11 @@
+{
+  "note": "Hand-built: the four protocol status values plus two unknown wire values. Not captured from a daemon (A0 measured only running/completed/failed/canceled rows).",
+  "rows": [
+    { "id": "sub-running", "status": "running" },
+    { "id": "sub-completed", "status": "completed" },
+    { "id": "sub-failed", "status": "failed" },
+    { "id": "sub-canceled", "status": "canceled" },
+    { "id": "sub-errored", "status": "errored" },
+    { "id": "sub-empty", "status": "" }
+  ]
+}

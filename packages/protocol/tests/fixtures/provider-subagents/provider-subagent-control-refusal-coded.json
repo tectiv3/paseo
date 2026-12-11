@@ -1,0 +1,12 @@
+{
+  "payload" : {
+    "action" : "stop",
+    "code" : "subagent_missing",
+    "ok" : false,
+    "parentAgentId" : "082258b0-33c3-4597-b1f6-cb766b6e5808",
+    "reason" : "This subagent is no longer listed for the agent.",
+    "requestId" : "833d931a-f001-43f5-bdf1-db6bdc694d6d",
+    "subagentId" : "no-such-row-000000000000"
+  },
+  "type" : "agent.provider_subagents.control.response"
+}

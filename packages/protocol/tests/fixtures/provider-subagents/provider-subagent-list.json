@@ -1,0 +1,181 @@
+{
+  "payload" : {
+    "error" : null,
+    "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+    "requestId" : "fbecfb69-522d-4517-88bb-d1ce4716df42",
+    "subagents" : [
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T04:21:24.264Z",
+        "cwd" : null,
+        "description" : "SCOPE: repo /Users/fenrir/code/paseo-native (Swift/SwiftUI native client for the Paseo daemon).\n\nTask: map EVERY subagent-related \"indicator\" and \"control\" surface in this native client. This is a UI/feature audit — I need to know exactly what exists today, and what is absent.\n\nCover:\n1. Where subagents are discovered/represented in data: grep for \"subagent\", \"Subagent\", \"providerSubagent\", \"childAgent\", \"detach\", \"parentAgentId\" in App/Sources/ and PaseoKit/Sources/. Report the model types (e.g. AgentTimeline, Models.swift, HostPaneModels.swift) with file:line.\n2. INDICATORS (read-only signals that a subagent exists / is running / finished): sidebars, tabs, pills/badges in composer, timeline rows, WorkstreamLive/detail views, WorkspaceTabsView.swift, AgentView.swift, TimelineViews.swift, ToolDetailsPanel.swift, DetailViews.swift. For each: what visual affordance, what state it reflects (running? finished? queued? origin/origin-pane?), and file:line.\n3. CONTROLS (user actions on a subagent): open/jump to subagent, close tab, archive subagent, detach subagent, stop/cancel, provider-subagent control (e.g. steer/message/answer), ProviderSubagentTab.swift. For each: is it implemented, partially implemented, or missing? file:line.\n4. Also read docs/ mentions of subagents (docs/protocol/*.md, docs/ui/01-official-layout.md) and .serena/memories/*: what does the documented upstream behaviour say about subagent indicators/controls?\n5. Note capability gating: daemon capabilities advertised in PaseoKit/Sources/PaseoKit/Client/DaemonConnection.swift — anything subagent-related gated?\n\nOutput: structured report with a table-like list of INDICATORS and CONTROLS, each with file:line, state (exists/partial/missing), and a one-line note. Be precise and exhaustive on the *absence* side — I care most about what is NOT there. Do not propose fixes.",
+        "id" : "call_2232552bc4a84b3b92dc9821",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "scout · deepseek-v4.1-flash · 20t · ctx 58k · ↑53k ↓14k · $0.02",
+        "title" : "scout",
+        "toolCallId" : "call_2232552bc4a84b3b92dc9821",
+        "updatedAt" : "2026-12-11T04:24:40.319Z"
+      },
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T04:21:24.266Z",
+        "cwd" : null,
+        "description" : "SCOPE: repo /Users/fenrir/code/paseo (the full TypeScript Paseo app — web/Electron/React).\n\nTask: map the subagent \"indicator\" and \"control\" feature set in packages/app/src/subagents/ and its integration points. I need the authoritative upstream feature list so I can diff a native client against it.\n\nCover:\n1. Read packages/app/src/subagents/index.ts, select.ts, policies.ts, track.tsx, track-presentation.ts, workspace-running-subagents.ts, archive-subagent.ts, archive-finished.ts(?), detach-subagent.ts, use-detach-subagent.ts, provider-store.ts, use-provider-subagent-control.ts, sheet-tab.ts, close-tab-policy.ts, use-open-agent-tab-labels.ts, parent/pill.tsx, parent/callout.tsx — summarize what each module does (2-4 lines each, with file:line for the exported symbols).\n2. INDICATORS: enumerate every UI surface that signals subagents — the parent pill, the callout, running-subagent counts, tabs/labels, tracks panel/composer tracks (packages/app/src/composer/tracks.tsx), panel subtitle (packages/app/src/panels/pane-subtitle.tsx), panel manifest / register-panels (packages/app/src/panels/agent-tracks.tsx, provider-subagent-panel.tsx, tab-labels.ts, tab-title.ts). For each: what it shows, what state it derives from, file:line.\n3. CONTROLS: enumerate every user action — open subagent tab, close-tab policy rules, archive subagent, archive finished subagents (bulk), detach subagent, provider-subagent control (what does use-provider-subagent-control do: which providers, which commands?), anything else. For each: entry point, file:line.\n4. Policies: quote the key rules from policies.ts and close-tab-policy.ts (what decides whether a subagent tab can be closed, what counts as detached/finished/archived).\n5. Tests: list the e2e specs and unit tests that pin this behaviour (names only + what each guards).\n\nOutput: structured report. Prioritise a precise enumeration of INDICATORS and CONTROLS with file:line. Do not propose fixes.",
+        "id" : "call_04356095155d41b8a76c3506",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "scout · deepseek-v4.1-flash · 25t · ctx 77k · ↑71k ↓15k · $0.02",
+        "title" : "scout",
+        "toolCallId" : "call_04356095155d41b8a76c3506",
+        "updatedAt" : "2026-12-11T04:25:03.994Z"
+      },
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T04:40:40.031Z",
+        "cwd" : null,
+        "description" : "SCOPE: /Users/fenrir/code/paseo-native (Swift/SwiftUI Paseo client). Narrow question set, ~8 file reads max.\n\nThe owner uses this primarily as a **macOS desktop app**, though the project also builds iOS/watchOS. I need the platform split for subagent-relevant UI.\n\nAnswer precisely:\n1. From project.yml, which targets exist and which platforms/SDKs do they build (macOS, iOS, watchOS, widget extension)? Quote the platform lines.\n2. Which subagent-relevant UI surfaces are macOS-only vs iOS-only vs shared? Check: App/Sources/UI/MenuBarView.swift, SidebarView.swift, WorkspaceTabsView.swift, CommandPalette.swift, SessionOverview.swift, RootView.swift, ComposerView.swift (compactPopover), ProviderSubagentTab.swift (navigationSubtitle), DetailViews.swift. For each, report the `#if os(...)` guards and whether the file exists only in the macOS target.\n3. Does the macOS UI have (a) hover affordances (.onHover / .help / hover states), (b) keyboard shortcuts for tab/agent switching, (c) any hover-card-like popover, (d) multiple windows or a side-pane/split layout? Give file:line examples if present. Say explicitly if a capability is absent.\n4. Is there any existing \"workspace hover card\" or workspace-level summary row in the macOS sidebar? If not, say so.\n5. Does PaseoKit compile into the macOS target, and is PaseoWatchBridge excluded from it?\n\nOutput: a compact platform matrix (surface → macOS/iOS/both) plus answers 3-5. No proposals.",
+        "id" : "call_c4b8aa31930b4f89a6a0d723",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "scout · deepseek-v4.1-flash · 11t · ctx 34k · ↑30k ↓8.7k · $0.01",
+        "title" : "scout",
+        "toolCallId" : "call_c4b8aa31930b4f89a6a0d723",
+        "updatedAt" : "2026-12-11T04:42:27.819Z"
+      },
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T04:43:47.427Z",
+        "cwd" : null,
+        "description" : "SCOPE: /Users/fenrir/code/paseo (TypeScript Paseo monorepo: packages/protocol, packages/server, packages/app, providers). Answer five factual questions precisely, with file:line and quoted wire shapes. No proposals.\n\nQ1. **Open-tab label semantics.** `paseo.open-agent-tab.<clientId>` (see packages/protocol/src/agent-labels.ts, use-open-agent-tab-labels.ts). Does the SERVER read this label for any decision — e.g. idle cleanup, auto-archive, deciding whether a subagent is still \"open\"? grep packages/server and packages/protocol. Report exactly what the server does with it, or state that it is client-only bookkeeping that the server ignores.\n\nQ2. **`controlProviderSubagent` wire contract.** Find the request/response message definition (likely in packages/protocol or the server's provider-subagent handler). Quote: the exact method/event name(s), the request payload fields, the response payload, the error/refusal codes (`subagent_missing`, `no_control_id`, `no_control_channel`, provider refusal, others), and the `action` enum. Also: where does the descriptor's `capabilities` array come from and what `controlId` is?\n\nQ3. **Client capability gating.** Does the server gate provider-subagent control on anything the CLIENT advertises at hello (clientType \"mobile\", capabilities map), or on `serverInfo.features.*`? List every `features.*` flag relevant to subagents (`providerSubagents`, `providerSubagentNesting`, `projectedSubagentTimeline`, `agentDetach`, any other) and where each is set.\n\nQ4. **Spawn-site → subagent linkage.** For the `sub_agent` tool call (or equivalent Claude Task tool), does the server ever populate `childSessionId` or `toolCallId`? Quote the tool-call payload schema and one real example or the server code that constructs it. State plainly whether a \"tap the tool row, open the subagent\" link is expressible from daemon data today.\n\nQ5. **Provider subagent status vocabulary + terminal badge.** Quote the canonical status union (`running|completed|failed|canceled`?) and where it is produced, plus how `subtitle` and `provider` fields are populated. Also confirm whether `background` action makes the subagent appear as a background agent in the client (what the row does after a successful background).\n\nOutput: five numbered answers, each ending with a one-line VERIFIED FACT or NOT SUPPORTED statement.",
+        "id" : "call_a89a89cb83b94537aac0cf54",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "scout · deepseek-v4.1-flash · 32t · ctx 75k · ↑72k ↓14k · $0.02",
+        "title" : "scout",
+        "toolCallId" : "call_a89a89cb83b94537aac0cf54",
+        "updatedAt" : "2026-12-11T04:47:32.714Z"
+      },
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T04:49:41.847Z",
+        "cwd" : null,
+        "description" : "SCOPE: /Users/fenrir/code/paseo-native (Swift/SwiftUI client). ~10 file reads max. Answer four factual questions about existing assets and patterns. No proposals.\n\nQ1. **Provider iconography.** Does the native app already have any provider identity assets or rendering? Search App/Resources (Assets catalogs, .imageset names), App/Sources, and PaseoKit for: provider logos, \"pi\", \"claude\", \"codex\", \"opencode\", \"copilot\", \"anthropic\", SF Symbol names tied to a provider, or an enum/switch over provider names (e.g. a model picker showing which provider a model belongs to). Report exactly what exists: asset names, the enum/function that maps provider → icon, file:line. If nothing exists, say so explicitly and list what the model/provider UI currently renders (text only? SF Symbol generic?).\n\nQ2. **Client identity for labels.** Does the client have a stable per-install / per-session id suitable for a label key like `paseo.open-agent-tab.<clientId>`? Look at DaemonConnection hello payload, AppDefaults, Keychain, or any clientId/persisted id. Report the value, its lifetime (per connection? per install?), and file:line. Also: is there an existing helper that calls `agent.update`/`updateAgent` to set labels on an agent? If yes, file:line and signature.\n\nQ3. **Confirmation dialog conventions.** How does this app confirm destructive actions today? Find every confirmationDialog / alert used for a destructive or irreversible action (archive session, archive workspace, delete, unlink/detach, stop). Report: the SwiftUI mechanism, whether a \"running\" variant of the copy exists anywhere, and file:line for 3-5 representative examples. State whether `#if os(macOS)` affects any of them.\n\nQ4. **HostStore request plumbing for a new RPC.** Show the exact pattern for adding a request/response call in PaseoKit: pick one existing request whose response payload is nested inside a `payload` object (e.g. provider subagent list or detach) and quote the request struct, the response struct, and the awaiting call site in HostStore. I need to know how errors/refusal codes would be surfaced. file:line for each.\n\nOutput: four numbered answers with quoted shapes.",
+        "id" : "call_393976444d774dea8ad787df",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "scout · deepseek-v4.1-flash · 18t · ctx 44k · ↑40k ↓9.3k · $0.01",
+        "title" : "scout",
+        "toolCallId" : "call_393976444d774dea8ad787df",
+        "updatedAt" : "2026-12-11T04:51:44.010Z"
+      },
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T04:52:43.487Z",
+        "cwd" : null,
+        "description" : "SCOPE: /Users/fenrir/code/paseo. ONE narrow question, budget ~3 shell commands + 2 reads. Do not read source code.\n\nQuestion: **where do provider subagent icons come from in the app UI?**\n\nThe subagent track rows in packages/app/src/subagents/track.tsx render a leading icon per row. In a running build this icon appears to be a provider logo (e.g. the Pi logo for pi, a Claude mark for claude). Find out exactly what it is:\n\n1. grep packages/app (and any web/public, assets, or icons dirs) for how the row icon is chosen — look for a provider→icon map, an `icon` field on the provider definition, a `ProviderIcon`/`SubagentIcon` component, or an `<img>`/`background-image` referencing a logo file.\n2. If there are image files, list their actual paths and formats (svg/png/webp) and approximate sizes. `find` for logo/icon files under assets/public dirs.\n3. Report whether the icon is (a) a bundled raster/vector asset, (b) an inline SVG component, (c) an icon-font / SVG sprite reference, or (d) a generic fallback.\n4. State where the mapping lives (file:line) and what the fallback is for a provider with no logo.\n\nOutput: 10 lines max, plus the asset paths. Factual only, no proposals. This is to judge whether the logos could be reused in a SwiftUI app.",
+        "id" : "call_4191b6708cb44cdda6730226",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "scout · deepseek-v4.1-flash · 6t · ctx 20k · ↑19k ↓1.8k · $0.0042",
+        "title" : "scout",
+        "toolCallId" : "call_4191b6708cb44cdda6730226",
+        "updatedAt" : "2026-12-11T04:53:09.994Z"
+      },
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T04:57:51.734Z",
+        "cwd" : null,
+        "description" : "Review the plan at /Users/fenrir/code/paseo-native/docs/plans/subagent-parity.md (read it first; it is the artifact under review).\n\nContext: this plan makes a SwiftUI macOS client (`paseo-native`) reach subagent indicator+control parity with a TypeScript reference app (`../paseo`, path /Users/fenrir/code/paseo). You may read files in either repo to check a claim, but your job is to name untested assumptions, not to re-audit the codebase.\n\nSpecifically stress-test:\n1. Milestone ordering — does A really have to precede B? Is anything in A blocked by something in C or D? Is there a hidden dependency between the model changes (parsing `provider`/`capabilities`) and the UI changes (icon slot, badge)?\n2. The accepted divergence: not writing `paseo.open-agent-tab.<clientId>`. The plan claims archiving a parent from the Mac app archives subagents that the reference app would detach. Is that consequence correctly characterised, and is it actually acceptable given it is irreversible?\n3. Verification strategy: \"run on macOS with a real subagent, screenshot per milestone\". Is that sufficient to verify (a) the parsed-but-not-rendered failure mode, (b) the control refusal paths, (c) that `payload.ok` really differs from `payload.accepted` at runtime? Name what measurement is missing.\n4. Overconfidence: the plan states several findings as verified. Identify any that are static-reading only and should be labelled as such.\n5. Two assumptions the main agent made without user confirmation: pill status-segmentation is in scope, and duration/running-ring are in scope. Are these consistent with the rest of the plan?\n\nReturn the standard critic format: Issues Found, Untested Assumptions, Verdict (PROCEED/REVISE/HALT), and if REVISE, specific changes.",
+        "id" : "call_5c9e2ae488d94e1a85625248",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "plan-critic · opencode-go/deepseek-v4.1-flash · 45t · ctx 68k · ↑66k ↓23k · $0.03",
+        "title" : "plan-critic",
+        "toolCallId" : "call_5c9e2ae488d94e1a85625248",
+        "updatedAt" : "2026-12-11T05:03:23.769Z"
+      },
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T05:06:58.881Z",
+        "cwd" : null,
+        "description" : "Second pass. Read /Users/fenrir/code/paseo-native/docs/plans/subagent-parity.md — it has been revised in response to your previous REVISE verdict. Do not re-audit the codebase broadly; check only what you need to judge whether the revision actually resolved your points.\n\nPreviously you required ten changes: (1) give C a data-source item and a test that fails when data is absent; (2) move the archive/detach confirmation out of A or fix its copy; (3) rewrite the open-tab decision row with correct direction, accurate cost, and the rejected third option; (4) rewrite verification step 3 so the expected refusal code is an open question; (5) add raw-payload capture and a decode test; (6) make B's acceptance positive; (7) re-verify the pill observation; (8) split A; (9) assign the menu bar to one milestone and specify a Pi provider fixture; (10) correct the numbers and the icon source and add an unknown-provider fallback.\n\nJudge specifically:\n- Did each of the ten actually land, or is any addressed only cosmetically?\n- Did the revision introduce new problems? In particular: does the new A0 → A1 → A2 → A3 → B → C → D split create ordering dependencies that are wrong or unstated? A3's confirmation copy now depends on C's live-inclusive check while A3 is scheduled before C — is the stated mitigation adequate?\n- Is \"explicit unknown\" status now concretely defined well enough to be testable?\n- A0 is scheduled as one unit but contains three distinct measurements (list response capture, control response success+refusal, pill glyph identification). Is that still one bounded deliverable or does it need splitting?\n- Is the two-tier verification (runtime vs fixture) honest, or does it let static claims escape scrutiny?\n\nReturn the standard critic format. Be explicit if you cannot verify a claim without reading a file, per your own rules.",
+        "id" : "call_6c8bd8b8214a40e5852222dc",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "plan-critic · opencode-go/deepseek-v4.1-flash · 2t · ctx 18k · ↑12k ↓5.8k · $0.0053",
+        "title" : "plan-critic",
+        "toolCallId" : "call_6c8bd8b8214a40e5852222dc",
+        "updatedAt" : "2026-12-11T05:08:08.281Z"
+      },
+      {
+        "capabilities" : [
+
+        ],
+        "createdAt" : "2026-12-11T05:11:57.847Z",
+        "cwd" : null,
+        "description" : "Third pass on /Users/fenrir/code/paseo-native/docs/plans/subagent-parity.md. The plan has been revised twice in response to your two prior REVISE verdicts. Read it; judge only its internal soundness and testability. Do not re-audit either codebase.\n\nYour previous blocking items were: (1) A3's duplicated live-check was dangerous against narrow data — resolved by moving C before A3; (2) the A0/unit-rule contradiction and whether subagents may run paseo-probe — resolved by allowing paseo-probe and moving the pill measurement to the main thread; (3) the pill defect needed an owner and the Problem row needed a pending marker — assigned to A2; (4) \"explicit unknown\" must be testable — now a 5-case status with a named fixture and assertion; (5) fixture tier items must name files — five named fixtures now exist.\n\nJudge specifically:\n- Is the A0 → A1 → A2 → B → C → A3 → D order now internally consistent, with every stated dependency honoured and none created implicitly?\n- A0 now contains a STOP CONDITION (cannot produce a running Pi subagent with non-empty capabilities ⇒ stop and re-decide). Is that condition well-formed and is its outcome actionable, or does it strand the plan?\n- Does A2 depend on A0's outcome (the pill decision) in a way that could invalidate A2 mid-flight?\n- Are the five named fixtures each sufficient for the assertion attributed to them? Especially: can `provider-sub-agent-control-response.json` actually falsify pitfall 1, given the claim rests on how `check()` treats an absent `accepted` key?\n- Is there any remaining claim in the Problem table or Root causes section that is stated as fact but is only static reading, without the pending marker the pill row now carries?\n- Is anything now scheduled twice, or owned by nobody, after two rounds of revision?\n\nReturn the standard critic format: Issues Found, Untested Assumptions, Verdict, and if REVISE, specific changes. Be explicit when a judgement would require reading a file you have not read.",
+        "id" : "call_86fa538e60f04839ae48d914",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "completed",
+        "subtitle" : "plan-critic · opencode-go/deepseek-v4.1-flash · 3t · ctx 23k · ↑13k ↓11k · $0.0086",
+        "title" : "plan-critic",
+        "toolCallId" : "call_86fa538e60f04839ae48d914",
+        "updatedAt" : "2026-12-11T05:14:06.746Z"
+      },
+      {
+        "capabilities" : [
+          "stop",
+          "background"
+        ],
+        "createdAt" : "2026-12-11T05:18:44.756Z",
+        "cwd" : null,
+        "description" : "Unit A0 of docs/plans/subagent-parity.md — MEASUREMENTS ONLY. Read that plan file first (specifically \"A0 — measurements and the falsifying test\" and the \"Verification\" section). Do NOT implement UI. Do NOT change production behaviour beyond what item 3 strictly requires. Do NOT commit. Do NOT run the app.\n\nHard constraints:\n- You may run `paseo-probe` against the live local daemon. It lives at PaseoKit/Sources/paseo-probe/main.swift. Inspect its CLI surface first (`--help`, or read main.swift) and report what it can actually do.\n- Never launch the Paseo app. Never take screenshots.\n- Timebox every daemon command with `timeout` and bounded retries. Kill anything you start.\n\nDeliverables:\n\n1. **Establish probe reachability first, and report it plainly.** Can `paseo-probe` authenticate to the local daemon and issue a request? If it cannot, say so immediately in your report — that finding alone supersedes items 2-5 and the plan's fixture tier collapses. Do not fabricate alternates.\n\n2. **Capture a real `agent.provider_subagents.list.response`** for a parent agent with subagents. Save as `AppTests/Fixtures/provider-subagent-list.json`. Requirement: the capture must contain at least one row with a NON-EMPTY `capabilities` array and a NON-EMPTY `cwd`. If no such row exists, keep trying different parent agents/turns while bounded, then record exactly what you observed and why the requirement could not be met. Also record whether `toolCallId` is null on the rows you captured.\n\n3. **Capture control responses.** `agent.provider_subagents.control.request` with action \"stop\" (and \"background\" if offered), against a row that advertises the capability. Capture:\n   - one success -> `AppTests/Fixtures/provider-subagent-control-success.json`\n   - one `ok:false` -> `AppTests/Fixtures/provider-subagent-control-refusal.json`\n   For EVERY `ok:false` you capture, attribute it in your report: does it carry a daemon `code`, or is it a code-less provider refusal, or was the pi-extensions subagent service not loaded? Check extension health before concluding it is a provider refusal. An ambiguous capture must be labelled ambiguous, not filed as a refusal.\n   Record the exact JSON keys present in the payload. Specifically state whether `ok` is present and whether `accepted` is present or absent.\n\n4. **Write the falsifying test** (item 3 of A0): a unit test that drives the PRODUCTION HostStore method with the refusal fixture and asserts the error is `ActionError.rejected` AND that the failure did not arise from a decode error. If no production `controlProviderSubagent` method exists yet (it does not, per the plan — it is unit B), then instead: write the test against the smallest production-shaped reader you must add, and clearly report that you added a seam because B has not landed, naming what you added. Do not invent a large abstraction.\n\n5. **Feasibility record** — write it as a short section appended to docs/plans/subagent-parity.md under a \"## A0 findings\" heading (create the heading if absent). Record:\n   - Can a running Pi subagent with non-empty `capabilities` be produced on this box? Name the extension, and state whether configuring it was in scope.\n   - Is a read-only connection (insufficient `workspace.write`) obtainable here?\n   - What code, if any, did a double-stop return?\n   - Whether `payload.ok` / absent `payload.accepted` is confirmed.\n\nReport format: a short factual report. For each finding, mark it MEASURED (with the command that produced it) or NOT MEASURED (with why). Do not claim anything you did not observe. If a capture is empty or an error, paste the raw error.",
+        "id" : "call_ebf5473ab9414c108575afb2",
+        "parentAgentId" : "151ebac2-0176-4be4-9862-ec7ce41cc837",
+        "parentSubagentId" : null,
+        "provider" : "pi",
+        "status" : "running",
+        "subtitle" : null,
+        "title" : "worker",
+        "toolCallId" : "call_ebf5473ab9414c108575afb2",
+        "updatedAt" : "2026-12-11T05:36:02.701Z"
+      }
+    ]
+  },
+  "type" : "agent.provider_subagents.list.response"
+}

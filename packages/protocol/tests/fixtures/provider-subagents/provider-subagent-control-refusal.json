@@ -1,0 +1,11 @@
+{
+  "payload" : {
+    "action" : "stop",
+    "ok" : false,
+    "parentAgentId" : "082258b0-33c3-4597-b1f6-cb766b6e5808",
+    "reason" : "no running subagent with id \"01a26378-2dda-72e5-974b-03908b20507b\"",
+    "requestId" : "2572a4b8-89ae-48d7-bc3d-367e4cc37f32",
+    "subagentId" : "call_85412c8f3000408c8b52bd81"
+  },
+  "type" : "agent.provider_subagents.control.response"
+}

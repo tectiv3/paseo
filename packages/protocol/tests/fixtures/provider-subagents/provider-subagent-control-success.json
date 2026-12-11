@@ -1,0 +1,14 @@
+{
+  "payload" : {
+    "action" : "stop",
+    "capabilities" : [
+      "stop"
+    ],
+    "ok" : true,
+    "parentAgentId" : "e84ee997-cf55-402b-9ef3-cc7a863d1867",
+    "requestId" : "399dce96-ce13-4cd2-aea3-f10d67bd3439",
+    "status" : "running",
+    "subagentId" : "call_4f5f88800dd9462c8999098b"
+  },
+  "type" : "agent.provider_subagents.control.response"
+}
