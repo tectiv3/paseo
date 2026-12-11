@@ -758,7 +758,8 @@ function parseClientCapabilities(
 
 function toProviderSubagentPayload(
   subagent: ProviderSubagentDescriptor,
-  capabilities: ProviderSubagentCapability[] | undefined = subagent.capabilities ?? undefined,
+  capabilities: ProviderSubagentCapability[],
+  controlChannel: boolean,
 ): ProviderSubagentDescriptorPayload {
   return {
     id: subagent.id,
@@ -773,7 +774,10 @@ function toProviderSubagentPayload(
     cwd: subagent.cwd,
     subtitle: subagent.subtitle,
     parentSubagentId: subagent.parentSubagentId,
-    ...(capabilities ? { capabilities } : {}),
+    // Both keys always cross the wire, so a client reads "no channel" from `controlChannel`
+    // instead of inferring it from a missing `capabilities`.
+    capabilities,
+    controlChannel,
   };
 }
 
@@ -2368,8 +2372,36 @@ export class Session {
   }
 
   /**
-   * Stored rows keep absent facts as `null`; the wire keeps them absent, so a client can tell
-   * "the provider does not control this" from "no controls on offer".
+   * Whether this parent's provider answers a subagent control listing at all. Channel existence is
+   * a property of the provider, not of the row, so one check serves a whole list read.
+   */
+  private hasProviderSubagentControlChannel(parentAgentId: string): boolean {
+    const session = this.agentManager.getAgent(parentAgentId)?.session;
+    return Boolean(session?.listProviderSubagentControls);
+  }
+
+  /**
+   * Capabilities for one row, given what the listing answered. The provider owns what is on offer:
+   * a row the listing does not name offers nothing, even when an earlier reply offered more.
+   */
+  private providerSubagentCapabilities(
+    subagent: ProviderSubagentDescriptor,
+    controls: Map<string, ProviderSubagentCapability[]> | null,
+    controlChannel: boolean,
+  ): ProviderSubagentCapability[] {
+    if (!controlChannel || !subagent.controlId) {
+      return [];
+    }
+    if (!controls) {
+      // The listing exists but this read failed: the last offer the provider made beats none.
+      return subagent.capabilities ?? [];
+    }
+    return controls.get(subagent.controlId) ?? [];
+  }
+
+  /**
+   * Stored rows keep absent facts as `null`; null here means the read answered nothing, which the
+   * wire spells as an empty list rather than an absent key.
    */
   private async readProviderSubagentCapabilities(
     parentAgentId: string,
@@ -2393,7 +2425,15 @@ export class Session {
     if (update.type === "upsert") {
       message = {
         type: "agent.provider_subagents.update",
-        payload: { kind: "upsert", subagent: toProviderSubagentPayload(update.subagent) },
+        payload: {
+          kind: "upsert",
+          subagent: toProviderSubagentPayload(
+            update.subagent,
+            update.subagent.capabilities ?? [],
+            this.hasProviderSubagentControlChannel(update.subagent.parentAgentId) &&
+              update.subagent.controlId !== null,
+          ),
+        },
       };
     } else if (update.type === "timeline") {
       message = {
@@ -9622,15 +9662,19 @@ export class Session {
       await this.loadProviderSubagentParent(msg.parentAgentId);
       // Capabilities are refresh-on-read: one bounded control call per list request, no polling.
       const controls = await this.readProviderSubagentCapabilities(msg.parentAgentId);
+      const hasControlChannel = this.hasProviderSubagentControlChannel(msg.parentAgentId);
       // The provider lists only the runs its runtime still holds, so a settled run is absent from
       // the listing and its status record is gone with it. Absence therefore says nothing about
       // how the run ended; the stored status stays as the last fact Paseo observed.
       const subagents = (await this.agentManager.listProviderSubagents(msg.parentAgentId)).map(
-        (subagent) =>
-          toProviderSubagentPayload(
+        (subagent) => {
+          const controlChannel = hasControlChannel && subagent.controlId !== null;
+          return toProviderSubagentPayload(
             subagent,
-            controls && subagent.controlId ? (controls.get(subagent.controlId) ?? []) : undefined,
-          ),
+            this.providerSubagentCapabilities(subagent, controls, controlChannel),
+            controlChannel,
+          );
+        },
       );
       this.emit({
         type: "agent.provider_subagents.list.response",
@@ -9673,6 +9717,13 @@ export class Session {
             parentAgentId: msg.parentAgentId,
             subagentId: msg.subagentId,
             action: msg.action,
+            // COMPAT(control-envelope): added in v0.21.0, remove after 2027-12-11. Every other
+            // mutation answers `accepted`/`error`; this one answered only `ok`, so a client that
+            // routes mutations through one refusal check read a refusal as success.
+            accepted: result.ok,
+            error: result.ok
+              ? null
+              : (result.reason ?? "The provider refused the subagent control request."),
             ok: result.ok,
             ...(result.code === undefined ? {} : { code: result.code }),
             ...(result.reason === undefined ? {} : { reason: result.reason }),

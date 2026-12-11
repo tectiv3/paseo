@@ -77,6 +77,42 @@ describe("provider subagent protocol", () => {
       }),
     ).toMatchObject({ payload: { ok: false, action: "background" } });
 
+    // The shared envelope rides alongside `ok`: a refusal is `accepted: false` with the same
+    // sentence in `error`, a success is `accepted: true` with `error: null`.
+    expect(
+      SessionOutboundMessageSchema.parse({
+        type: "agent.provider_subagents.control.response",
+        payload: {
+          requestId: "request-1",
+          parentAgentId: "parent-1",
+          subagentId: "child-1",
+          action: "stop",
+          accepted: false,
+          error: "This subagent is no longer listed for the agent.",
+          ok: false,
+          code: "subagent_missing",
+          reason: "This subagent is no longer listed for the agent.",
+        },
+      }),
+    ).toMatchObject({ payload: { accepted: false, ok: false, code: "subagent_missing" } });
+
+    expect(
+      SessionOutboundMessageSchema.parse({
+        type: "agent.provider_subagents.control.response",
+        payload: {
+          requestId: "request-1",
+          parentAgentId: "parent-1",
+          subagentId: "child-1",
+          action: "stop",
+          accepted: true,
+          error: null,
+          ok: true,
+          status: "canceled",
+          capabilities: [],
+        },
+      }),
+    ).toMatchObject({ payload: { accepted: true, error: null, ok: true } });
+
     // Every new field is optional: a daemon from before controls still parses.
     expect(
       SessionOutboundMessageSchema.parse({
@@ -142,5 +178,42 @@ describe("provider subagent protocol", () => {
         },
       }),
     ).toMatchObject({ payload: { subagents: [{ id: "child-1" }] } });
+  });
+
+  test("tells a row with no control channel from a row offering nothing", () => {
+    const descriptor = {
+      parentAgentId: "parent-1",
+      provider: "pi",
+      title: "scout",
+      description: null,
+      status: "running",
+      createdAt: "2026-12-11T10:00:00.000Z",
+      updatedAt: "2026-12-11T10:00:00.000Z",
+      toolCallId: "call-1",
+    };
+
+    const parsed = SessionOutboundMessageSchema.parse({
+      type: "agent.provider_subagents.list.response",
+      payload: {
+        requestId: "request-1",
+        parentAgentId: "parent-1",
+        subagents: [
+          { ...descriptor, id: "unaddressable", capabilities: [], controlChannel: false },
+          { ...descriptor, id: "addressable", capabilities: [], controlChannel: true },
+        ],
+        error: null,
+      },
+    });
+
+    expect(
+      parsed.payload.subagents.map(({ id, capabilities, controlChannel }) => ({
+        id,
+        capabilities,
+        controlChannel,
+      })),
+    ).toEqual([
+      { id: "unaddressable", capabilities: [], controlChannel: false },
+      { id: "addressable", capabilities: [], controlChannel: true },
+    ]);
   });
 });

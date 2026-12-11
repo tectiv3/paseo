@@ -4722,7 +4722,9 @@ export class DaemonClientCore {
 
   /**
    * Stop or background one provider-owned subagent. A refusal is an `ok: false` payload carrying the
-   * provider's own reason, not an exception: the reason is written for a person to read.
+   * provider's own reason, not an exception: the reason is written for a person to read. A daemon
+   * from v0.21.0 also answers the shared envelope (`accepted: false` with the same sentence in
+   * `error`); this method returns the payload either way instead of throwing on `error`.
    */
   async controlProviderSubagent(
     request: ProviderSubagentControlRequest,

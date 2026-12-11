@@ -6637,6 +6637,222 @@ test.each([
   await session.cleanup();
 });
 
+test("answers a provider subagent control refusal with the shared refusal envelope", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const refusal = "Provider 'codex' reports this subagent without a way to control it.";
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () => ({ id: "parent-1", internal: false, session: {} }) as never,
+      waitForAgentClose: vi.fn().mockResolvedValue(undefined),
+      controlProviderSubagent: vi.fn(async () => ({
+        ok: false,
+        code: "no_control_id",
+        reason: refusal,
+      })),
+    },
+  });
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.control.request",
+    requestId: "control-refused",
+    parentAgentId: "parent-1",
+    subagentId: "child-1",
+    action: "stop",
+  });
+
+  expect(findByType(messages, "agent.provider_subagents.control.response")?.payload).toStrictEqual({
+    requestId: "control-refused",
+    parentAgentId: "parent-1",
+    subagentId: "child-1",
+    action: "stop",
+    accepted: false,
+    error: refusal,
+    ok: false,
+    code: "no_control_id",
+    reason: refusal,
+  });
+  await session.cleanup();
+});
+
+test("answers a provider refusal with the shared refusal envelope and no code", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const refusal = "background applies to foreground single-mode runs only";
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () => ({ id: "parent-1", internal: false, session: {} }) as never,
+      waitForAgentClose: vi.fn().mockResolvedValue(undefined),
+      controlProviderSubagent: vi.fn(async () => ({ ok: false, reason: refusal })),
+    },
+  });
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.control.request",
+    requestId: "control-provider-refused",
+    parentAgentId: "parent-1",
+    subagentId: "child-1",
+    action: "background",
+  });
+
+  expect(findByType(messages, "agent.provider_subagents.control.response")?.payload).toStrictEqual({
+    requestId: "control-provider-refused",
+    parentAgentId: "parent-1",
+    subagentId: "child-1",
+    action: "background",
+    accepted: false,
+    error: refusal,
+    ok: false,
+    reason: refusal,
+  });
+  await session.cleanup();
+});
+
+test("answers a provider subagent control success with the shared acceptance envelope", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () => ({ id: "parent-1", internal: false, session: {} }) as never,
+      waitForAgentClose: vi.fn().mockResolvedValue(undefined),
+      controlProviderSubagent: vi.fn(async () => ({
+        ok: true,
+        status: "canceled" as const,
+        capabilities: [] as const,
+      })),
+    },
+  });
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.control.request",
+    requestId: "control-accepted",
+    parentAgentId: "parent-1",
+    subagentId: "child-1",
+    action: "stop",
+  });
+
+  expect(findByType(messages, "agent.provider_subagents.control.response")?.payload).toStrictEqual({
+    requestId: "control-accepted",
+    parentAgentId: "parent-1",
+    subagentId: "child-1",
+    action: "stop",
+    accepted: true,
+    error: null,
+    ok: true,
+    status: "canceled",
+    capabilities: [],
+  });
+  await session.cleanup();
+});
+
+test("lists every provider subagent row with explicit capabilities and control channel", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const row = (id: string, controlId: string | null) => ({
+    id,
+    parentAgentId: "parent-1",
+    parentSubagentId: null,
+    provider: "pi",
+    title: id,
+    description: null,
+    status: "running",
+    createdAt: "2026-12-11T10:00:00.000Z",
+    updatedAt: "2026-12-11T10:00:00.000Z",
+    toolCallId: id,
+    cwd: null,
+    subtitle: null,
+    controlId,
+    capabilities: null,
+  });
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () =>
+        ({
+          id: "parent-1",
+          internal: false,
+          session: { listProviderSubagentControls: vi.fn() },
+        }) as never,
+      // Three addresses the client must not confuse: a row with an offer, a row the listing does
+      // not name, and a row the provider never gave a run id for.
+      listProviderSubagents: vi.fn(async () => [
+        row("child-offered", "run-1"),
+        row("child-unlisted", "run-2"),
+        row("child-unaddressable", null),
+      ]),
+      listProviderSubagentControls: vi.fn(async () => [
+        { id: "run-1", status: "running" as const, capabilities: ["stop"] as const },
+      ]),
+    },
+  });
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.list.request",
+    requestId: "list-channels",
+    parentAgentId: "parent-1",
+  });
+
+  const subagents = findByType(messages, "agent.provider_subagents.list.response")?.payload
+    .subagents;
+  expect(
+    subagents?.map(({ id, capabilities, controlChannel }) => ({
+      id,
+      capabilities,
+      controlChannel,
+    })),
+  ).toStrictEqual([
+    { id: "child-offered", capabilities: ["stop"], controlChannel: true },
+    { id: "child-unlisted", capabilities: [], controlChannel: true },
+    { id: "child-unaddressable", capabilities: [], controlChannel: false },
+  ]);
+  for (const subagent of subagents ?? []) {
+    expect("capabilities" in subagent).toBe(true);
+    expect("controlChannel" in subagent).toBe(true);
+  }
+  await session.cleanup();
+});
+
+test("reports no control channel for a run id on a provider that lists no controls", async () => {
+  const messages: SessionOutboundMessage[] = [];
+  const session = createSessionForTest({
+    messages,
+    agentManager: {
+      getAgent: () => ({ id: "parent-1", internal: false, session: {} }) as never,
+      listProviderSubagents: vi.fn(async () => [
+        {
+          id: "child-1",
+          parentAgentId: "parent-1",
+          parentSubagentId: null,
+          provider: "codex",
+          title: "scout",
+          description: null,
+          status: "running",
+          createdAt: "2026-12-11T10:00:00.000Z",
+          updatedAt: "2026-12-11T10:00:00.000Z",
+          toolCallId: "call-1",
+          cwd: null,
+          subtitle: null,
+          controlId: "run-1",
+          capabilities: null,
+        },
+      ]),
+      listProviderSubagentControls: vi.fn(async () => []),
+    },
+  });
+
+  await session.handleMessage({
+    type: "agent.provider_subagents.list.request",
+    requestId: "list-no-channel",
+    parentAgentId: "parent-1",
+  });
+
+  expect(
+    findByType(messages, "agent.provider_subagents.list.response")?.payload.subagents.map(
+      ({ id, capabilities, controlChannel }) => ({ id, capabilities, controlChannel }),
+    ),
+  ).toStrictEqual([{ id: "child-1", capabilities: [], controlChannel: false }]);
+  await session.cleanup();
+});
+
 test("never pushes background work to an old app", async () => {
   const messages: SessionOutboundMessage[] = [];
   const targetedMessages: Array<{ source: object; message: SessionOutboundMessage }> = [];

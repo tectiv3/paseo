@@ -5764,10 +5764,17 @@ export const ProviderSubagentDescriptorPayloadSchema = z.object({
   // Compact provider-owned context for the shared track. Providers choose what belongs here and
   // format it for display; clients must not parse provider-specific facts out of this string.
   subtitle: z.string().nullable().optional(),
-  // What the provider says the user can do with the row right now. Absent means the daemon does
-  // not know, so a client shows no controls.
+  // What the provider says the user can do with the row right now. A daemon from v0.21.0 always
+  // sends the key, where `[]` means "on offer: nothing". Absent means the daemon predates it, so a
+  // client shows no controls.
   // COMPAT(providerSubagentControls): added in v0.15.3, remove optional after 2027-11-05.
   capabilities: z.array(z.enum(["stop", "background"])).optional(),
+  // Whether this row's run is addressable at all: it carries the provider's own run id and the
+  // parent's provider answers a control listing. Separate from `capabilities` because `[]` alone
+  // cannot say whether a channel exists, only that nothing is on offer right now.
+  // COMPAT(controlChannel): added in v0.21.0, always emitted from here on, remove optional after
+  // 2027-12-11.
+  controlChannel: z.boolean().optional(),
 });
 
 export type ProviderSubagentDescriptorPayload = z.infer<
@@ -5907,6 +5914,15 @@ export const ProviderSubagentControlResponseMessageSchema = z.object({
     parentAgentId: z.string(),
     subagentId: z.string(),
     action: z.enum(["stop", "background"]),
+    // COMPAT(control-envelope): added in v0.21.0, remove after 2027-12-11. This response answers
+    // the envelope every other mutation uses — a refusal is `accepted: false` with `error`, a
+    // success `accepted: true` with `error: null` — because `ok` alone is the one shape the shared
+    // refusal check does not recognise, which made a refusal read as success. `ok`/`code`/`reason`
+    // stay alongside it until clients that read them are gone.
+    accepted: z.boolean().optional(),
+    // The same sentence as `reason` on a refusal; null on success.
+    // COMPAT(control-envelope): added in v0.21.0, remove after 2027-12-11.
+    error: z.string().nullable().optional(),
     ok: z.boolean(),
     // Machine-readable refusal the daemon itself decided; branch on this, never on `reason`
     // prose. Absent for a provider refusal, where `reason` is the provider's own sentence.
