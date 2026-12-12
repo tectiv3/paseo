@@ -282,6 +282,10 @@ export class SessionDelivery {
     requestedId: string | undefined,
     stop: (id: string) => void | Promise<void>,
     legacySlot = family,
+    // A slot addresses exactly one stream for its source. Opt-in because families
+    // whose slot is the family name (agents, workspaces) legitimately hold several
+    // subscriptions per source.
+    options: { single?: boolean } = {},
   ): OwnedSubscription {
     const request = this.currentRequest;
     if (!request?.active || !request.source.active)
@@ -292,7 +296,7 @@ export class SessionDelivery {
     if (source.modern && requestedId !== undefined)
       throw new Error("Subscription IDs are assigned by the host");
     // COMPAT(ownedSubscriptions): added in v0.8.0, remove after 2027-03-09 once client floor >= v0.8.0.
-    if (!source.modern) {
+    if (!source.modern || options.single) {
       for (const prior of source.subscriptions.values()) {
         // Keep failed teardown registered so disconnect/close can report it.
         if (prior.legacySlot === legacySlot) void this.releaseOwner(prior).catch(() => {});

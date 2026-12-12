@@ -757,6 +757,9 @@ export class TerminalSessionController {
         await stream.snapshotTask;
       },
       `terminal-output:${msg.terminalId}`,
+      // A second subscribe to the same terminal must not keep a second live
+      // stream: it would duplicate every byte and both exits.
+      { single: true },
     );
     // COMPAT(ownedSubscriptions): added in v0.8.0, remove after 2027-03-09 once client floor >= v0.8.0.
     if (!ownership.isModern(owner.source) && msg.restore?.size) {

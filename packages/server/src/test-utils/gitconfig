@@ -1,0 +1,6 @@
+# Global git config for the test suite: the developer's own would leak signing, editors and merge/pull policy into it.
+[user]
+	name = Paseo Test
+	email = test@paseo.invalid
+[init]
+	defaultBranch = main
