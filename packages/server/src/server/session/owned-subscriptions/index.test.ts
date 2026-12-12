@@ -206,3 +206,41 @@ test("owned send completion retains source proofs and reports physical failures 
   );
   await delivery.close();
 });
+
+test("single subscriptions replace the prior owner of the same slot for a modern source", async () => {
+  const delivery = new SessionDelivery(() => {});
+  const source = {};
+  const stopped: string[] = [];
+  const recordStopped = (id: string) => {
+    stopped.push(id);
+  };
+  delivery.attach(source, true);
+  await delivery.request(source, { type: "ping", requestId: "first" }, async () => {
+    const first = delivery.begin("test", undefined, recordStopped, "slot:t", { single: true });
+    await delivery.request(source, { type: "ping", requestId: "second" }, async () => {
+      const second = delivery.begin("test", undefined, recordStopped, "slot:t", { single: true });
+      expect(stopped).toEqual([first.id]);
+      expect(delivery.subscriptionIds(source, "test")).toEqual([second.id]);
+      // A different slot is a different stream and must survive.
+      delivery.begin("test", undefined, recordStopped, "slot:u", { single: true });
+      expect(delivery.subscriptionIds(source, "test")).toHaveLength(2);
+    });
+  });
+  await delivery.close();
+  expect(delivery.registrationCount).toBe(0);
+});
+
+test("families without single keep several subscriptions per source", async () => {
+  const delivery = new SessionDelivery(() => {});
+  const source = {};
+  const ignoreStop = () => {};
+  delivery.attach(source, true);
+  await delivery.request(source, { type: "ping", requestId: "first" }, async () => {
+    const first = delivery.begin("agents", undefined, ignoreStop);
+    await delivery.request(source, { type: "ping", requestId: "second" }, async () => {
+      const second = delivery.begin("agents", undefined, ignoreStop);
+      expect(delivery.subscriptionIds(source, "agents")).toEqual([first.id, second.id]);
+    });
+  });
+  await delivery.close();
+});

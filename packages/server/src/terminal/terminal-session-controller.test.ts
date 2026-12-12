@@ -1182,7 +1182,7 @@ describe("terminal output before natural exit", () => {
         const source = {};
         const owners = [
           await f.subscribe(source, modern, "first"),
-          await f.subscribe(modern ? source : {}, modern, "second"),
+          await f.subscribe({}, modern, "second"),
         ];
         await vi.advanceTimersByTimeAsync(0);
         f.output("FIRST-OUTPUT", 1);
@@ -1206,6 +1206,7 @@ describe("terminal output before natural exit", () => {
           ]);
           expect(Buffer.from(ordered[2].binary!.payload).toString()).toBe("FINAL-BYTES");
         }
+        // Legacy replies carry no subscription id, so only modern ids are comparable.
         if (modern) expect(new Set(owners.map((owner) => owner.id)).size).toBe(2);
         expect(f.delivery.registrationCount).toBe(0);
         expect(f.controller.getMetrics().streamSubscriptionCount).toBe(0);
@@ -1216,6 +1217,68 @@ describe("terminal output before natural exit", () => {
       }
     },
   );
+
+  test("a repeated subscribe from one source releases the prior output stream", async () => {
+    vi.useFakeTimers();
+    const f = exitFixture(async () => terminalReplay("snapshot", 0));
+    try {
+      const source = {};
+      const first = await f.subscribe(source, true, "first");
+      await vi.advanceTimersByTimeAsync(0);
+      f.output("BEFORE", 1);
+      await vi.advanceTimersByTimeAsync(5);
+      expect(
+        f.frames.filter(
+          (row) =>
+            row.binary?.slot === first.slot && row.binary.opcode === TerminalStreamOpcode.Output,
+        ).length,
+      ).toBe(1);
+
+      const second = await f.subscribe(source, true, "second");
+      await vi.advanceTimersByTimeAsync(0);
+      const subscribedAt = f.frames.length;
+      f.output("AFTER", 2);
+      await vi.advanceTimersByTimeAsync(5);
+
+      expect(second.id).not.toBe(first.id);
+      expect(f.controller.getMetrics().streamSubscriptionCount).toBe(1);
+      // Nothing may address the released stream afterwards, and the live one sees each byte once.
+      expect(
+        f.frames
+          .slice(subscribedAt)
+          .filter(
+            (row) =>
+              row.binary?.slot === first.slot ||
+              (row.message?.type === "terminal_stream_exit" &&
+                row.message.payload.subscriptionId === first.id),
+          ),
+      ).toEqual([]);
+      expect(
+        decodedTerminalFrames(f.frames.slice(subscribedAt).flatMap((row) => row.binary ?? [])),
+      ).toContain("AFTER");
+      expect(
+        decodedTerminalFrames(
+          f.frames.slice(subscribedAt).flatMap((row) => row.binary ?? []),
+        ).split("AFTER").length - 1,
+      ).toBe(1);
+
+      f.exit();
+      await vi.advanceTimersByTimeAsync(0);
+      expect(
+        f.frames.filter(
+          (row) =>
+            row.message?.type === "terminal_stream_exit" &&
+            row.message.payload.subscriptionId === second.id,
+        ).length,
+      ).toBe(1);
+      expect(f.delivery.registrationCount).toBe(0);
+      expect(f.controller.getMetrics().streamSubscriptionCount).toBe(0);
+      expect(f.outputs.size + f.exits.size).toBe(0);
+    } finally {
+      await f.delivery.close();
+      vi.useRealTimers();
+    }
+  });
 
   test("waits for bootstrap snapshot and flushes buffered bytes without starting backpressure work", async () => {
     vi.useFakeTimers();
