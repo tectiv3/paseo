@@ -153,14 +153,10 @@ test("shares computation, highlights only the changed file, recovers refs and re
       head: { kind: "worktree" as const },
       highlight: true,
     };
-    const coldStarted = performance.now();
-    let lastEndAt = coldStarted;
     const a = await subscriptions.subscribe(compare, async (frame) => {
       first.push(frame);
-      if (frame.opcode === DiffOpcode.End) lastEndAt = performance.now();
     });
     await a.start();
-    const coldMs = lastEndAt - coldStarted;
     const before = subscriptions.getMetrics().computations;
     const previousHighlightCalls = subscriptions.getMetrics().highlightCalls;
     const b = await subscriptions.subscribe(compare, async (frame) => {
@@ -177,7 +173,6 @@ test("shares computation, highlights only the changed file, recovers refs and re
     });
     first.length = 0;
     second.length = 0;
-    const refreshStarted = performance.now();
     await writeFile(join(cwd, "9.ts"), "const value = 999;\n");
     await expect
       .poll(() => first.filter((frame) => frame.opcode === DiffOpcode.End).length, {
@@ -195,25 +190,6 @@ test("shares computation, highlights only the changed file, recovers refs and re
     await expect
       .poll(() => subscriptions.getMetrics().highlightCalls, { timeout: 10000 })
       .toBe(previousHighlightCalls + 1);
-    const artifactDirectory = join(
-      import.meta.dirname,
-      "../../../../../.artifacts/diff-subscription",
-    );
-    await mkdir(artifactDirectory, { recursive: true });
-    await writeFile(
-      join(artifactDirectory, "refresh-metrics.json"),
-      JSON.stringify(
-        {
-          files: 252,
-          coldMs,
-          oneFileRefreshMs: lastEndAt - refreshStarted,
-          changedBodies: bodies.length,
-          highlightCalls: subscriptions.getMetrics().highlightCalls - previousHighlightCalls,
-        },
-        null,
-        2,
-      ),
-    );
     await a.release();
     await b.release();
     expect(subscriptions.getMetrics().targets).toBe(0);
