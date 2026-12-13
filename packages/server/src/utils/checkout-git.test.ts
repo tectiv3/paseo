@@ -25,11 +25,13 @@ import {
   CHECKOUT_DIFF_MAX_STRUCTURED_BYTES,
   createPullRequest,
   getCachedCheckoutShortstat,
+  getCachedCheckoutWorktreeShortstat,
   getCheckoutSnapshotFacts,
   getCurrentBranch,
   getRootCommit,
   RootCommitReadError,
   getCheckoutDiff,
+  getCheckoutHeadShortstat,
   getCheckoutShortstat,
   getPullRequestStatus,
   getCheckoutStatus,
@@ -2053,6 +2055,80 @@ const x = 1;
     const shortstat = await getCheckoutShortstat(repoDir);
 
     expect(shortstat).toEqual({ additions: 2, deletions: 1 });
+  });
+
+  it("counts committed work in diffStat but not in worktreeStat", async () => {
+    setupRemoteTrackingMain(repoDir, tempDir);
+    execFileSync("git", ["checkout", "-b", "feature"], { cwd: repoDir });
+    commitFile(repoDir, "feature.txt", "one\ntwo\n", "feature commit");
+
+    const diffStat = await getCheckoutShortstat(repoDir);
+    const worktreeStat = await getCheckoutHeadShortstat(repoDir);
+
+    expect(diffStat).toEqual({ additions: 2, deletions: 0 });
+    // The helper reports "nothing uncommitted" as null; the snapshot layer turns that into
+    // 0/0 so a client never mistakes a clean worktree for missing data.
+    expect(worktreeStat).toBeNull();
+  });
+
+  it("moves worktreeStat for unstaged edits and untracked files only", async () => {
+    setupRemoteTrackingMain(repoDir, tempDir);
+    commitFile(repoDir, "tracked.txt", "one\n", "add tracked file");
+    writeFileSync(join(repoDir, "tracked.txt"), "one\ntwo\n");
+
+    expect(await getCheckoutHeadShortstat(repoDir)).toEqual({ additions: 1, deletions: 0 });
+
+    writeFileSync(join(repoDir, "untracked.txt"), "a\nb\n");
+
+    expect(await getCheckoutHeadShortstat(repoDir, undefined, { force: true })).toEqual({
+      additions: 3,
+      deletions: 0,
+    });
+    // Committed, unstaged and untracked work all count against the base branch.
+    expect(await getCheckoutShortstat(repoDir, undefined, { force: true })).toEqual({
+      additions: 4,
+      deletions: 0,
+    });
+  });
+
+  it("keeps the base and HEAD shortstat caches independent for the same checkout", async () => {
+    setupRemoteTrackingMain(repoDir, tempDir);
+    execFileSync("git", ["checkout", "-b", "feature"], { cwd: repoDir });
+    commitFile(repoDir, "feature.txt", "committed\n", "feature commit");
+    writeFileSync(join(repoDir, "feature.txt"), "committed\nunstaged\n");
+
+    // Base first, then HEAD: a shared cache key would hand the base number back as the
+    // worktree number.
+    expect(await getCheckoutShortstat(repoDir)).toEqual({ additions: 2, deletions: 0 });
+    expect(await getCheckoutHeadShortstat(repoDir)).toEqual({ additions: 1, deletions: 0 });
+    expect(getCachedCheckoutShortstat(repoDir)).toEqual({ additions: 2, deletions: 0 });
+    expect(getCachedCheckoutWorktreeShortstat(repoDir)).toEqual({ additions: 1, deletions: 0 });
+
+    __resetCheckoutShortstatCacheForTests();
+
+    // HEAD first, then base: the reverse order must give the same split.
+    expect(await getCheckoutHeadShortstat(repoDir)).toEqual({ additions: 1, deletions: 0 });
+    expect(await getCheckoutShortstat(repoDir)).toEqual({ additions: 2, deletions: 0 });
+  });
+
+  it("returns both numbers from one worktree refresh", async () => {
+    setupRemoteTrackingMain(repoDir, tempDir);
+    execFileSync("git", ["checkout", "-b", "feature"], { cwd: repoDir });
+    commitFile(repoDir, "feature.txt", "one\ntwo\n", "feature commit");
+    writeFileSync(join(repoDir, "untracked.txt"), "dirty\n");
+
+    startGitCommandMetrics();
+    const worktree = await getCheckoutWorktreeState(repoDir, { paseoHome });
+    const commands = stopGitCommandMetrics().commands.map((command) => command.args.join(" "));
+
+    expect(worktree.isDirty).toBe(true);
+    expect(worktree.diffStat).toEqual({ additions: 3, deletions: 0 });
+    expect(worktree.worktreeStat).toEqual({ additions: 1, deletions: 0 });
+    // One untracked scan feeds both numbers; only the compared ref differs.
+    expect(
+      commands.filter((command) => command === "ls-files -z --others --exclude-standard"),
+    ).toHaveLength(1);
+    expect(commands.filter((command) => command.startsWith("diff --shortstat "))).toHaveLength(2);
   });
 
   it("uses the freshest comparison base for status and shortstat when local main is stale", async () => {

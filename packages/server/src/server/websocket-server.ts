@@ -318,6 +318,7 @@ function createFallbackWorkspaceGitSnapshot(cwd: string): WorkspaceGitRuntimeSna
       pushRemote: null,
       firstPushRemote: null,
       diffStat: null,
+      worktreeStat: null,
     },
     forge: {
       featuresEnabled: false,

@@ -19,6 +19,7 @@ export function createNoGitWorkspaceRuntimeSnapshot(cwd: string): WorkspaceGitRu
       behindOfOrigin: null,
       hasRemote: false,
       diffStat: null,
+      worktreeStat: null,
     },
     forge: {
       featuresEnabled: false,

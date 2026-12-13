@@ -63,6 +63,7 @@ function createSnapshot(
       behindOfOrigin: 0,
       hasRemote: true,
       diffStat: { additions: 1, deletions: 0 },
+      worktreeStat: { additions: 0, deletions: 0 },
     },
     forge: {
       featuresEnabled: true,
@@ -336,6 +337,7 @@ function createService(options?: CreateServiceTestOptions) {
       return {
         isDirty: status.isDirty,
         diffStat: await deps.getCheckoutShortstat(),
+        worktreeStat: { additions: 0, deletions: 0 },
       };
     });
   return new WorkspaceGitServiceImpl({
@@ -376,6 +378,7 @@ function createFolderBackedGit(options?: FolderBackedGitOptions) {
   const getCheckoutWorktreeState = vi.fn(async (_cwd: string) => ({
     isDirty: false,
     diffStat: { additions: 1, deletions: 0 },
+    worktreeStat: { additions: 0, deletions: 0 },
   }));
   const runGitCommand = vi.fn(async (args: string[], runOptions: { cwd: string }) => ({
     stdout: args[0] === "rev-parse" ? `${runOptions.cwd}\n` : "",
@@ -2315,6 +2318,7 @@ describe("WorkspaceGitServiceImpl", () => {
     const getCheckoutWorktreeState = vi.fn(async () => ({
       isDirty: true,
       diffStat: { additions: 8, deletions: 3 },
+      worktreeStat: null,
     }));
     const backgroundFetch = createDeferred<void>();
     const service = createService({
@@ -2348,13 +2352,41 @@ describe("WorkspaceGitServiceImpl", () => {
     );
     expect(workspaceListener).toHaveBeenCalledWith(
       createSnapshot(REPO_CWD, {
-        git: { isDirty: true, diffStat: { additions: 8, deletions: 3 } },
+        git: {
+          isDirty: true,
+          diffStat: { additions: 8, deletions: 3 },
+          // Nothing uncommitted must arrive as 0/0 so clients do not fall back to diffStat.
+          worktreeStat: { additions: 0, deletions: 0 },
+        },
       }),
     );
 
     diffSubscription.unsubscribe();
     workspaceSubscription.unsubscribe();
     service.dispose();
+  });
+
+  test("a clean worktree reports 0/0 instead of null while diffStat keeps the branch totals", async () => {
+    const getCheckoutShortstat = vi.fn(async () => ({ additions: 1046, deletions: 196 }));
+    const service = createService({ getCheckoutShortstat });
+
+    // Clean tree, commits ahead of base: HEAD basis empty, base basis non-zero.
+    const snapshot = await service.getSnapshot(REPO_CWD);
+
+    expect(snapshot.git.diffStat).toEqual({ additions: 1046, deletions: 196 });
+    expect(snapshot.git.worktreeStat).toEqual({ additions: 0, deletions: 0 });
+  });
+
+  test("a non-git workspace reports a null worktree stat", async () => {
+    const service = createService({
+      getCheckoutSnapshotFacts: async () => ({ isGit: false }) as CheckoutSnapshotFacts,
+      getCheckoutStatus: vi.fn(async (cwd: string) => ({ isGit: false, cwd }) as never),
+    });
+
+    const snapshot = await service.getSnapshot(REPO_CWD);
+
+    expect(snapshot.git.isGit).toBe(false);
+    expect(snapshot.git.worktreeStat).toBeNull();
   });
 
   test("checkoutDiffCache evicts least-recently-used entries past its size cap", async () => {

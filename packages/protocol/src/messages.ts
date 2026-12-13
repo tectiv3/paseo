@@ -5078,6 +5078,21 @@ export const WorkspaceDescriptorPayloadSchema = z
       })
       .nullable()
       .optional(),
+    // COMPAT(worktreeStat): added in v0.22.0, remove optional after 2027-12-13.
+    // Uncommitted work against HEAD only (`git diff --shortstat HEAD` plus untracked
+    // additions), while `diffStat` counts the branch against its base. Both are always sent;
+    // the client decides which one to display.
+    // Contract: an object means the value is known — `{ additions: 0, deletions: 0 }` means
+    // nothing is uncommitted, which is NOT the same as unknown. Absent or null means the
+    // daemon predates this field or the workspace is not a git checkout; only then should a
+    // client fall back to `diffStat`.
+    worktreeStat: z
+      .object({
+        additions: z.number(),
+        deletions: z.number(),
+      })
+      .nullable()
+      .optional(),
     scripts: z.array(WorkspaceScriptPayloadSchema).default([]),
     gitRuntime: WorkspaceGitRuntimePayloadSchema,
     // COMPAT(githubRuntimeName): legacy wire-field name now carries

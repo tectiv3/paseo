@@ -127,7 +127,7 @@ test("one comparison refresh updates a shared base and upstream ref", async () =
   const result = await getCheckoutRefDerivedState(
     cwd,
     facts,
-    { aheadBehind: { ahead: 0, behind: 0 }, diffStat: null },
+    { aheadBehind: { ahead: 0, behind: 0 }, diffStat: null, worktreeStat: null },
     new Set(["origin/main"]),
   );
   await waitForGitCommandMetricsIdle({ quietMs: 50, timeoutMs: 5_000 });
@@ -140,7 +140,10 @@ test("one comparison refresh updates a shared base and upstream ref", async () =
     aheadBehind: { ahead: 1, behind: 0 },
   });
   expect(result.diffStat).toEqual({ additions: 1, deletions: 0 });
+  expect(result.worktreeStat).toBeNull();
+  // Two diffs (base + HEAD) share one untracked scan.
   expect(metrics.submissions.map((command) => command.args[0]).sort()).toEqual([
+    "diff",
     "diff",
     "ls-files",
     "merge-base",
@@ -155,13 +158,14 @@ test("an upstream move refreshes the main checkout shortstat", async () => {
   const result = await getCheckoutRefDerivedState(
     cwd,
     facts,
-    { aheadBehind: null, diffStat: { additions: 1, deletions: 0 } },
+    { aheadBehind: null, diffStat: { additions: 1, deletions: 0 }, worktreeStat: null },
     new Set(["origin/main"]),
   );
 
   expect(result).toEqual({
     aheadBehind: null,
     diffStat: null,
+    worktreeStat: null,
     upstreamStatus: {
       state: "tracked",
       ref: "refs/remotes/origin/main",
@@ -188,10 +192,15 @@ test("an origin move refreshes an untracked main checkout shortstat", async () =
     await getCheckoutRefDerivedState(
       seeded.cwd,
       facts,
-      { aheadBehind: null, diffStat: { additions: 1, deletions: 0 } },
+      { aheadBehind: null, diffStat: { additions: 1, deletions: 0 }, worktreeStat: null },
       new Set(["origin/main"]),
     ),
-  ).toEqual({ aheadBehind: null, diffStat: null, upstreamStatus: { state: "none" } });
+  ).toEqual({
+    aheadBehind: null,
+    diffStat: null,
+    worktreeStat: null,
+    upstreamStatus: { state: "none" },
+  });
 });
 
 test("a fetch that moves the tracked default branch ahead makes the main checkout behind", async () => {
@@ -210,7 +219,7 @@ test("a fetch that moves the tracked default branch ahead makes the main checkou
   const result = await getCheckoutRefDerivedState(
     cwd,
     facts,
-    { aheadBehind: null, diffStat: null },
+    { aheadBehind: null, diffStat: null, worktreeStat: null },
     new Set(["origin/main"]),
   );
 

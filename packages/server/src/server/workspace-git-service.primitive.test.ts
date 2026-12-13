@@ -182,6 +182,7 @@ function createBaseSnapshot(cwd: string): WorkspaceGitRuntimeSnapshot {
       behindOfOrigin: 0,
       hasRemote: true,
       diffStat: { additions: 1, deletions: 0 },
+      worktreeStat: { additions: 0, deletions: 0 },
     },
     forge: {
       featuresEnabled: true,
@@ -404,6 +405,7 @@ function buildServiceDeps(options?: CreateServiceOptions) {
       return {
         isDirty: status.isDirty,
         diffStat: await deps.getCheckoutShortstat(),
+        worktreeStat: { additions: 0, deletions: 0 },
       };
     });
   return deps;

@@ -108,7 +108,10 @@ const pullRequestStatusInFlight = new Map<string, Promise<PullRequestStatusResul
 const lastSuccessfulPullRequestStatus = new Map<string, PullRequestStatusResult>();
 let shortstatCacheTtlMs = DEFAULT_SHORTSTAT_CACHE_TTL_MS;
 let shortstatCache = createShortstatCache(shortstatCacheTtlMs);
-const shortstatInFlight = new Map<string, Promise<CheckoutShortstat | null>>();
+// Separate instance, not a second key in `shortstatCache`: the two bases must never answer for
+// each other, and a reset or TTL change has to move both together.
+let worktreeShortstatCache = createShortstatCache(shortstatCacheTtlMs);
+const shortstatInFlight = new Map<string, Promise<CheckoutShortstats>>();
 
 interface CheckoutReadCacheOptions {
   force?: boolean;
@@ -186,8 +189,10 @@ function rememberPullRequestStatus(cacheKey: string, status: PullRequestStatusRe
   }
 }
 
-function getShortstatCacheKey(cwd: string): string {
-  return resolve(cwd);
+type CheckoutShortstatBasis = "base" | "head";
+
+function getShortstatCacheKey(cwd: string, basis: CheckoutShortstatBasis): string {
+  return `${resolve(cwd)}\u0000${basis}`;
 }
 
 export function __resetPullRequestStatusCacheForTests(): void {
@@ -211,16 +216,22 @@ export function __setPullRequestStatusCacheTtlForTests(ttlMs: number): void {
 export function __resetCheckoutShortstatCacheForTests(): void {
   shortstatCache.clear();
   shortstatCache.cancelTimer();
+  worktreeShortstatCache.clear();
+  worktreeShortstatCache.cancelTimer();
   shortstatCacheTtlMs = DEFAULT_SHORTSTAT_CACHE_TTL_MS;
   shortstatCache = createShortstatCache(shortstatCacheTtlMs);
+  worktreeShortstatCache = createShortstatCache(shortstatCacheTtlMs);
   shortstatInFlight.clear();
 }
 
 export function __setCheckoutShortstatCacheTtlForTests(ttlMs: number): void {
   shortstatCache.clear();
   shortstatCache.cancelTimer();
+  worktreeShortstatCache.clear();
+  worktreeShortstatCache.cancelTimer();
   shortstatCacheTtlMs = ttlMs;
   shortstatCache = createShortstatCache(ttlMs);
+  worktreeShortstatCache = createShortstatCache(ttlMs);
   shortstatInFlight.clear();
 }
 
@@ -3138,6 +3149,13 @@ export interface CheckoutShortstat {
   deletions: number;
 }
 
+export interface CheckoutShortstats {
+  /** Branch against its comparison base (merge-base onwards), committed work included. */
+  diffStat: CheckoutShortstat | null;
+  /** Working tree against HEAD plus untracked additions: uncommitted work only. */
+  worktreeStat: CheckoutShortstat | null;
+}
+
 function parseCheckoutShortstat(text: string): CheckoutShortstat | null {
   const trimmed = text.trim();
   if (!trimmed) {
@@ -3204,29 +3222,42 @@ async function countUntrackedAdditions(
   }
 }
 
-function handleShortstatGitError(error: unknown, throwOnGitError = false): null {
+function handleShortstatGitError<T>(error: unknown, fallback: T, throwOnGitError = false): T {
   if (throwOnGitError) {
     throw error;
+  }
+  return fallback;
+}
+
+function combineCheckoutShortstat(
+  tracked: CheckoutShortstat | null,
+  untrackedAdditions: number,
+): CheckoutShortstat | null {
+  if (tracked) {
+    return { additions: tracked.additions + untrackedAdditions, deletions: tracked.deletions };
+  }
+  if (untrackedAdditions > 0) {
+    return { additions: untrackedAdditions, deletions: 0 };
   }
   return null;
 }
 
-async function getCheckoutShortstatUncached(
+async function diffShortstatAgainstRef(
+  cwd: string,
+  ref: string,
+  context?: CheckoutContext,
+): Promise<string> {
+  const { stdout } = await getRunGitCommand(context)(["diff", "--shortstat", ref], {
+    cwd,
+    envOverlay: READ_ONLY_GIT_ENV,
+  });
+  return stdout;
+}
+
+async function getShortstatMergeBase(
   cwd: string,
   context?: CheckoutContext,
-  options?: { throwOnGitError?: boolean },
-): Promise<CheckoutShortstat | null> {
-  if (context?.facts?.isGit === false) {
-    return null;
-  }
-  if (!context?.facts?.isGit) {
-    try {
-      await requireGitRepo(cwd, context);
-    } catch {
-      return null;
-    }
-  }
-
+): Promise<string | null> {
   const facts = context?.facts;
   const localBaseRef = facts?.isGit
     ? facts.resolvedBaseRef
@@ -3243,38 +3274,70 @@ async function getCheckoutShortstatUncached(
     return null;
   }
 
+  const { stdout } = await getRunGitCommand(context)(["merge-base", "HEAD", comparisonRef], {
+    cwd,
+    envOverlay: READ_ONLY_GIT_ENV,
+  });
+  return stdout.trim() || null;
+}
+
+const EMPTY_CHECKOUT_SHORTSTATS: CheckoutShortstats = { diffStat: null, worktreeStat: null };
+
+/**
+ * Both bases in one pass. The untracked scan stats every untracked file, so the two
+ * numbers share it rather than reading the tree twice.
+ *
+ * - `diffStat`: the branch against its comparison base (merge-base onwards), so committed
+ *   work is included.
+ * - `worktreeStat`: `git diff HEAD` plus untracked additions — uncommitted work only.
+ */
+async function getCheckoutShortstatsUncached(
+  cwd: string,
+  context?: CheckoutContext,
+  options?: { throwOnGitError?: boolean },
+): Promise<CheckoutShortstats> {
+  if (context?.facts?.isGit === false) {
+    return EMPTY_CHECKOUT_SHORTSTATS;
+  }
+  if (!context?.facts?.isGit) {
+    try {
+      await requireGitRepo(cwd, context);
+    } catch {
+      return EMPTY_CHECKOUT_SHORTSTATS;
+    }
+  }
+
   try {
-    const { stdout: mergeBaseOut } = await getRunGitCommand(context)(
-      ["merge-base", "HEAD", comparisonRef],
-      {
-        cwd,
-        envOverlay: READ_ONLY_GIT_ENV,
-      },
-    );
-    const mergeBase = mergeBaseOut.trim();
+    const mergeBase = await getShortstatMergeBase(cwd, context);
     if (!mergeBase) {
-      return null;
+      const [untrackedAdditions, headStdout] = await Promise.all([
+        countUntrackedAdditions(cwd, context, options?.throwOnGitError),
+        diffShortstatAgainstRef(cwd, "HEAD", context),
+      ]);
+      return {
+        diffStat: null,
+        worktreeStat: combineCheckoutShortstat(
+          parseCheckoutShortstat(headStdout),
+          untrackedAdditions,
+        ),
+      };
     }
 
-    const [{ stdout }, untrackedAdditions] = await Promise.all([
-      getRunGitCommand(context)(["diff", "--shortstat", mergeBase], {
-        cwd,
-        envOverlay: READ_ONLY_GIT_ENV,
-      }),
+    const [untrackedAdditions, headStdout, baseStdout] = await Promise.all([
       countUntrackedAdditions(cwd, context, options?.throwOnGitError),
+      diffShortstatAgainstRef(cwd, "HEAD", context),
+      diffShortstatAgainstRef(cwd, mergeBase, context),
     ]);
 
-    const tracked = parseCheckoutShortstat(stdout);
-
-    if (tracked) {
-      return { additions: tracked.additions + untrackedAdditions, deletions: tracked.deletions };
-    }
-    if (untrackedAdditions > 0) {
-      return { additions: untrackedAdditions, deletions: 0 };
-    }
-    return null;
+    return {
+      diffStat: combineCheckoutShortstat(parseCheckoutShortstat(baseStdout), untrackedAdditions),
+      worktreeStat: combineCheckoutShortstat(
+        parseCheckoutShortstat(headStdout),
+        untrackedAdditions,
+      ),
+    };
   } catch (error) {
-    return handleShortstatGitError(error, options?.throwOnGitError);
+    return handleShortstatGitError(error, EMPTY_CHECKOUT_SHORTSTATS, options?.throwOnGitError);
   }
 }
 
@@ -3313,34 +3376,37 @@ async function resolveShortstatComparisonRef(input: {
   return hasOrigin ? `origin/${currentBranch}` : null;
 }
 
-function getOrLoadCheckoutShortstat(
+function getOrLoadCheckoutShortstats(
   cwd: string,
   context?: CheckoutContext,
   options?: CheckoutReadCacheOptions,
-): Promise<CheckoutShortstat | null> {
-  const cacheKey = getShortstatCacheKey(cwd);
+): Promise<CheckoutShortstats> {
+  const baseKey = getShortstatCacheKey(cwd, "base");
+  const headKey = getShortstatCacheKey(cwd, "head");
   if (!options?.force) {
-    const cached = shortstatCache.get(cacheKey);
-    if (cached !== undefined) {
-      return Promise.resolve(cached);
+    const cachedDiffStat = shortstatCache.get(baseKey);
+    const cachedWorktreeStat = worktreeShortstatCache.get(headKey);
+    if (cachedDiffStat !== undefined && cachedWorktreeStat !== undefined) {
+      return Promise.resolve({ diffStat: cachedDiffStat, worktreeStat: cachedWorktreeStat });
     }
 
-    const existing = shortstatInFlight.get(cacheKey);
+    const existing = shortstatInFlight.get(baseKey);
     if (existing) {
       return existing;
     }
   }
 
-  const load = getCheckoutShortstatUncached(cwd, context)
-    .then((shortstat) => {
-      shortstatCache.set(cacheKey, shortstat);
-      return shortstat;
+  const load = getCheckoutShortstatsUncached(cwd, context)
+    .then((shortstats) => {
+      shortstatCache.set(baseKey, shortstats.diffStat);
+      worktreeShortstatCache.set(headKey, shortstats.worktreeStat);
+      return shortstats;
     })
     .finally(() => {
-      shortstatInFlight.delete(cacheKey);
+      shortstatInFlight.delete(baseKey);
     });
 
-  shortstatInFlight.set(cacheKey, load);
+  shortstatInFlight.set(baseKey, load);
   return load;
 }
 
@@ -3349,12 +3415,25 @@ export async function getCheckoutShortstat(
   context?: CheckoutContext,
   options?: CheckoutReadCacheOptions,
 ): Promise<CheckoutShortstat | null> {
-  return getOrLoadCheckoutShortstat(cwd, context, options);
+  return (await getOrLoadCheckoutShortstats(cwd, context, options)).diffStat;
+}
+
+/**
+ * Uncommitted work against HEAD: `git diff --shortstat HEAD` plus untracked additions. Unlike
+ * `getCheckoutShortstat` this ignores the base branch, so committed work does not count.
+ */
+export async function getCheckoutHeadShortstat(
+  cwd: string,
+  context?: CheckoutContext,
+  options?: CheckoutReadCacheOptions,
+): Promise<CheckoutShortstat | null> {
+  return (await getOrLoadCheckoutShortstats(cwd, context, options)).worktreeStat;
 }
 
 export interface CheckoutRefDerivedState {
   aheadBehind: AheadBehind | null;
   diffStat: CheckoutShortstat | null;
+  worktreeStat: CheckoutShortstat | null;
   upstreamStatus: UpstreamStatus;
 }
 
@@ -3416,7 +3495,7 @@ function getCheckoutRefMovement(
 export async function getCheckoutRefDerivedState(
   cwd: string,
   facts: Extract<CheckoutSnapshotFacts, { isGit: true }>,
-  current: Pick<CheckoutRefDerivedState, "aheadBehind" | "diffStat">,
+  current: Pick<CheckoutRefDerivedState, "aheadBehind" | "diffStat" | "worktreeStat">,
   movedRemoteRefs: ReadonlySet<string>,
   context?: CheckoutContext,
 ): Promise<CheckoutRefDerivedState> {
@@ -3431,6 +3510,7 @@ export async function getCheckoutRefDerivedState(
 
   let aheadBehind = current.aheadBehind;
   let diffStat = current.diffStat;
+  let worktreeStat = current.worktreeStat;
   if (baseMoved && currentBranch && facts.resolvedBaseRef) {
     aheadBehind = await getAheadBehind(cwd, facts.resolvedBaseRef, currentBranch, {
       ...context,
@@ -3438,11 +3518,13 @@ export async function getCheckoutRefDerivedState(
     });
   }
   if (baseMoved || (upstreamMoved && currentBranch === normalizedResolvedBase)) {
-    diffStat = await getCheckoutShortstatUncached(
+    const shortstats = await getCheckoutShortstatsUncached(
       cwd,
       { ...context, facts },
       { throwOnGitError: true },
     );
+    diffStat = shortstats.diffStat;
+    worktreeStat = shortstats.worktreeStat;
   }
 
   let upstreamStatus = facts.upstreamStatus;
@@ -3464,27 +3546,34 @@ export async function getCheckoutRefDerivedState(
       : { state: "unknown" };
   }
 
-  return { aheadBehind, diffStat, upstreamStatus };
+  return { aheadBehind, diffStat, worktreeStat, upstreamStatus };
 }
 
 export interface CheckoutWorktreeState {
   isDirty: boolean;
   diffStat: CheckoutShortstat | null;
+  worktreeStat: CheckoutShortstat | null;
 }
 
 export async function getCheckoutWorktreeState(
   cwd: string,
   context: CheckoutContext,
 ): Promise<CheckoutWorktreeState> {
-  const [isDirty, diffStat] = await Promise.all([
+  const [isDirty, shortstats] = await Promise.all([
     isWorkingTreeDirty(cwd, context),
-    getCheckoutShortstat(cwd, context, { force: true }),
+    getOrLoadCheckoutShortstats(cwd, context, { force: true }),
   ]);
-  return { isDirty, diffStat };
+  return { isDirty, diffStat: shortstats.diffStat, worktreeStat: shortstats.worktreeStat };
 }
 
 export function getCachedCheckoutShortstat(cwd: string): CheckoutShortstat | null | undefined {
-  return shortstatCache.get(getShortstatCacheKey(cwd));
+  return shortstatCache.get(getShortstatCacheKey(cwd, "base"));
+}
+
+export function getCachedCheckoutWorktreeShortstat(
+  cwd: string,
+): CheckoutShortstat | null | undefined {
+  return worktreeShortstatCache.get(getShortstatCacheKey(cwd, "head"));
 }
 
 export function warmCheckoutShortstatInBackground(
@@ -3492,12 +3581,12 @@ export function warmCheckoutShortstatInBackground(
   context?: CheckoutContext,
   onComplete?: () => void,
 ): void {
-  const cacheKey = getShortstatCacheKey(cwd);
-  if (shortstatCache.get(cacheKey) !== undefined || shortstatInFlight.has(cacheKey)) {
+  const baseKey = getShortstatCacheKey(cwd, "base");
+  if (shortstatCache.get(baseKey) !== undefined || shortstatInFlight.has(baseKey)) {
     return;
   }
 
-  void getOrLoadCheckoutShortstat(cwd, context)
+  void getOrLoadCheckoutShortstats(cwd, context)
     .then(() => {
       onComplete?.();
       return;

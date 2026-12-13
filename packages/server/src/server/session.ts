@@ -848,6 +848,12 @@ function hasInitialCreationPrompt(
   );
 }
 
+function nullableDiffStat(
+  diffStat: { additions: number; deletions: number } | null | undefined,
+): { additions: number; deletions: number } | null {
+  return diffStat ?? null;
+}
+
 function workspaceLabelErrorCode(error: unknown): string {
   if (
     error instanceof WorkspaceLabelError ||
@@ -6802,11 +6808,9 @@ export class Session {
     const resolvedProjectRecord =
       projectRecord ?? (await this.projectRegistry.get(workspace.projectId));
 
-    let diffStat: { additions: number; deletions: number } | null = null;
-    const snapshot = this.workspaceRuntimeStore.get(workspace.cwd);
-    if (snapshot?.git.diffStat) {
-      diffStat = snapshot.git.diffStat;
-    }
+    const snapshotGit = this.workspaceRuntimeStore.get(workspace.cwd)?.git;
+    const diffStat = nullableDiffStat(snapshotGit?.diffStat);
+    const worktreeStat = nullableDiffStat(snapshotGit?.worktreeStat);
 
     const worktreeSlug =
       workspace.isPaseoOwnedWorktree && workspace.worktreeRoot
@@ -6840,6 +6844,7 @@ export class Session {
       activityAt: null,
       createdAt: workspace.createdAt,
       diffStat,
+      worktreeStat,
       scripts: await this.buildWorkspaceScriptPayloadSnapshot(workspace, resolvedProjectRecord),
       ...(resolvedProjectRecord
         ? {
@@ -6891,6 +6896,7 @@ export class Session {
       ...base,
       name: this.resolveWorkspaceDescriptorName(workspace, { includeGitData: true, snapshot }),
       diffStat: snapshot.git.diffStat ?? null,
+      worktreeStat: snapshot.git.worktreeStat ?? null,
       gitRuntime: this.buildWorkspaceGitRuntimePayload(snapshot) ?? undefined,
       githubRuntime: this.buildWorkspaceGitHubRuntimePayload(snapshot),
       // Reuse the forge already resolved on the snapshot (probe-aware; GitHub-only
@@ -6938,6 +6944,7 @@ export class Session {
       createdAt: result.workspace.createdAt,
       lastUserMessageAt: null,
       diffStat: { additions: 0, deletions: 0 },
+      worktreeStat: { additions: 0, deletions: 0 },
       scripts: [],
       gitRuntime: {
         currentBranch: result.worktree.branchName || null,

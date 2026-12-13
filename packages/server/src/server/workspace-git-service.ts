@@ -20,6 +20,7 @@ import {
   getCheckoutRefDerivedState,
   getCheckoutSnapshotFacts,
   getCheckoutShortstat,
+  getCachedCheckoutWorktreeShortstat,
   getCheckoutIdentity,
   getCheckoutStatus,
   getCheckoutWorktreeState,
@@ -213,6 +214,14 @@ export interface WorkspaceGitRuntimeSnapshot {
     pushRemote: string | null;
     firstPushRemote: string | null;
     diffStat: { additions: number; deletions: number } | null;
+    /**
+     * Uncommitted work against HEAD (`git diff --shortstat HEAD` + untracked additions).
+     * `diffStat` stays the base-branch comparison; the client picks which to show.
+     *
+     * Always an object for a git checkout: 0/0 means nothing is uncommitted, which is a
+     * different statement from "unknown". `null` only on the non-git floor snapshot.
+     */
+    worktreeStat: { additions: number; deletions: number } | null;
   };
   forge: {
     featuresEnabled: boolean;
@@ -4076,7 +4085,11 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     const derived = await this.deps.getCheckoutRefDerivedState(
       target.cwd,
       facts,
-      { aheadBehind: latestGit.aheadBehind, diffStat: latestGit.diffStat },
+      {
+        aheadBehind: latestGit.aheadBehind,
+        diffStat: latestGit.diffStat,
+        worktreeStat: latestGit.worktreeStat,
+      },
       movedRemoteRefs,
       {
         paseoHome: this.paseoHome,
@@ -4091,6 +4104,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       ...latestGit,
       aheadBehind: derived.aheadBehind,
       diffStat: derived.diffStat,
+      worktreeStat: knownWorktreeStat(derived.worktreeStat),
       ...projectUpstreamStatus(derived.upstreamStatus),
     };
     const loadedAtMs = this.deps.now().getTime();
@@ -4120,9 +4134,38 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       ...latestGit,
       isDirty: worktree.isDirty,
       diffStat: worktree.diffStat,
+      worktreeStat: knownWorktreeStat(worktree.worktreeStat),
     };
     const loadedAtMs = this.deps.now().getTime();
     target.latestGitLoadedAtMs = loadedAtMs;
+  }
+
+  /**
+   * Both shortstat bases for a full refresh. The diff stat load fills both caches from one git
+   * pass, so the HEAD-basis value is read back here instead of scanning untracked files twice.
+   */
+  private async loadCheckoutShortstats(
+    target: WorkspaceGitTarget,
+    cwd: string,
+    context: CheckoutContext,
+    request: WorkspaceGitRefreshRequest,
+  ): Promise<{
+    diffStat: { additions: number; deletions: number } | null;
+    worktreeStat: { additions: number; deletions: number };
+  }> {
+    if (!request.refreshWorktree && target.latestGit !== null) {
+      return {
+        diffStat: target.latestGit.diffStat,
+        worktreeStat: knownWorktreeStat(target.latestGit.worktreeStat),
+      };
+    }
+
+    const diffStat = await this.deps
+      .getCheckoutShortstat(cwd, context, { force: request.force || target.latestGit !== null })
+      .catch(() => null);
+    // A clean HEAD basis is 0/0, not "unknown": clients fall back to diffStat when this is
+    // null, which would render committed work as uncommitted.
+    return { diffStat, worktreeStat: knownWorktreeStat(getCachedCheckoutWorktreeShortstat(cwd)) };
   }
 
   private async refreshGitSnapshot(
@@ -4163,13 +4206,12 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
     }
 
     const refreshWorktree = request.refreshWorktree || target.latestGit === null;
-    const diffStat = refreshWorktree
-      ? await this.deps
-          .getCheckoutShortstat(cwd, context, {
-            force: request.force || target.latestGit !== null,
-          })
-          .catch(() => null)
-      : (target.latestGit?.diffStat ?? null);
+    const { diffStat, worktreeStat } = await this.loadCheckoutShortstats(
+      target,
+      cwd,
+      context,
+      request,
+    );
 
     target.latestGit = {
       isGit: true,
@@ -4197,6 +4239,7 @@ export class WorkspaceGitServiceImpl implements WorkspaceGitService {
       pushRemote: checkoutStatus.pushRemote,
       firstPushRemote: checkoutStatus.firstPushRemote,
       diffStat,
+      worktreeStat,
     };
     const loadedAtMs = this.deps.now().getTime();
     target.latestGitLoadedAtMs = loadedAtMs;
@@ -5215,6 +5258,16 @@ function parseWorkspaceGitStashList(
   return entries;
 }
 
+/**
+ * A git checkout always reports a known worktree stat. The HEAD-basis shortstat helper returns
+ * null when nothing is uncommitted, and clients read null as "no data, fall back to diffStat".
+ */
+function knownWorktreeStat(
+  worktreeStat: { additions: number; deletions: number } | null | undefined,
+): { additions: number; deletions: number } {
+  return worktreeStat ?? { additions: 0, deletions: 0 };
+}
+
 function buildNotGitSnapshot(cwd: string): WorkspaceGitRuntimeSnapshot {
   return {
     cwd,
@@ -5239,6 +5292,7 @@ function buildNotGitSnapshot(cwd: string): WorkspaceGitRuntimeSnapshot {
       pushRemote: null,
       firstPushRemote: null,
       diffStat: null,
+      worktreeStat: null,
     },
     forge: buildForgeUnavailableSnapshot(),
   };
